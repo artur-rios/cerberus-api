@@ -23,9 +23,11 @@ internal static class RealTime
     internal static readonly TimeSpan s_lead = TimeSpan.FromMilliseconds(300);
 
     // Time a bound set before the store starts must last: the test's last setup statements and the store's path up to
-    // the statement under test. The shortest lead that already ran stably in CI for such a path (the whole-second
-    // bounds, set to the next second but one, were at least one second ahead).
-    internal static readonly TimeSpan s_setupLead = TimeSpan.FromSeconds(1);
+    // the statement under test. That path takes up to about 0.2 s on a developer machine, but a loaded CI agent runs it
+    // several times slower, with stalls on top: one second ran out there (a store refused before its lock wait, and the
+    // test timed out waiting for it), so the lead leaves room for that. Tests that wait the bound out (Past) wait this
+    // long, and every one of them has a budget of 15 s or more.
+    internal static readonly TimeSpan s_setupLead = TimeSpan.FromSeconds(3);
 
     // How far past the bound a test waits before it lets the store go on, so the database clock is surely past it.
     internal static readonly TimeSpan s_margin = TimeSpan.FromMilliseconds(100);

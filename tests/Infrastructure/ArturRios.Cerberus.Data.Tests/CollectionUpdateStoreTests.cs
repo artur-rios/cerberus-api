@@ -631,7 +631,7 @@ public class CollectionUpdateStoreTests(PostgresFixture fixture) : IClassFixture
         await using var db = fixture.CreateContext();
         var old = await db.Database.SqlQuery<long>($"SELECT nextval('cerberus.server_sequence') AS \"Value\"").SingleAsync();
         try
-        { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{(exhausted ? ProtocolBinary.MaxInteger : 1)},true)"); var r = await Update(s, target, Input()); Assert.Equal(exhausted ? "revision_conflict" : "persistence_unavailable", r.Error); Assert.Null(r.Data); Assert.Equal(before, await Snapshot(s)); }
+        { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{(exhausted ? ProtocolBinary.MaxInteger : 1)},{exhausted})"); var r = await Update(s, target, Input()); Assert.Equal(exhausted ? "revision_conflict" : "persistence_unavailable", r.Error); Assert.Null(r.Data); Assert.Equal(before, await Snapshot(s)); }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{old},true)"); }
     }
 

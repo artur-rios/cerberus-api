@@ -492,7 +492,7 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         await using var db = fixture.CreateContext();
         var old = await db.Database.SqlQuery<long>($"SELECT nextval('cerberus.server_sequence') AS \"Value\"").SingleAsync();
         try
-        { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{(exhausted ? ProtocolBinary.MaxInteger : 1)},true)"); await Denied(s, a.Collection, Input([a.Folder.PublicId]), exhausted ? "revision_conflict" : "persistence_unavailable"); }
+        { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{(exhausted ? ProtocolBinary.MaxInteger : 1)},{exhausted})"); await Denied(s, a.Collection, Input([a.Folder.PublicId]), exhausted ? "revision_conflict" : "persistence_unavailable"); }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{old},true)"); }
     }
 

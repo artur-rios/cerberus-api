@@ -6,7 +6,7 @@
   <!-- Util.Test 5 and PostgreSql 4 require Relational.Core 5; upgrade these together. -->
   <ItemGroup>
     <PackageVersion Include="ArturRios.Output" Version="3.3.3" />
-    <PackageVersion Include="ArturRios.Util" Version="2.3.1" />
+    <PackageVersion Include="ArturRios.Util" Version="2.3.2" />
     <PackageVersion Include="ArturRios.Extensions" Version="1.4.4" />
     <PackageVersion Include="ArturRios.Configuration" Version="2.0.3" />
     <PackageVersion Include="ArturRios.Logging" Version="2.0.4" />

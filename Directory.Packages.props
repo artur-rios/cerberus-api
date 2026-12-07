@@ -16,7 +16,7 @@
     <PackageVersion Include="ArturRios.Data.Relational.Core" Version="5.0.4" />
     <PackageVersion Include="ArturRios.Data.PostgreSql" Version="4.0.3" />
     <PackageVersion Include="ArturRios.Util.WebApi" Version="6.0.2" />
-    <PackageVersion Include="ArturRios.Util.Test" Version="6.1.1" />
+    <PackageVersion Include="ArturRios.Util.Test" Version="6.1.2" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />

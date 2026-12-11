@@ -393,4 +393,10 @@ development into `develop` only; it is still required before any release.
 - Vault content rotation rejects reused account envelope salt/nonce and rolls back profile/resource sequence
   regressions with the rest of the transaction.
 
+### Security
+
+- `Microsoft.Bcl.Cryptography`, which `ArturRios.Jwt` brings in through `Microsoft.IdentityModel.Tokens`, is pinned to
+  10.0.16: the 10.0.2 they resolve carries GHSA-jhxf-6qff-p2jg (a denial of service), and NuGet's audit failed the
+  restore with `NU1903`.
+
 [Unreleased]: https://github.com/artur-rios/cerberus-api/commits/develop

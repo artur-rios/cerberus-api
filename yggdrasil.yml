@@ -21,6 +21,18 @@ checks:
     image: docker:29.9.3-cli@sha256:5a7af0dcb0e46c803efe9b45371dd21cb500e5b4453250394ac6f06d49b6e6f1
     run: ci/docker.sh
     docker: true                         # the CI engine's socket: the image is built by it
+    # Only what the image build reads besides the source files. A source-only change compiles what `test` already
+    # compiled, in the same Release configuration, so it is left to `test`. The project files are here because
+    # .dockerignore lets only src/ and the three root files into the build context: a project that starts to
+    # reference anything else builds in `test` and fails here.
+    paths:                               # the Dockerfile, its context, and the files it copies besides the sources
+      - "Dockerfile"
+      - ".dockerignore"
+      - "ci/docker.sh"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
+      - "src/**/*.csproj"
 
 # What the old Tests workflow checked for pull requests into main besides the code: the protocol review gate.
 branchPolicy:

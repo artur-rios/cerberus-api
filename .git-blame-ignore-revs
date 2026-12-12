@@ -15,3 +15,6 @@ bba813c09bd54805065bef3b449dac35c386338d
 
 # refactor: prefix private fields (IDE1006 s_ and _ prefixes)
 15dfe4b0296d0db6c2bb9ef0139274d7f26c5980
+
+# style: require braces on every control statement (IDE0011)
+e1479153c60e21bf885429208249aac0434e08d1

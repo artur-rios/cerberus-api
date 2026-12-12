@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
@@ -60,9 +60,14 @@ public sealed partial class RecordPermanentDeleteStoreTests
         entry.AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(snapshot with { FolderId = w.Items.Folder.PublicId }, ProtectionFixture.Json);
         await db.SaveChangesAsync();
         if (cycle)
+        {
             await db.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, w.Items.Folder.Id));
+        }
         else
+        {
             await db.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         Assert.Null((await Store().DeleteAsync(w.Request(), default)).Error);
         Assert.False(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
     }
@@ -76,9 +81,9 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var client = new ProtectionFixture();
         var recipient = await ProfileSetup.Create(fixture, client);
         await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, w.Items.Collection, access);
-        Assert.Null((await new RecordTrashStore(fixture).TrashAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1), default)).Error);
+        Assert.Null((await new RecordTrashStore(fixture).TrashAsync(new RecordTrashRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1), default)).Error);
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
-        Assert.Equal("not_found", (await Store().DeleteAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, 2), default)).Error);
+        Assert.Equal("not_found", (await Store().DeleteAsync(new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 2), default)).Error);
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
     }
 
@@ -116,11 +121,13 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var entry = await db.TrashEntries.SingleAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId);
         entry.AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(new RecordAssociationSnapshot(null, [Guid.NewGuid()], []), ProtectionFixture.Json);
         if (link == "profile")
-            db.ProfileRecords.Add(new() { AccountId = w.State.InternalId, ProfileId = w.Selection!.Value, RecordId = w.Record.Id });
+        {
+            db.ProfileRecords.Add(new ProfileRecord { AccountId = w.State.InternalId, ProfileId = w.Selection!.Value, RecordId = w.Record.Id });
+        }
         else
         {
-            db.ProfileCollections.Add(new() { ProfileId = w.Selection!.Value, CollectionId = w.Items.Collection.Id });
-            db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+            db.ProfileCollections.Add(new ProfileCollection { ProfileId = w.Selection!.Value, CollectionId = w.Items.Collection.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         }
         await db.SaveChangesAsync();
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
@@ -141,10 +148,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
         {
             var recipient = await ProfileSetup.Create(fixture, client);
             await using var associations = fixture.CreateContext();
-            associations.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+            associations.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
             await associations.SaveChangesAsync();
             await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, w.Items.Collection, CollectionGrantAccess.ReadWrite);
-            request = new(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99);
+            request = new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99);
         }
         await using var db = fixture.CreateContext();
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.record SET edited_at='-infinity'::timestamptz WHERE id={w.Record.Id}");
@@ -152,9 +159,13 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var result = await Store().DeleteAsync(request, default);
         Assert.Equal(foreign ? "vault_access_denied" : null, result.Error);
         if (foreign)
+        {
             Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
+        }
         else
+        {
             Assert.False(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
+        }
     }
 
     [FunctionalTheory]
@@ -169,16 +180,19 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var second = new VaultCollection { AccountId = w.State.InternalId, PublicId = Guid.NewGuid(), Envelope = w.Items.Collection.Envelope, EditedAt = w.Items.Collection.EditedAt };
         db.Collections.Add(second);
         await db.SaveChangesAsync();
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = second.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = second.Id, RecordId = w.Record.Id });
         await db.SaveChangesAsync();
         await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, w.Items.Collection, CollectionGrantAccess.ReadWrite);
         var bad = await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, second, CollectionGrantAccess.ReadOnly);
         await db.CollectionGrants.Where(x => x.Id == bad.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
         if (removeBad)
+        {
             await db.CollectionRecords.Where(x => x.RecordId == w.Record.Id && x.CollectionId == second.Id).ExecuteDeleteAsync();
+        }
+
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
-        Assert.Equal(removeBad ? "vault_access_denied" : "persistence_unavailable", (await Store().DeleteAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
+        Assert.Equal(removeBad ? "vault_access_denied" : "persistence_unavailable", (await Store().DeleteAsync(new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
     }
 
@@ -198,7 +212,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var deletion = Store(factory: new ProfileSetup.Factory(fixture, new BeforeTarget(() => { entered.TrySetResult(); return release.Task.WaitAsync(ct.Token); }))).DeleteAsync(w.Request(), ct.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var blocked = new PermanentDeleteSetup.LockSignal("account");
-        var rotation = new VaultProtectionChangeStore(new ProfileSetup.Factory(fixture, blocked)).ChangeAsync(new(w.State.Actor, w.State.Verifier, challenge.ChallengeId, w.Owner.Sign(challenge), raw, change), ct.Token);
+        var rotation = new VaultProtectionChangeStore(new ProfileSetup.Factory(fixture, blocked)).ChangeAsync(new ProtectionChangeRequest(w.State.Actor, w.State.Verifier, challenge.ChallengeId, w.Owner.Sign(challenge), raw, change), ct.Token);
         try
         { await blocked.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(rotation.IsCompleted); }
         finally { release.TrySetResult(); }

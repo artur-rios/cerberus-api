@@ -1,7 +1,5 @@
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Operations;
@@ -43,7 +41,10 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         await TrashRestoreSetup.NoOperation(fixture, root.OperationId);
         var entries = new List<ErasureEntry>();
         await foreach (var e in Ledger.ReadAsync(default))
+        {
             entries.Add(e);
+        }
+
         var entry = Assert.Single(entries);
         Assert.Equal(kind, entry.ResourceKind);
         Assert.Equal(root.ResourceId, entry.ResourceId);
@@ -89,13 +90,24 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         {
             await db.TrashEntries.Where(x => x.ResourceKind == kind && x.ResourceId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(e => e.AssociationSnapshot, "bad history"u8.ToArray()));
             if (kind == "record")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "folder")
+            {
                 await db.Folders.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "collection")
+            {
                 await db.Collections.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "profile")
+            {
                 await db.Profiles.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()).SetProperty(r => r.KeyWrappers, "bad"u8.ToArray()));
+            }
         }
         var r = await Store().EmptyAsync(Request(s), default);
         Assert.Null(r.Error);
@@ -129,29 +141,65 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (damage == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (damage == "terminal")
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            {
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (damage == "selected")
+            {
                 v.ProfileId = p;
+            }
+
             if (damage == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (damage == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (damage == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (damage == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (damage == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (damage == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (damage == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (damage is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (damage is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await State(s);
@@ -161,7 +209,9 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await State(s)); Assert.Empty(Directory.GetFiles(_directory, "*.json")); }
         else
+        {
             Assert.False(await Exists(root));
+        }
     }
     [FunctionalTheory]
     [InlineData(0L, "validation_failed")]
@@ -187,8 +237,8 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         var job = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId);
         Assert.NotNull(job.ClaimToken);
         Assert.Null(job.CompletedAt);
-        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
-        var page = await new TrashListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default);
+        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        var page = await new TrashListStore(fixture).ListAsync(new TrashListRequest(s.Actor, s.Verifier, 50, 0, null), default);
         Assert.Null(page.Error);
         Assert.Empty(page.Data!.Items);
         var pending = JsonSerializer.Serialize(job);
@@ -204,7 +254,10 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         Assert.Equal(marker.DeletedAt, (await db.TerminalErasures.AsNoTracking().SingleAsync(x => x.ResourceKind == "record" && x.ResourceId == root.ResourceId)).DeletedAt);
         var entries = new List<ErasureEntry>();
         await foreach (var e in Ledger.ReadAsync(default))
+        {
             entries.Add(e);
+        }
+
         Assert.Equal(marker.DeletedAt, Assert.Single(entries).DeletedAt);
     }
     [FunctionalFact]

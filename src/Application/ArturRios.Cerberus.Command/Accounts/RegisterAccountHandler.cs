@@ -20,7 +20,10 @@ public sealed class RegisterAccountHandler(IValidator<RegisterAccountCommand> va
     {
         var output = DataOutput<RegisterAccountOutput?>.New;
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
+
         var key = Encoding.UTF8.GetBytes(options.RegistrationFingerprintKey!);
         var input = JsonSerializer.SerializeToUtf8Bytes(new object[]
         {
@@ -38,7 +41,7 @@ public sealed class RegisterAccountHandler(IValidator<RegisterAccountCommand> va
             try
             {
                 var identityLock = BinaryPrimitives.ReadInt64BigEndian(HMACSHA256.HashData(key, address));
-                request = new(command.IdempotencyKey, command.AccountId,
+                request = new RegistrationRequest(command.IdempotencyKey, command.AccountId,
                     JsonSerializer.SerializeToUtf8Bytes(command.Details, s_json), fingerprint, identityLock);
             }
             finally { CryptographicOperations.ZeroMemory(address); }
@@ -51,7 +54,10 @@ public sealed class RegisterAccountHandler(IValidator<RegisterAccountCommand> va
         var result = await store.RegisterAsync(request,
             token => identity.EstablishRegistrationIdentityAsync(command.Identity, command.IdentityToken, token), cancellationToken);
         if (result.Error is not null)
+        {
             return output.WithError(result.Error);
+        }
+
         return output.WithData(new RegisterAccountOutput { Id = result.AccountId!.Value, Revision = result.Revision, Replayed = result.Replayed })
             .WithMessage(result.Replayed ? "account_registration_replayed" : "account_registered");
     }

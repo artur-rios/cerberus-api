@@ -79,5 +79,5 @@ public class SyncResourceTests
         _ => Grant(client)
     };
     private static SyncGrantData Grant(ProtectionFixture client)
-    { var id = Guid.NewGuid(); return new(id, 1, Guid.NewGuid(), client.Wrap(Guid.NewGuid(), "collection", id, s_actor)); }
+    { var id = Guid.NewGuid(); return new SyncGrantData(id, 1, Guid.NewGuid(), client.Wrap(Guid.NewGuid(), "collection", id, s_actor)); }
 }

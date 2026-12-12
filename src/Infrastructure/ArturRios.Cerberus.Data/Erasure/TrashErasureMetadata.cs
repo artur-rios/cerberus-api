@@ -22,13 +22,21 @@ internal static class TrashErasureMetadata
         {
             var entries = await db.TrashEntries.AsNoTracking().Where(x => x.OperationId == op.Id).Select(x => new { x.Id, x.ResourceKind, x.ResourceId }).ToListAsync(ct);
             foreach (var e in entries.Where(e => !remaining.Contains((e.ResourceKind, e.ResourceId))))
+            {
                 await Mutate("DELETE FROM cerberus.trash_entry WHERE id=@entry AND operation_id=@operation AND EXISTS(SELECT FROM cerberus.trash_operation o WHERE o.id=@operation AND o.account_id=@owner)", new NpgsqlParameter("entry", e.Id), new NpgsqlParameter("operation", op.Id), new NpgsqlParameter("owner", owner));
+            }
+
             if (await db.TrashEntries.AnyAsync(x => x.OperationId == op.Id, ct))
+            {
                 continue;
+            }
+
             await Mutate("DELETE FROM cerberus.retention_work_item WHERE operation_key=@key AND (claim_token IS NULL OR completed_at IS NOT NULL) AND public_id<>@preserve AND EXISTS(SELECT FROM cerberus.trash_operation o WHERE o.id=@operation AND o.account_id=@owner)", new NpgsqlParameter("key", "trash/" + op.PublicId), new NpgsqlParameter("preserve", claim.WorkId), new NpgsqlParameter("operation", op.Id), new NpgsqlParameter("owner", owner));
             await Mutate("DELETE FROM cerberus.trash_operation WHERE id=@operation AND account_id=@owner AND NOT EXISTS(SELECT FROM cerberus.trash_entry e WHERE e.operation_id=@operation)", new NpgsqlParameter("operation", op.Id), new NpgsqlParameter("owner", owner));
             if (await db.TrashOperations.AnyAsync(x => x.Id == op.Id, ct))
+            {
                 throw new InvalidOperationException("Erased operation cleanup failed.");
+            }
         }
     }
 }

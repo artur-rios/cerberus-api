@@ -14,7 +14,7 @@ public partial class AccountDeletionStoreTests
     private IRetentionExecutor ExpiryExecutor(IErasureLedger? ledger = null, IDbContextFactory<AppDbContext>? factory = null) => new RetentionExecutor([new AccountExpiryHandler(factory ?? fixture, ledger ?? Ledger)]);
     private async Task<RetentionClaim> ExpiredClosure(World w, bool future = false)
     {
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var db = fixture.CreateContext();
         var now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync();
         var due = now.AddSeconds(future ? 3600 : -1);
@@ -31,7 +31,7 @@ public partial class AccountDeletionStoreTests
         var claim = await ExpiredClosure(w);
         await using var db = fixture.CreateContext();
         var foreign = await Foreign(db, w);
-        db.RetentionWorkItems.Add(new() { OperationKey = "account-erase/" + w.Owner.AccountId, DueAt = DateTimeOffset.UtcNow.AddDays(1) });
+        db.RetentionWorkItems.Add(new RetentionWorkItem { OperationKey = "account-erase/" + w.Owner.AccountId, DueAt = DateTimeOffset.UtcNow.AddDays(1) });
         await db.SaveChangesAsync();
         await ExpiryExecutor().ExecuteAsync(claim, default);
         await Purged(db, w);
@@ -45,7 +45,10 @@ public partial class AccountDeletionStoreTests
         Assert.False(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "account-erase/" + w.Owner.AccountId));
         Assert.Equal(2, await db.Accounts.Where(x => x.Id == w.Recipient.InternalId).Select(x => x.RevocationGeneration).SingleAsync());
         await foreach (var entry in Ledger.ReadAsync(default))
+        {
             Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == entry.ResourceKind && x.ResourceId == entry.ResourceId && x.DeletedAt == entry.DeletedAt));
+        }
+
         Assert.True(Directory.GetFiles(_directory, "*.json").Length >= 9);
     }
     [FunctionalTheory]
@@ -59,14 +62,14 @@ public partial class AccountDeletionStoreTests
         var before = await Snapshot(db, w.Owner);
         var foreign = await Foreign(db, w);
         var calls = 0;
-        var outage = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == (partial ? 2 : 1)) throw new IOException("fixture account ledger"); return Task.CompletedTask; });
+        var outage = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == (partial ? 2 : 1)) { throw new IOException("fixture account ledger"); } return Task.CompletedTask; });
         await Assert.ThrowsAsync<IOException>(() => ExpiryExecutor(outage).ExecuteAsync(claim, default));
         Assert.Equal(before, await Snapshot(db, w.Owner));
         Assert.Equal(foreign, await Foreign(db, w));
         Assert.True(await db.Records.AnyAsync(x => x.Id == w.Owned.Record.Id));
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == w.Owner.AccountId));
         Assert.Equal(partial ? 1 : 0, Directory.GetFiles(_directory, "*.json").Length);
-        Assert.Equal("authentication_required", (await new AccountClosureRecoveryStore(fixture).ReadAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default)).Error);
+        Assert.Equal("authentication_required", (await new AccountClosureRecoveryStore(fixture).ReadAsync(new AccountClosureRecoveryRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default)).Error);
         await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(j => j.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         var retry = Assert.IsType<RetentionClaim>(await new RetentionWorkStore(fixture).TryClaimAsync(claim.WorkId, DateTimeOffset.UnixEpoch, TimeSpan.FromMinutes(5), default));
         await ExpiryExecutor().ExecuteAsync(retry, default);
@@ -92,31 +95,61 @@ public partial class AccountDeletionStoreTests
     {
         var w = await Create();
         if (damage is "software" or "softwareKey" or "challenge")
+        {
             await Enrich(w);
+        }
+
         var claim = await ExpiredClosure(w, damage == "future");
         await using var db = fixture.CreateContext();
         if (damage == "active")
+        {
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.Active));
+        }
+
         if (damage == "dates")
+        {
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.ClosureRequestedAt, DateTimeOffset.UtcNow.AddDays(-31)));
+        }
+
         if (damage == "revision")
+        {
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.Revision, 0));
+        }
+
         if (damage == "session")
+        {
             await db.VaultAccessSessions.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.Revoked, false));
+        }
+
         if (damage is "incoming" or "outgoing")
         { var id = damage == "incoming" ? w.Incoming.Id : w.Outgoing.Id; await db.CollectionGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Active)); }
         if (damage == "policy")
+        {
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, 0));
+        }
+
         if (damage == "generation")
+        {
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.RevocationGeneration, 0));
+        }
+
         if (damage is "incomingKey" or "outgoingKey")
         { var id = damage == "incomingKey" ? w.Incoming.Id : w.Outgoing.Id; await db.CollectionGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); }
         if (damage == "software")
+        {
             await db.SoftwareGrants.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, SoftwareGrantState.Active));
+        }
+
         if (damage == "softwareKey")
+        {
             await db.SoftwareGrants.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKey, [1]));
+        }
+
         if (damage == "challenge")
+        {
             await db.VaultUnlockChallenges.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(g => g.Consumed, false));
+        }
+
         var before = await Snapshot(db, w.Owner);
         var foreign = await Foreign(db, w);
         await Assert.ThrowsAsync<InvalidOperationException>(() => ExpiryExecutor().ExecuteAsync(claim, default));
@@ -136,16 +169,24 @@ public partial class AccountDeletionStoreTests
         var boundary = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () =>
         {
             if (!first)
+            {
                 return;
+            }
+
             first = false;
             await using var db = fixture.CreateContext();
             await using var tx = await db.Database.BeginTransactionAsync();
             await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='1s'");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={w.Owner.InternalId} FOR UPDATE");
             if (stolen)
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(j => j.ClaimToken, Guid.NewGuid()));
+            }
             else
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(j => j.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            }
+
             await tx.CommitAsync();
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => ExpiryExecutor(boundary).ExecuteAsync(claim, default));

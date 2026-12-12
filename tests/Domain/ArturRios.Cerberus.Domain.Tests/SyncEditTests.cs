@@ -51,7 +51,7 @@ public class SyncEditTests
             "record" => new SyncRecordCreate(Guid.NewGuid(), new RecordCreateInput(id, Envelope(), s_time, [])),
             "folder" => new SyncFolderCreate(Guid.NewGuid(), new FolderCreateInput(id, Envelope(), s_time, [])),
             "collection" => new SyncCollectionCreate(Guid.NewGuid(), new CollectionCreateInput(id, Envelope(), s_time, [], [], [])),
-            _ => new SyncProfileCreate(Guid.NewGuid(), new ProfileCreateInput(id, Envelope(), new("Master", keys.Material.UnlockVerifier, keys.Wrap(Guid.NewGuid(), "profile", id, actor), null), s_time, [], [], []))
+            _ => new SyncProfileCreate(Guid.NewGuid(), new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers("Master", keys.Material.UnlockVerifier, keys.Wrap(Guid.NewGuid(), "profile", id, actor), null), s_time, [], [], []))
         };
         Assert.True(edit.IsValid());
         Assert.Equal(kind, edit.ResourceKind);
@@ -87,7 +87,7 @@ public class SyncEditTests
     [UnitFact]
     public void GivenEmptyOversizedOrRepeatedOperations_WhenValidatingBatch_ThenRejectBeforeAnyWrite()
     {
-        var edit = new SyncRecordUpdate(Guid.NewGuid(), new(Guid.NewGuid(), Envelope(), s_time));
+        var edit = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(Guid.NewGuid(), Envelope(), s_time));
         Assert.False(new SyncEditsInput([]).IsValid(100));
         Assert.False(new SyncEditsInput([edit, edit]).IsValid(100));
         Assert.False(new SyncEditsInput([edit]).IsValid(0));
@@ -105,7 +105,7 @@ public class SyncEditTests
     [UnitFact]
     public void GivenPolymorphicEdit_WhenRoundtripping_ThenPreserveExactPayloadAndRejectUnknownOrMissingFields()
     {
-        var edit = new SyncRecordUpdate(Guid.NewGuid(), new(Guid.NewGuid(), Envelope(), s_time));
+        var edit = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(Guid.NewGuid(), Envelope(), s_time));
         var json = JsonSerializer.Serialize(new SyncEditsInput([edit]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var parsed = JsonSerializer.Deserialize<SyncEditsInput>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Equal(edit, Assert.IsType<SyncRecordUpdate>(Assert.Single(parsed!.Edits)));

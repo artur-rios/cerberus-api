@@ -11,7 +11,6 @@ using ArturRios.Mediator.Command;
 using ArturRios.Mediator.Query;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -41,7 +40,9 @@ public sealed class OpenApiErrorBodyContractTests
         foreach (var (method, path, action) in Actions(host))
         {
             if (Envelope(action.MethodInfo.ReturnType) is not { } envelope)
+            {
                 continue;
+            }
             // What ToActionResult writes for a failure: the action's own envelope, its data never set.
             var failure = (ProcessOutput)Activator.CreateInstance(envelope)!;
             failure.AddError("persistence_unavailable");
@@ -51,7 +52,9 @@ public sealed class OpenApiErrorBodyContractTests
             {
                 checkedResponses++;
                 foreach (var media in s_json)
+                {
                     Assert.Null(Reject(document, response, media, body, $"{method} {path} {status}"));
+                }
             }
         }
         Assert.True(checkedResponses > 300);
@@ -73,7 +76,10 @@ public sealed class OpenApiErrorBodyContractTests
         {
             // /health/ready answers its own HealthStatus, and is neither authenticated nor behind the restore barrier.
             if (!Error(status, response) || path == "/health/ready")
+            {
                 continue;
+            }
+
             checkedResponses++;
             Assert.Null(Reject(document, response, "application/json", body, $"{method} {path} {status}"));
         }
@@ -114,7 +120,9 @@ public sealed class OpenApiErrorBodyContractTests
             .Where(r => r.Status == status && r.Path is not ("/health/live" or "/health/ready") && Error(r.Status, r.Response)).ToArray();
         Assert.NotEmpty(documented);
         foreach (var (method, path, _, response) in documented)
+        {
             Assert.Null(Reject(document, response, "application/json", body, $"{method} {path} {status}"));
+        }
     }
 
     [UnitFact]
@@ -129,7 +137,7 @@ public sealed class OpenApiErrorBodyContractTests
         var document = OpenApiBodies.Document();
         var operations = document["paths"]!.AsObject().SelectMany(path => path.Value!.AsObject().Select(operation => (path.Key, operation.Key, operation.Value!))).ToArray();
         Assert.Equal(64, operations.Length);
-        foreach (var (path, method, operation) in operations)
+        foreach (var (_, _, operation) in operations)
         {
             var response = operation["responses"]!["413"];
             Assert.NotNull(response);
@@ -207,7 +215,9 @@ public sealed class OpenApiErrorBodyContractTests
         var body = JsonSerializer.Serialize(output, serializer);
         var response = document["paths"]!["/api/sync/changes"]!["get"]!["responses"]!["409"]!.AsObject();
         foreach (var media in s_json)
+        {
             Assert.Null(Reject(document, response, media, body, "GET /api/sync/changes 409"));
+        }
     }
 
     // The contract's controllers behind the middleware that sees a request before them, without the database,
@@ -247,7 +257,10 @@ public sealed class OpenApiErrorBodyContractTests
     private static Type? Envelope(Type type)
     {
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+        {
             type = type.GetGenericArguments()[0];
+        }
+
         return type.IsGenericType && type.GetGenericArguments()[0] is { IsGenericType: true } output
             && output.GetGenericTypeDefinition() == typeof(DataOutput<>) ? output : null;
     }
@@ -255,7 +268,10 @@ public sealed class OpenApiErrorBodyContractTests
     private static string? Reject(JsonNode document, JsonObject response, string media, string body, string where)
     {
         if (response["content"]?[media]?["schema"] is not { } schema)
+        {
             return where + ": no " + media + " body is documented";
+        }
+
         return OpenApiBodies.Reject(document, schema, body) is { } why ? where + " (" + media + "): " + why : null;
     }
 

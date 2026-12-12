@@ -52,7 +52,10 @@ public partial class TrashExpiryHandlerTests
                 await using var explain = db.Database.GetDbConnection().CreateCommand();
                 explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + command.CommandText;
                 foreach (var parameter in command.Parameters.Cast<NpgsqlParameter>())
+                {
                     explain.Parameters.Add(parameter.Clone());
+                }
+
                 _plan = (string)(await explain.ExecuteScalarAsync(ct))!;
             }
             return result;

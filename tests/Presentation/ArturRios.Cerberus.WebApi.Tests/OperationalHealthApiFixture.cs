@@ -4,8 +4,6 @@ using System.Security.Claims;
 using System.Text;
 using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Domain.Operations;
-using ArturRios.Cerberus.Shared.Configuration;
-using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -41,7 +39,7 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(AppContext.BaseDirectory, "operational-health-restart-diagnostic.json"), System.Text.Json.JsonSerializer.Serialize(new { configuredPort = configured.Port, actualPort = actual.Port, configurationMatches = configured.ConnectionString == actual.ConnectionString }));
         Environment.SetEnvironmentVariable("CERBERUS_DATA_CONNECTIONSTRING", actual.ConnectionString);
     }
-    public void Reset() { Mode = ""; Calls.Clear(); Entered = new(TaskCreationOptions.RunContinuationsAsynchronously); Released = new(TaskCreationOptions.RunContinuationsAsynchronously); Resume = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+    public void Reset() { Mode = ""; Calls.Clear(); Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); }
     public async ValueTask InitializeAsync()
     {
         await _base.InitializeAsync();
@@ -51,13 +49,19 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         builder.Logging.ClearProviders();
         _provider = builder.Build();
         _provider.Urls.Add("http://127.0.0.1:0");
-        _provider.Use(async (context, next) => { Calls.Enqueue((context.Request.Method, context.Request.Path, context.Request.Headers.Authorization.ToString())); if (Mode == "all503" || Mode == "caller503" && context.Request.Headers.Authorization != "Bearer " + ServiceToken) { await Microsoft.AspNetCore.Http.Results.Json(new { secret = "private-provider-diagnostic" }, statusCode: 503).ExecuteAsync(context); return; } await next(); });
+        _provider.Use(async (context, next) => { Calls.Enqueue((context.Request.Method, context.Request.Path, context.Request.Headers.Authorization.ToString())); if (Mode == "all503" || Mode == "caller503" && context.Request.Headers.Authorization != "Bearer " + ServiceToken) { await Results.Json(new { secret = "private-provider-diagnostic" }, statusCode: 503).ExecuteAsync(context); return; } await next(); });
         _provider.MapGet("/api/persons/{id:guid}", (Guid id, HttpContext context) =>
         {
             if (!Caller(context, id))
-                return Microsoft.AspNetCore.Http.Results.StatusCode(401);
+            {
+                return Results.StatusCode(401);
+            }
+
             if (id != Person && id != Operator && id != _service)
-                return Microsoft.AspNetCore.Http.Results.StatusCode(404);
+            {
+                return Results.StatusCode(404);
+            }
+
             return Envelope(new
             {
                 id,
@@ -74,11 +78,20 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         _provider.MapGet("/api/scopes/{id:guid}", async Task<IResult> (Guid id, HttpContext context) =>
         {
             if (id != RegistrationApiFixture.Scope || !Caller(context, _service) && !Caller(context, Operator))
-                return Microsoft.AspNetCore.Http.Results.StatusCode(401);
+            {
+                return Results.StatusCode(401);
+            }
+
             if (Mode == "malformed")
-                return Microsoft.AspNetCore.Http.Results.Text("private-provider-diagnostic", "application/json");
+            {
+                return Results.Text("private-provider-diagnostic", "application/json");
+            }
+
             if (Mode == "stall-scope")
+            {
                 return new StalledBody(this);
+            }
+
             if (Mode == "pause-scope")
             { Entered.TrySetResult(); await Resume.Task.WaitAsync(context.RequestAborted); }
             return Envelope(new { id, isDeleted = false, ownerIds = Mode == "lost-owner" ? Array.Empty<Guid>() : [_service, Operator], name = "Fixture" });
@@ -87,10 +100,16 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         {
             var bearer = context.Request.Headers.Authorization.ToString();
             if (Mode == "revoke-app" || !bearer.StartsWith("Bearer ", StringComparison.Ordinal))
-                return Microsoft.AspNetCore.Http.Results.StatusCode(401);
+            {
+                return Results.StatusCode(401);
+            }
+
             var token = new JwtSecurityTokenHandler().ReadJwtToken(bearer[7..]);
             if (token.Claims.Single(x => x.Type == "id").Value != Application.ToString())
-                return Microsoft.AspNetCore.Http.Results.StatusCode(401);
+            {
+                return Results.StatusCode(401);
+            }
+
             return Envelope(new { applicationId = Application, name = "Fixture", scopeId = RegistrationApiFixture.Scope, credentialId = Credential, expiresAt = token.ValidTo });
         });
         await _provider.StartAsync();
@@ -101,37 +120,49 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         var replacements = new Dictionary<string, string?>
         { ["CERBERUS_RESTORE_REQUIRED"] = restore ? "true" : "false", ["CERBERUS_OPERATIONAL_PERSON_IDS"] = grants ? $"{Person},{Operator}" : "", ["CERBERUS_OPERATIONAL_APPLICATION_IDS"] = grants ? Application.ToString() : "" };
         if (connection is not null)
+        {
             replacements["CERBERUS_DATA_CONNECTIONSTRING"] = connection;
+        }
+
         var previous = replacements.ToDictionary(x => x.Key, x => Environment.GetEnvironmentVariable(x.Key));
         WebApplication app;
         try
-        { foreach (var (key, value) in replacements) Environment.SetEnvironmentVariable(key, value); app = Startup.CreateApplication([]); }
-        finally { foreach (var (key, value) in previous) Environment.SetEnvironmentVariable(key, value); }
+        { foreach (var (key, value) in replacements) { Environment.SetEnvironmentVariable(key, value); } app = Startup.CreateApplication([]); }
+        finally
+        {
+            foreach (var (key, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(key, value);
+            }
+        }
         app.Urls.Add("http://127.0.0.1:0");
         await app.StartAsync();
-        return new(app, new HttpClient { BaseAddress = new Uri(Address(app)), Timeout = TimeSpan.FromSeconds(15) });
+        return new Host(app, new HttpClient { BaseAddress = new Uri(Address(app)), Timeout = TimeSpan.FromSeconds(15) });
     }
     public string Token(string actor, bool foreign = false)
     {
         var id = actor == "application" ? Application : actor == "operator" ? Operator : Person;
         var claims = new List<Claim> { new("id", id.ToString()), new("scopeId", (foreign ? Guid.NewGuid() : RegistrationApiFixture.Scope).ToString()) };
         if (actor == "application")
-        { claims.Add(new("tokenKind", "application")); claims.Add(new("credentialId", Credential.ToString())); }
+        { claims.Add(new Claim("tokenKind", "application")); claims.Add(new Claim("credentialId", Credential.ToString())); }
         else
-        { claims.Add(new("roleId", actor == "operator" ? "2" : "3")); if (actor == "operator") { claims.RemoveAll(x => x.Type == "scopeId"); claims.Add(new("ownedScopeIds", $"{Guid.Parse("527a1001-8ef5-4c9b-a565-555555555555")},{RegistrationApiFixture.Scope}")); } }
-        claims.Add(new("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        { claims.Add(new Claim("roleId", actor == "operator" ? "2" : "3")); if (actor == "operator") { claims.RemoveAll(x => x.Type == "scopeId"); claims.Add(new Claim("ownedScopeIds", $"{Guid.Parse("527a1001-8ef5-4c9b-a565-555555555555")},{RegistrationApiFixture.Scope}")); } }
+        claims.Add(new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", actor == "application" ? "fixture-applications" : "fixture-audience", claims, DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Secret)), SecurityAlgorithms.HmacSha256)));
     }
     private bool Caller(HttpContext context, Guid id)
     {
         var raw = context.Request.Headers.Authorization.ToString();
         if (!raw.StartsWith("Bearer ", StringComparison.Ordinal))
+        {
             return false;
+        }
+
         var token = new JwtSecurityTokenHandler().ReadJwtToken(raw[7..]);
         return token.Claims.Single(x => x.Type == "id").Value == id.ToString();
     }
     private static string Address(WebApplication app) => app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-    private static IResult Envelope(object data) => Microsoft.AspNetCore.Http.Results.Json(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data });
+    private static IResult Envelope(object data) => Results.Json(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data });
     private sealed class StalledBody(OperationalHealthApiFixture owner) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)

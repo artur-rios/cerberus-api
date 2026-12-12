@@ -1,7 +1,7 @@
 using ArturRios.Cerberus.Data.Sync;
-using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Sync;
@@ -26,12 +26,12 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var collection = new SyncCollectionCreate(Guid.NewGuid(), new CollectionCreateInput(Guid.NewGuid(), ProfileSetup.Envelope(), time, [], [record.ResourceId], [folder.ResourceId]));
         var profile = new SyncProfileCreate(Guid.NewGuid(), ProfileSetup.Input(s, keys, scoped) with { EditedAt = time });
         SyncEditInput[] edits = [record, folder, collection, profile,
-            new SyncRecordUpdate(Guid.NewGuid(), new(record.ResourceId, ProfileSetup.Envelope(), time)),
-            new SyncFolderUpdate(Guid.NewGuid(), new(folder.ResourceId, ProfileSetup.Envelope(), time)),
-            new SyncCollectionUpdate(Guid.NewGuid(), new(collection.ResourceId, ProfileSetup.Envelope(), time)),
-            new SyncProfileUpdate(Guid.NewGuid(), new(profile.ResourceId, ProfileSetup.Envelope(), time))];
+            new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(record.ResourceId, ProfileSetup.Envelope(), time)),
+            new SyncFolderUpdate(Guid.NewGuid(), new SyncContentEditInput(folder.ResourceId, ProfileSetup.Envelope(), time)),
+            new SyncCollectionUpdate(Guid.NewGuid(), new SyncContentEditInput(collection.ResourceId, ProfileSetup.Envelope(), time)),
+            new SyncProfileUpdate(Guid.NewGuid(), new SyncContentEditInput(profile.ResourceId, ProfileSetup.Envelope(), time))];
         var store = new SyncEditsStore(fixture, s_options);
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new(edits));
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput(edits));
         var first = await store.UploadAsync(request, default);
         Assert.Null(first.Error);
         Assert.Equal(8, first.Details!.Outcomes.Count);
@@ -57,12 +57,12 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var recipient = await ProfileSetup.Create(fixture, recipientKey);
         var items = await AssociationSetup.Items(fixture, owner);
         await using var db = fixture.CreateContext();
-        db.CollectionRecords.Add(new() { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
         await db.SaveChangesAsync();
         var grant = await AssociationSetup.Grant(fixture, owner, keys, recipient, recipientKey, items.Collection, write ? CollectionGrantAccess.ReadWrite : CollectionGrantAccess.ReadOnly);
-        var edit = new SyncRecordUpdate(Guid.NewGuid(), new(items.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UtcNow.AddHours(1)));
+        var edit = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(items.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UtcNow.AddHours(1)));
         var store = new SyncEditsStore(fixture, s_options);
-        var request = new SyncEditsRequest(recipient.Actor, recipient.Verifier, new([edit]));
+        var request = new SyncEditsRequest(recipient.Actor, recipient.Verifier, new SyncEditsInput([edit]));
         var first = await store.UploadAsync(request, default);
         Assert.Null(first.Error);
         Assert.Equal(write ? "applied" : "denied", Assert.Single(first.Details!.Outcomes).Status);
@@ -89,8 +89,11 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, profile));
         var record = Create();
         if (associated)
+        {
             record = record with { Input = record.Input with { ProfileIds = [profileId] } };
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new([record]));
+        }
+
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([record]));
         var store = new SyncEditsStore(fixture, s_options);
         var result = await store.UploadAsync(request, default);
         Assert.Null(result.Error);
@@ -105,7 +108,7 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         using var keys = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, keys);
         var edit = Create();
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new([edit]));
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit]));
         var store = new SyncEditsStore(fixture, s_options);
         var first = await store.UploadAsync(request, default);
         Assert.Null(first.Error);
@@ -131,10 +134,10 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var s = await ProfileSetup.Create(fixture, keys);
         var store = new SyncEditsStore(fixture, s_options);
         var edit = Create();
-        Assert.Null((await store.UploadAsync(new(s.Actor, s.Verifier, new([edit])), default)).Error);
+        Assert.Null((await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default)).Error);
         var earlier = Create();
         var changed = edit with { Input = edit.Input with { EditedAt = edit.EditedAt.AddSeconds(1) } };
-        var result = await store.UploadAsync(new(s.Actor, s.Verifier, new([earlier, changed])), default);
+        var result = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([earlier, changed])), default);
         Assert.Equal("operation_conflict", result.Error);
         Assert.Null(result.Details);
         await using var db = fixture.CreateContext();
@@ -148,20 +151,23 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var s = await ProfileSetup.Create(fixture, keys);
         var store = new SyncEditsStore(fixture, s_options);
         var edit = Create();
-        var initial = await store.UploadAsync(new(s.Actor, s.Verifier, new([edit])), default);
+        var initial = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default);
         Assert.Null(initial.Error);
         var previous = Assert.Single(initial.Details!.Outcomes);
         foreach (var offset in new[] { -1, 0, 1 })
         {
-            var update = new SyncRecordUpdate(Guid.NewGuid(), new(edit.ResourceId, ProfileSetup.Envelope(), edit.EditedAt.AddSeconds(offset)));
-            var result = await store.UploadAsync(new(s.Actor, s.Verifier, new([update])), default);
+            var update = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(edit.ResourceId, ProfileSetup.Envelope(), edit.EditedAt.AddSeconds(offset)));
+            var result = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([update])), default);
             Assert.Null(result.Error);
             var item = Assert.Single(result.Details!.Outcomes);
             Assert.Equal(offset < 0 ? "superseded" : "applied", item.Status);
             if (offset >= 0)
             { Assert.True(item.ServerSequence > previous.ServerSequence); Assert.Equal(previous.Revision + 1, item.Revision); }
             else
+            {
                 Assert.Equal(previous.ServerSequence, item.ServerSequence);
+            }
+
             previous = item;
         }
     }
@@ -171,9 +177,9 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         using var keys = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, keys);
         var store = new SyncEditsStore(fixture, s_options);
-        var denied = new SyncRecordUpdate(Guid.NewGuid(), new(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000)));
+        var denied = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000)));
         var create = Create();
-        var result = await store.UploadAsync(new(s.Actor, s.Verifier, new([denied, create])), default);
+        var result = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([denied, create])), default);
         Assert.Null(result.Error);
         Assert.Equal("denied", result.Details!.Outcomes[0].Status);
         Assert.Null(result.Details.Outcomes[0].Revision);
@@ -189,13 +195,16 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var edit = Create();
         var store = new SyncEditsStore(fixture, s_options);
         if (known)
-            Assert.Null((await store.UploadAsync(new(s.Actor, s.Verifier, new([edit])), default)).Error);
+        {
+            Assert.Null((await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default)).Error);
+        }
+
         await using var db = fixture.CreateContext();
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = edit.ResourceId, DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = edit.ResourceId, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         await db.Records.Where(x => x.PublicId == edit.ResourceId).ExecuteDeleteAsync();
-        var update = new SyncRecordUpdate(Guid.NewGuid(), new(edit.ResourceId, ProfileSetup.Envelope(), edit.EditedAt.AddSeconds(1)));
-        var result = await store.UploadAsync(new(s.Actor, s.Verifier, new([update])), default);
+        var update = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(edit.ResourceId, ProfileSetup.Envelope(), edit.EditedAt.AddSeconds(1)));
+        var result = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([update])), default);
         Assert.Null(result.Error);
         var item = Assert.Single(result.Details!.Outcomes);
         Assert.Equal(known ? "permanently-deleted" : "denied", item.Status);
@@ -209,7 +218,7 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var s = await ProfileSetup.Create(fixture, keys);
         var edit = Create();
         var store = new SyncEditsStore(fixture, s_options);
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new([edit]));
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit]));
         Assert.Null((await store.UploadAsync(request, default)).Error);
         await using var db = fixture.CreateContext();
         await db.SyncOperations.Where(x => x.AccountId == s.InternalId && x.OperationId == edit.OperationId)

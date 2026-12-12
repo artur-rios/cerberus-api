@@ -6,7 +6,6 @@ using ArturRios.Cerberus.Data.Folders;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Resources;
-using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Folders;
 using ArturRios.Cerberus.Domain.Profiles;
@@ -28,11 +27,20 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new SyncEditsResult(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+        {
+            return new SyncEditsResult(Error: "vault_access_required");
+        }
+
         if (request.Input?.IsValid(options.MaxPageSize) != true)
-            return new(Error: "validation_failed");
+        {
+            return new SyncEditsResult(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -40,7 +48,10 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
             var initial = await ReadScope(db, request, ct);
             var error = AuthorityError(initial);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new SyncEditsResult(Error: error);
+            }
+
             var original = initial!;
             // All roots in the same public-ID order as sharing and download. The
             // Exclusive owner roots also serialize batches from distinct recipients:
@@ -53,13 +64,21 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
             }
             error = Recheck(await ReadScope(db, request, ct), original);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new SyncEditsResult(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={original.SessionId} AND account_id={original.InternalId} FOR UPDATE", ct);
             if (original.ProfileInternalId is { } profile)
+            {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={profile} AND account_id={original.InternalId} FOR UPDATE", ct);
+            }
+
             error = Recheck(await ReadScope(db, request, ct), original);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new SyncEditsResult(Error: error);
+            }
             // Standalone shared record/folder writers take collection SHARE locks
             // before target locks, without locking the foreign owner's account.
             // Lock all captured owners' collections before any child target lock:
@@ -71,7 +90,10 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
                 """, ct);
             error = Recheck(await ReadScope(db, request, ct), original);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new SyncEditsResult(Error: error);
+            }
+
             var contexts = new TransactionContextFactory(factory, db);
             var outcomes = new List<SyncEditOutcome>();
             foreach (var edit in request.Input.Edits)
@@ -81,34 +103,50 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
                 if (existing is not null)
                 {
                     if (!StoredValid(existing))
-                        return new(Error: "persistence_unavailable");
+                    {
+                        return new SyncEditsResult(Error: "persistence_unavailable");
+                    }
+
                     if (existing.ScopeProfileId != original.ProfileId || !CryptographicOperations.FixedTimeEquals(existing.RequestFingerprint, fingerprint))
-                        return new(Error: "operation_conflict");
+                    {
+                        return new SyncEditsResult(Error: "operation_conflict");
+                    }
+
                     if (existing.ResourceKind != edit.ResourceKind || existing.ResourceId != edit.ResourceId || existing.Action != edit.Action)
-                        return new(Error: "persistence_unavailable");
+                    {
+                        return new SyncEditsResult(Error: "persistence_unavailable");
+                    }
                 }
                 var terminal = await db.TerminalErasures.AnyAsync(x => x.ResourceKind == edit.ResourceKind && x.ResourceId == edit.ResourceId, ct);
                 SyncEditOutcome outcome;
                 if (terminal || existing?.Status == "permanently-deleted")
                 {
                     var known = existing?.Status is "applied" or "superseded" or "permanently-deleted" || await Known(db, original, edit, ct);
-                    outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, known ? "permanently-deleted" : "denied");
+                    outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, known ? "permanently-deleted" : "denied");
                 }
                 else if (existing is not null)
                 {
                     if (existing.Status == "denied")
-                        outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                    {
+                        outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                    }
                     else
                     {
                         // Recheck native WRITE authority without executing another
                         // write; current grant/ancestry/protection validation is reused.
                         var permitted = await Inspect(contexts, request, edit, ct);
                         if (permitted.Error is "not_found" or "vault_access_denied")
-                            outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                        {
+                            outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                        }
                         else if (permitted.Error is not null)
-                            return new(Error: permitted.Error);
+                        {
+                            return new SyncEditsResult(Error: permitted.Error);
+                        }
                         else
+                        {
                             outcome = Outcome(existing);
+                        }
                     }
                 }
                 else
@@ -118,34 +156,53 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
                     {
                         var data = result.Data;
                         if (data is null || data.Id != edit.ResourceId)
-                            return new(Error: "persistence_unavailable");
-                        outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, result.Error == "superseded" ? "superseded" : "applied",
+                        {
+                            return new SyncEditsResult(Error: "persistence_unavailable");
+                        }
+
+                        outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, result.Error == "superseded" ? "superseded" : "applied",
                             data.Revision, data.Sequence, data.EditedAt);
                     }
                     else if (result.Error is "not_found" or "vault_access_denied")
-                        outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                    {
+                        outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                    }
                     else if (result.Error == "revision_conflict" && edit.Action == "create")
                     {
                         var visible = await Inspect(contexts, request, edit, ct);
                         if (visible.Error is "not_found" or "vault_access_denied")
-                            outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                        {
+                            outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, "denied");
+                        }
                         else if (visible.Error is not null)
-                            return new(Error: visible.Error);
+                        {
+                            return new SyncEditsResult(Error: visible.Error);
+                        }
                         else
-                            outcome = new(edit.OperationId, edit.ResourceKind, edit.ResourceId, "superseded", visible.Data!.Revision, visible.Data.Sequence, visible.Data.EditedAt);
+                        {
+                            outcome = new SyncEditOutcome(edit.OperationId, edit.ResourceKind, edit.ResourceId, "superseded", visible.Data!.Revision, visible.Data.Sequence, visible.Data.EditedAt);
+                        }
                     }
                     else
-                        return new(Error: result.Error);
+                    {
+                        return new SyncEditsResult(Error: result.Error);
+                    }
                 }
                 if (!outcome.IsValid())
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new SyncEditsResult(Error: "persistence_unavailable");
+                }
+
                 error = Recheck(await ReadScope(db, request, ct), original);
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new SyncEditsResult(Error: error);
+                }
+
                 if (existing is null)
                 {
                     var now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync(ct);
-                    db.SyncOperations.Add(new()
+                    db.SyncOperations.Add(new SyncOperation
                     {
                         AccountId = original.InternalId,
                         OperationId = edit.OperationId,
@@ -167,18 +224,21 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
             var final = await ReadScope(db, request, ct);
             error = Recheck(final, original);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new SyncEditsResult(Error: error);
+            }
+
             await tx.CommitAsync(ct);
-            return new(new(final!.AccountId, final.ProfileId, final.DatabaseNow, outcomes));
+            return new SyncEditsResult(new SyncEditsDetails(final!.AccountId, final.ProfileId, final.DatabaseNow, outcomes));
         }
         catch (Exception e) when (e is PostgresException { SqlState: "2200H" }
             or DbUpdateException { InnerException: PostgresException { SqlState: "2200H" } })
-        { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
-        catch (DbUpdateConcurrencyException) { return new(Error: "revision_conflict"); }
+        { return new SyncEditsResult(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new SyncEditsResult(Error: "persistence_unavailable"); }
+        catch (DbUpdateConcurrencyException) { return new SyncEditsResult(Error: "revision_conflict"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new SyncEditsResult(Error: "persistence_unavailable"); }
     }
     private static bool StoredValid(SyncOperation value) => value.RequestFingerprint.Length == 32 && value.Action is "create" or "update"
         && value.ScopeProfileId != Guid.Empty && SyncResourceData.ValidTime(value.CreatedAt) && Outcome(value).IsValid();
@@ -196,12 +256,12 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
     {
         return e switch
         {
-            SyncRecordCreate c => Map(await new RecordCreateStore(contexts).CreateAsync(new(r.Actor, r.AccessVerifier, c.Input), ct), x => new(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt)),
-            SyncFolderCreate c => Map(await new FolderCreateStore(contexts).CreateAsync(new(r.Actor, r.AccessVerifier, c.Input), ct), x => new(x.FolderId, x.Revision, x.ServerSequence, x.EditedAt)),
-            SyncCollectionCreate c => Map(await new CollectionCreateStore(contexts).CreateAsync(new(r.Actor, r.AccessVerifier, c.Input), ct), x => new(x.CollectionId, x.Revision, x.ServerSequence, x.EditedAt)),
-            SyncProfileCreate c => Map(await new ProfileCreateStore(contexts).CreateAsync(new(r.Actor, r.AccessVerifier, c.Input), ct), x => new(x.ProfileId, x.Revision, x.ServerSequence, x.EditedAt)),
+            SyncRecordCreate c => Map(await new RecordCreateStore(contexts).CreateAsync(new RecordCreateRequest(r.Actor, r.AccessVerifier, c.Input), ct), x => new Metadata(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt)),
+            SyncFolderCreate c => Map(await new FolderCreateStore(contexts).CreateAsync(new FolderCreateRequest(r.Actor, r.AccessVerifier, c.Input), ct), x => new Metadata(x.FolderId, x.Revision, x.ServerSequence, x.EditedAt)),
+            SyncCollectionCreate c => Map(await new CollectionCreateStore(contexts).CreateAsync(new CollectionCreateRequest(r.Actor, r.AccessVerifier, c.Input), ct), x => new Metadata(x.CollectionId, x.Revision, x.ServerSequence, x.EditedAt)),
+            SyncProfileCreate c => Map(await new ProfileCreateStore(contexts).CreateAsync(new ProfileCreateRequest(r.Actor, r.AccessVerifier, c.Input), ct), x => new Metadata(x.ProfileId, x.Revision, x.ServerSequence, x.EditedAt)),
             SyncContentUpdate u => await Update(contexts, r, e.ResourceKind, u.Input, false, ct),
-            _ => new(Error: "validation_failed")
+            _ => new NativeResult(Error: "validation_failed")
         };
     }
     private static Task<NativeResult> Inspect(IDbContextFactory<AppDbContext> contexts, SyncEditsRequest r, SyncEditInput e, CancellationToken ct)
@@ -215,17 +275,17 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
             SyncProfileCreate c => c.Input.Envelope,
             _ => throw new JsonException()
         };
-        return Update(contexts, r, e.ResourceKind, new(e.ResourceId, envelope, e.EditedAt), true, ct);
+        return Update(contexts, r, e.ResourceKind, new SyncContentEditInput(e.ResourceId, envelope, e.EditedAt), true, ct);
     }
     private static async Task<NativeResult> Update(IDbContextFactory<AppDbContext> contexts, SyncEditsRequest r, string kind, SyncContentEditInput input, bool inspect, CancellationToken ct)
     {
         return kind switch
         {
-            "record" => Map(await new RecordUpdateStore(contexts).UpdateAsync(new(r.Actor, r.AccessVerifier, input.ResourceId, new(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt)),
-            "folder" => Map(await new FolderUpdateStore(contexts).UpdateAsync(new(r.Actor, r.AccessVerifier, input.ResourceId, new(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new(x.FolderId, x.Revision, x.ServerSequence, x.EditedAt)),
-            "collection" => Map(await new CollectionUpdateStore(contexts).UpdateAsync(new(r.Actor, r.AccessVerifier, input.ResourceId, new(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new(x.CollectionId, x.Revision, x.ServerSequence, x.EditedAt)),
-            "profile" => Map(await new ProfileUpdateStore(contexts).UpdateAsync(new(r.Actor, r.AccessVerifier, input.ResourceId, new(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new(x.ProfileId, x.Revision, x.ServerSequence, x.EditedAt)),
-            _ => new(Error: "validation_failed")
+            "record" => Map(await new RecordUpdateStore(contexts).UpdateAsync(new RecordUpdateRequest(r.Actor, r.AccessVerifier, input.ResourceId, new RecordUpdateInput(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new Metadata(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt)),
+            "folder" => Map(await new FolderUpdateStore(contexts).UpdateAsync(new FolderUpdateRequest(r.Actor, r.AccessVerifier, input.ResourceId, new FolderUpdateInput(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new Metadata(x.FolderId, x.Revision, x.ServerSequence, x.EditedAt)),
+            "collection" => Map(await new CollectionUpdateStore(contexts).UpdateAsync(new CollectionUpdateRequest(r.Actor, r.AccessVerifier, input.ResourceId, new CollectionUpdateInput(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new Metadata(x.CollectionId, x.Revision, x.ServerSequence, x.EditedAt)),
+            "profile" => Map(await new ProfileUpdateStore(contexts).UpdateAsync(new ProfileUpdateRequest(r.Actor, r.AccessVerifier, input.ResourceId, new ProfileUpdateInput(1, input.Envelope, input.EditedAt), true, inspect), ct), x => new Metadata(x.ProfileId, x.Revision, x.ServerSequence, x.EditedAt)),
+            _ => new NativeResult(Error: "validation_failed")
         };
     }
     private static string? AuthorityError(Scope? s) => s is null || !s.Active ? "not_found" : !s.Allowed ? "vault_access_denied"
@@ -234,7 +294,10 @@ public sealed class SyncEditsStore(IDbContextFactory<AppDbContext> factory, Cerb
     {
         var error = AuthorityError(s);
         if (error is not null)
+        {
             return error;
+        }
+
         return s!.InternalId != original.InternalId || s.AccountId != original.AccountId || s.SessionId != original.SessionId
             || s.ProfileInternalId != original.ProfileInternalId || s.ProfileId != original.ProfileId || s.PolicyRevision != original.PolicyRevision
             || s.Generation != original.Generation || !s.ForeignOwners.ToHashSet().SetEquals(original.ForeignOwners) ? "revision_conflict" : null;

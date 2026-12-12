@@ -27,13 +27,25 @@ public class UpdateAccountHandlerTests
         command.SetAccess(invalid == "identity" ? Guid.Empty : s_identity,
             invalid == "missingAccess" ? null : invalid == "emptyAccess" ? "" : invalid == "malformedAccess" ? "bad" : Handle);
         if (invalid == "zeroRevision")
+        {
             command.ExpectedRevision = 0;
+        }
+
         if (invalid == "negativeRevision")
+        {
             command.ExpectedRevision = -1;
+        }
+
         if (invalid == "nullEnvelope")
+        {
             command.Details = null!;
+        }
+
         if (invalid == "invalidEnvelope")
+        {
             command.Details = command.Details with { Format = "unsupported" };
+        }
+
         var result = await Handler(new Mock<IAccountUpdateStore>(MockBehavior.Strict).Object).HandleAsync(command);
         Assert.False(result.Success);
         Assert.Contains(error, result.Errors);
@@ -106,7 +118,7 @@ public class UpdateAccountHandlerTests
         var command = new UpdateAccountCommand
         {
             ExpectedRevision = 3,
-            Details = new("cerberus-content-v1", 1, Handle, "AAAAAAAAAAAAAAAA", "BAUG", "AAAAAAAAAAAAAAAAAAAAAA")
+            Details = new EncryptedEnvelope("cerberus-content-v1", 1, Handle, "AAAAAAAAAAAAAAAA", "BAUG", "AAAAAAAAAAAAAAAAAAAAAA")
         };
         command.SetAccess(s_identity, Handle);
         return command;

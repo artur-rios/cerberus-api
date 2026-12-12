@@ -1,4 +1,3 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -124,7 +123,10 @@ public class HeimdallApplicationTokenValidatorTests
         }
         var raw = JsonSerializer.Serialize(p);
         if (kind.StartsWith("duplicate", StringComparison.Ordinal))
+        {
             raw = raw[..^1] + "," + JsonSerializer.Serialize(kind == "duplicateId" ? "id" : kind == "duplicateKind" ? "tokenKind" : "aud") + ":" + JsonSerializer.Serialize(kind == "duplicateId" ? Guid.NewGuid().ToString() : kind == "duplicateKind" ? "application" : o.AuthApplicationAudience) + "}";
+        }
+
         var token = ApplicationAuthFixture.Raw(raw, kind == "signature" ? new string('z', 40) : o.AuthValidationSecret!, kind == "algorithm" ? SecurityAlgorithms.HmacSha384 : SecurityAlgorithms.HmacSha256);
         Assert.Null(await new HeimdallApplicationTokenValidator(o).ValidateAsync(token));
     }
@@ -172,7 +174,7 @@ internal static class ApplicationAuthFixture
     internal static CerberusOptions Options()
     { var o = CerberusOptionsValidatorTests.ValidOptions(); o.AuthApplicationAudience = "fixture-applications"; o.AuthValidationSecretPrevious = "previous-fixture-signing-key-at-least-32-bytes"; return o; }
     internal static Dictionary<string, object> Payload(CerberusOptions o)
-    { var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); return new() { ["iss"] = o.AuthIssuer!, ["aud"] = o.AuthApplicationAudience!, ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = o.HeimdallScopeId.ToString(), ["credentialId"] = Guid.NewGuid().ToString(), ["tokenKind"] = "application", ["name"] = "Fixture Application", ["iat"] = now - 1, ["nbf"] = now - 1, ["exp"] = now + 60 }; }
+    { var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); return new Dictionary<string, object> { ["iss"] = o.AuthIssuer!, ["aud"] = o.AuthApplicationAudience!, ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = o.HeimdallScopeId.ToString(), ["credentialId"] = Guid.NewGuid().ToString(), ["tokenKind"] = "application", ["name"] = "Fixture Application", ["iat"] = now - 1, ["nbf"] = now - 1, ["exp"] = now + 60 }; }
     internal static string Token(CerberusOptions o, Dictionary<string, object> payload, string? key = null) => Raw(JsonSerializer.Serialize(payload), key ?? o.AuthValidationSecret!);
     internal static string Raw(string payload, string key, string algorithm = SecurityAlgorithms.HmacSha256)
     {

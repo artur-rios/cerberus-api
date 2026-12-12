@@ -163,7 +163,9 @@ public class GrantCollectionAccessHandlerTests
         Assert.Null(result.Data);
         Assert.Equal(new[] { error }, result.Errors);
         if (kind is not ("actor" or "missingAccess" or "emptyAccess" or "invalidAccess" or "collection"))
+        {
             Assert.False(command.ToInput().IsValid());
+        }
     }
 
     [UnitTheory]
@@ -244,7 +246,7 @@ public class GrantCollectionAccessHandlerTests
     [InlineData("", "persistence_unavailable", 503)]
     public async Task GivenStoreError_WhenHandling_ThenAllowlistOnlySafeFailures(string error, string expected, int status)
     {
-        var result = await Handler(Store(new(Error: error)).Object).HandleAsync(Command());
+        var result = await Handler(Store(new VaultResult<CollectionGrantDetails>(Error: error)).Object).HandleAsync(Command());
         Assert.False(result.Success);
         Assert.Null(result.Data);
         Assert.Equal(new[] { expected }, result.Errors);
@@ -260,7 +262,7 @@ public class GrantCollectionAccessHandlerTests
     [InlineData("secret_recipient_123")]
     public async Task GivenStoreErrorWithData_WhenHandling_ThenFailClosed(string error)
     {
-        var result = await Handler(Store(new(Details(), error)).Object).HandleAsync(Command());
+        var result = await Handler(Store(new VaultResult<CollectionGrantDetails>(Details(), error)).Object).HandleAsync(Command());
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
     }
@@ -307,7 +309,7 @@ public class GrantCollectionAccessHandlerTests
             "duplicateFolder" => details with { FolderIds = [s_first, s_first] },
             _ => details
         };
-        var result = await Handler(Store(kind == "nullResult" ? null! : new(details)).Object).HandleAsync(Command());
+        var result = await Handler(Store(kind == "nullResult" ? null! : new VaultResult<CollectionGrantDetails>(details)).Object).HandleAsync(Command());
         Assert.False(result.Success);
         Assert.Null(result.Data);
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
@@ -414,9 +416,15 @@ public class GrantCollectionAccessHandlerTests
         }
         var json = body.ToJsonString();
         if (kind == "duplicateRevision")
+        {
             json = json.Insert(1, "\"expectedRevision\":null,");
+        }
+
         if (kind == "duplicateEpoch")
+        {
             json = json.Replace("\"keyEpoch\":1", "\"keyEpoch\":1,\"keyEpoch\":1");
+        }
+
         AssertRejectedJson(json);
     }
 

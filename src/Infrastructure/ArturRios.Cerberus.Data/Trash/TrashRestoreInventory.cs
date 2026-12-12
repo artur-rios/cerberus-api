@@ -3,7 +3,6 @@ using ArturRios.Cerberus.Data.Resources;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
-using ArturRios.Cerberus.Domain.Trash;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
@@ -56,11 +55,20 @@ internal static class TrashRestoreInventory
         {
             var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(row.Envelope, TrashJson.s_options);
             if (envelope?.IsValid() != true)
+            {
                 return false;
+            }
+
             if (row.Kind == "collection" && row.KeyEpoch != envelope.KeyEpoch)
+            {
                 return false;
+            }
+
             if (row.Kind != "profile")
+            {
                 return true;
+            }
+
             var wrappers = row.KeyWrappers is null ? null : JsonSerializer.Deserialize<ProfileKeyWrappers>(row.KeyWrappers, TrashJson.s_options);
             var protection = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == row.AccountId, ct);
             return CollectionGrantBinding.TryReadPins(protection, out var pins) && wrappers?.IsValid() == true
@@ -130,9 +138,12 @@ internal static class TrashRestoreInventory
             _ => throw new InvalidOperationException("Invalid active parent.")
         };
         var sql = update + "revision=r.revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp=@stamp WHERE r.account_id=@owner AND r.public_id=@id AND r.revision=@revision AND r.server_sequence=@sequence AND r.envelope=@envelope AND r.deleted_at IS NULL AND r.purge_at IS NULL AND NOT EXISTS(SELECT FROM cerberus.terminal_erasure t WHERE t.resource_kind=@kind AND t.resource_id=r.public_id)";
-        var args = Parameters(row, row.Parent, stamp).Append<object>(new NpgsqlParameter("kind", row.Kind)).ToArray();
+        var args = Parameters(row, row.Parent, stamp).Append(new NpgsqlParameter("kind", row.Kind)).ToArray();
         if (await db.Database.ExecuteSqlRawAsync(sql, args, ct) != 1)
+        {
             return false;
+        }
+
         var after = await ReadAsync(db, row.Kind, row.AccountId, row.PublicId, ct);
         return after is not null && Preserved(row, after, row.Parent, stamp);
     }

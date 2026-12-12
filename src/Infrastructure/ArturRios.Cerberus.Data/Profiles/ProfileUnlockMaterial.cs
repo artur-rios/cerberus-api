@@ -12,7 +12,10 @@ internal static class ProfileUnlockMaterial
     {
         var protection = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == accountId, ct);
         if (!CollectionGrantBinding.TryReadPins(protection, out var pins))
+        {
             throw new JsonException("Invalid current protection.");
+        }
+
         var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(profile.Envelope, s_json);
         var wrappers = JsonSerializer.Deserialize<ProfileKeyWrappers>(profile.KeyWrappers, s_json);
         var material = new ProfileAccessMaterial(accountPublicId, profile.PublicId, profile.Revision, envelope!, wrappers!);
@@ -20,7 +23,10 @@ internal static class ProfileUnlockMaterial
             || profile.EditedAt.Offset != TimeSpan.Zero || profile.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond != 0
             || !wrappers!.IsBound(accountPublicId, profile.PublicId, envelope!.KeyEpoch, wrappers.MasterKeyWrapper.GrantRevision, actor, pins!)
             || !await ProfileVerifierIsolation.IsUniqueAsync(db, accountId, wrappers.UnlockVerifier, profile.Id, ct))
+        {
             throw new JsonException("Invalid scoped protection.");
+        }
+
         return material;
     }
 }

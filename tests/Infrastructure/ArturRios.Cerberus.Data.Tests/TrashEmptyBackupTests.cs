@@ -1,9 +1,9 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Trash;
+using ArturRios.Cerberus.Domain.Records;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Operations;
 using ArturRios.Cerberus.TestSupport;
@@ -27,7 +27,7 @@ public class TrashEmptyBackupTests
             var backup = await isolated.BackupAsync();
             await TrashEmptyNativeSetup.Trash(isolated, w);
             var ledger = new FileErasureLedger(directory);
-            var result = await new TrashEmptyStore(isolated, ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).EmptyAsync(new(w.Owner.Actor, w.Owner.Verifier, 1), default);
+            var result = await new TrashEmptyStore(isolated, ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).EmptyAsync(new TrashEmptyRequest(w.Owner.Actor, w.Owner.Verifier, 1), default);
             Assert.Null(result.Error);
             Assert.Equal(7, result.Data!.TotalPurged);
             Assert.Equal(7, Directory.GetFiles(directory, "*.json").Length);
@@ -44,7 +44,7 @@ public class TrashEmptyBackupTests
             await TrashEmptyNativeSetup.Gone(isolated, w);
             await using (var check = isolated.CreateContext())
             { var selected = await check.VaultAccessSessions.AsNoTracking().SingleAsync(x => x.HandleVerifier == w.SelectedVerifier); Assert.Equal(w.Profile, selected.ProfileId); Assert.True(selected.Revoked); }
-            var recreated = await new RecordCreateStore(isolated).CreateAsync(new(w.Owner.Actor, w.Owner.Verifier, new(w.Owned.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], null)), default);
+            var recreated = await new RecordCreateStore(isolated).CreateAsync(new RecordCreateRequest(w.Owner.Actor, w.Owner.Verifier, new RecordCreateInput(w.Owned.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], null)), default);
             Assert.Equal("revision_conflict", recreated.Error);
         }
         finally { await isolated.DisposeAsync(); Directory.Delete(directory, true); }
@@ -58,7 +58,10 @@ public class TrashEmptyBackupTests
         var links = foreign["PC"]!.AsArray();
         Assert.Single(links, x => x!["CollectionId"]!.GetValue<long>() == erasedCollection);
         foreach (var link in links.Where(x => x!["CollectionId"]!.GetValue<long>() == erasedCollection).ToArray())
+        {
             links.Remove(link);
+        }
+
         root["Foreign"] = foreign;
         return root;
     }

@@ -41,9 +41,13 @@ public sealed class SecurityBarrierTests
             .InvokeAsync(context, new HeimdallTokenValidator(options), upstream.Object, new HeimdallApplicationTokenValidator(options));
         Assert.Equal(active, called);
         if (active)
+        {
             Assert.Equal("527a1001-8ef5-4c9b-a565-222222222222", context.User.FindFirst("id")?.Value);
+        }
         else
+        {
             Assert.Equal(401, context.Response.StatusCode);
+        }
     }
 
     [UnitFact]

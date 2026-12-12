@@ -1,7 +1,6 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
+using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
@@ -26,7 +25,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { await using var db = fixture.CreateContext(); var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); if (stolen) job.ClaimToken = Guid.NewGuid(); else job.ClaimExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); await db.SaveChangesAsync(); });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { await using var db = fixture.CreateContext(); var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); if (stolen) { job.ClaimToken = Guid.NewGuid(); } else { job.ClaimExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); } await db.SaveChangesAsync(); });
         Assert.Equal("persistence_unavailable", (await Store(ledger).EmptyAsync(Request(s), default)).Error);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
         Assert.True(await Exists(root));
@@ -54,9 +53,9 @@ public partial class TrashEmptyStoreTests
         await using (var db = fixture.CreateContext())
         {
             if (target == "selected_session")
-            { var p = await db.Profiles.SingleAsync(x => x.PublicId == root.ResourceId); db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = p.Id, HandleVerifier = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)), IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); }
+            { var p = await db.Profiles.SingleAsync(x => x.PublicId == root.ResourceId); db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = p.Id, HandleVerifier = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)), IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); }
             if (target == "child_record")
-            { var folder = await db.Folders.SingleAsync(x => x.PublicId == root.ResourceId); db.Records.Add(new() { AccountId = s.InternalId, PublicId = Guid.NewGuid(), FolderId = folder.Id, Envelope = folder.Envelope, EditedAt = DateTimeOffset.UnixEpoch }); }
+            { var folder = await db.Folders.SingleAsync(x => x.PublicId == root.ResourceId); db.Records.Add(new VaultRecord { AccountId = s.InternalId, PublicId = Guid.NewGuid(), FolderId = folder.Id, Envelope = folder.Envelope, EditedAt = DateTimeOffset.UnixEpoch }); }
             await db.SaveChangesAsync();
         }
         // The lease expires in the worker's own transaction right before the physical statement.
@@ -89,7 +88,7 @@ public partial class TrashEmptyStoreTests
         await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await AssociationSetup.Profile(fixture, s, keys);
         await using (var db = fixture.CreateContext())
-        { db.RetentionWorkItems.Add(new() { OperationKey = "trash-erase/" + s.AccountId, DueAt = DateTimeOffset.UtcNow.AddMinutes(-1) }); await db.SaveChangesAsync(); }
+        { db.RetentionWorkItems.Add(new RetentionWorkItem { OperationKey = "trash-erase/" + s.AccountId, DueAt = DateTimeOffset.UtcNow.AddMinutes(-1) }); await db.SaveChangesAsync(); }
         var deadline = await RealTime.SessionExpiresSoon(fixture, s.Verifier);
         var before = await State(s);
         await using var held = fixture.CreateContext();
@@ -146,7 +145,7 @@ public partial class TrashEmptyStoreTests
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         RetentionClaim claim;
         await using (var db = fixture.CreateContext())
-        { var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); job.ClaimExpiresAt = deadline; await db.SaveChangesAsync(); claim = new(job.PublicId, job.ClaimToken!.Value, job.OperationKey, deadline); }
+        { var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); job.ClaimExpiresAt = deadline; await db.SaveChangesAsync(); claim = new RetentionClaim(job.PublicId, job.ClaimToken!.Value, job.OperationKey, deadline); }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
@@ -177,7 +176,7 @@ public partial class TrashEmptyStoreTests
     {
         internal bool Reached { get; private set; }
         internal int Affected { get; private set; } = -1;
-        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (Reached && match(c)) Affected = r; return ValueTask.FromResult(r); }
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (Reached && match(c)) { Affected = r; } return ValueTask.FromResult(r); }
         private async Task Visit(DbCommand c) { if (!Reached && match(c)) { Reached = true; await before(c); } }
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { await Visit(c); return r; }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { await Visit(c); return r; }

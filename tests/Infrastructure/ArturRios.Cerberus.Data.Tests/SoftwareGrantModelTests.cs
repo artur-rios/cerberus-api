@@ -51,7 +51,9 @@ public sealed class SoftwareGrantModelTests
         Assert.Equal("bytea", material.GetColumnType());
         Assert.Equal(column, material.GetColumnName(StoreObjectIdentifier.Table(table, "cerberus")));
         foreach (var field in entity.GetProperties())
+        {
             Assert.False(field.IsNullable);
+        }
     }
 
     [UnitTheory]
@@ -103,7 +105,10 @@ public sealed class SoftwareGrantMigrationTests(PostgresFixture fixture) : IClas
         await admin.OpenAsync();
         var database = "software_grants_" + Guid.NewGuid().ToString("N");
         await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", admin))
+        {
             await create.ExecuteNonQueryAsync();
+        }
+
         try
         {
             connection.Database = database;
@@ -121,8 +126,8 @@ public sealed class SoftwareGrantMigrationTests(PostgresFixture fixture) : IClas
             var collection = new VaultCollection { PublicId = Guid.NewGuid(), AccountId = account.Id, Envelope = [8], EditedAt = DateTimeOffset.UnixEpoch };
             db.AddRange(grant, record, collection);
             await db.SaveChangesAsync();
-            db.SoftwareGrantRecords.Add(new() { AccountId = account.Id, GrantId = grant.Id, RecordId = record.Id, RecipientKeyEnvelope = [9] });
-            db.SoftwareGrantCollections.Add(new() { AccountId = account.Id, GrantId = grant.Id, CollectionId = collection.Id, RecipientKeyEnvelope = [10] });
+            db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = account.Id, GrantId = grant.Id, RecordId = record.Id, RecipientKeyEnvelope = [9] });
+            db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = account.Id, GrantId = grant.Id, CollectionId = collection.Id, RecipientKeyEnvelope = [10] });
             await db.SaveChangesAsync();
             grant.State = SoftwareGrantState.Revoked;
             await db.SaveChangesAsync();

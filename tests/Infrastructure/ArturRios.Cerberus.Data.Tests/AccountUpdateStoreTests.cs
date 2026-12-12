@@ -40,7 +40,10 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         if (error is null)
         { Assert.Equal(input.AccountId, result.Id); Assert.Equal(4, result.Revision); }
         else
+        {
             Assert.Null(result.Id);
+        }
+
         await using var after = fixture.CreateContext();
         var account = await after.Accounts.SingleAsync(x => x.PublicId == input.AccountId);
         Assert.Equal(error is null ? [7, 8, 9] : [1, 2, 3], account.DetailsEnvelope);
@@ -54,7 +57,7 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         {
             var session = await after.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == input.Request.Verifier);
             Assert.Equal(state == "revoked", session.Revoked);
-            Assert.Equal(state == "profile" ? 42 : (long?)null, session.ProfileId);
+            Assert.Equal(state == "profile" ? 42 : null, session.ProfileId);
         }
     }
 
@@ -96,13 +99,25 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
             if (change == "closure")
             { account.State = AccountState.ClosurePending; account.Revision++; }
             if (change == "revocation")
+            {
                 session.Revoked = true;
+            }
+
             if (change == "policy")
+            {
                 account.PolicyRevision++;
+            }
+
             if (change == "expiry")
+            {
                 session.ExpiresAt = s_now;
+            }
+
             if (change == "erasure")
+            {
                 competing.TerminalErasures.Add(new TerminalErasure { ResourceId = input.AccountId, ResourceKind = "account", DeletedAt = s_now });
+            }
+
             await competing.SaveChangesAsync();
         });
         var result = await new AccountUpdateStore(new InterceptingFactory(fixture, interceptor)).UpdateAsync(input.Request, default);
@@ -199,6 +214,7 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
             sessionOwner = other.Id;
         }
         if (state != "missingSession")
+        {
             context.VaultAccessSessions.Add(new VaultAccessSession
             {
                 AccountId = sessionOwner,
@@ -210,10 +226,15 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
                 PolicyRevision = state == "stalePolicy" ? 0 : 1,
                 RevocationGeneration = state == "staleGeneration" ? 0 : 1
             });
+        }
+
         if (state == "erased")
+        {
             context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = s_now });
+        }
+
         await context.SaveChangesAsync();
-        return (id, identity, new(state == "missing" ? Guid.NewGuid() : identity, verifier,
+        return (id, identity, new AccountUpdateRequest(state == "missing" ? Guid.NewGuid() : identity, verifier,
             state == "staleRevision" ? 2 : account.Revision, [7, 8, 9], s_now));
     }
 
@@ -233,7 +254,7 @@ public class AccountUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         public AppDbContext CreateDbContext()
         {
             using var source = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(source.Database.GetConnectionString()).AddInterceptors(interceptor).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(source.Database.GetConnectionString()).AddInterceptors(interceptor).Options);
         }
     }
     private sealed class UnavailableFactory : IDbContextFactory<AppDbContext>

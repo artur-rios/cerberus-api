@@ -78,7 +78,7 @@ public class UpdateCollectionHandlerTests
                 command.Envelope = command.Envelope with { Ciphertext = "AQID=" };
                 break;
             case "time":
-                command.EditedAt = new(9, TimeSpan.Zero);
+                command.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
                 break;
             case "offset":
                 command.EditedAt = command.EditedAt.ToOffset(TimeSpan.FromHours(1));
@@ -101,13 +101,19 @@ public class UpdateCollectionHandlerTests
     public async Task GivenValidReplacement_WhenHandling_ThenForwardTrustedContextHashAndReturnExactFourMetadataFields(string kind)
     {
         var command = Command();
-        command.EditedAt = kind == "minimum" ? new(10, TimeSpan.Zero)
+        command.EditedAt = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero)
             : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19)
             : DateTimeOffset.UnixEpoch.AddTicks(19);
         if (kind == "laterEpoch")
+        {
             command.Envelope = command.Envelope with { KeyEpoch = 7 };
+        }
+
         if (kind == "maximumRevision")
+        {
             command.ExpectedRevision = 9007199254740990;
+        }
+
         using var cancellation = new CancellationTokenSource();
         CollectionUpdateRequest? received = null;
         CancellationToken token = default;
@@ -118,7 +124,7 @@ public class UpdateCollectionHandlerTests
                 received = request;
                 token = ct;
                 return Task.FromResult(new VaultResult<CollectionCreateDetails>(
-                    new(_target, kind == "maximumRevision" ? 9007199254740991 : 2,
+                    new CollectionCreateDetails(_target, kind == "maximumRevision" ? 9007199254740991 : 2,
                         9007199254740991, Normalize(command.EditedAt))));
             });
 
@@ -183,7 +189,7 @@ public class UpdateCollectionHandlerTests
         var command = Command();
         var store = new Mock<ICollectionUpdateStore>();
         store.Setup(x => x.UpdateAsync(It.IsAny<CollectionUpdateRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<CollectionCreateDetails>(new(_target, 2, 7, Normalize(command.EditedAt)), error));
+            .ReturnsAsync(new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(_target, 2, 7, Normalize(command.EditedAt)), error));
 
         var result = await Handler(store.Object).HandleAsync(command);
 
@@ -212,7 +218,10 @@ public class UpdateCollectionHandlerTests
     {
         var command = Command();
         if (kind == "exhaustedRevision")
+        {
             command.ExpectedRevision = 9007199254740991;
+        }
+
         CollectionCreateDetails? details = new(_target, 2, 7, Normalize(command.EditedAt));
         details = kind switch
         {
@@ -326,7 +335,7 @@ public class UpdateCollectionHandlerTests
         var command = new UpdateCollectionCommand
         {
             ExpectedRevision = 1,
-            Envelope = new("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
+            Envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
             EditedAt = DateTimeOffset.UnixEpoch.AddTicks(19)
         };
         command.SetContext(_actor, Access, _target);

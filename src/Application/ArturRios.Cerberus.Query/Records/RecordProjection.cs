@@ -16,14 +16,20 @@ internal static class RecordProjection
             || row.ServerSequence is <= 0 or > ProtocolBinary.MaxInteger || row.EditedAt.Ticks < TimeSpan.TicksPerMicrosecond
             || row.EditedAt.Offset != TimeSpan.Zero || row.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond != 0
             || row.Envelope is null)
+        {
             return false;
+        }
+
         EncryptedEnvelope? envelope;
         try
         { envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(row.Envelope, s_json); }
         catch (JsonException) { return false; }
         if (envelope?.IsValid() != true)
+        {
             return false;
-        item = new(row.RecordId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
+        }
+
+        item = new RecordListItem(row.RecordId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
         return true;
     }
 }

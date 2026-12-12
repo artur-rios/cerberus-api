@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ArturRios.Cerberus.Data.Resources;
@@ -13,35 +12,52 @@ public sealed class NativeMutationTransaction : IAsyncDisposable
     private bool _completed;
     private bool _disposed;
     private NativeMutationTransaction(IDbContextTransaction transaction, string? savepoint)
-    { this._transaction = transaction; this._savepoint = savepoint; }
+    { _transaction = transaction; _savepoint = savepoint; }
 
     public static async Task<NativeMutationTransaction> BeginAsync(AppDbContext db, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var current = db.Database.CurrentTransaction;
         if (current is null)
-            return new(await db.Database.BeginTransactionAsync(ct), null);
+        {
+            return new NativeMutationTransaction(await db.Database.BeginTransactionAsync(ct), null);
+        }
+
         if (!current.SupportsSavepoints)
+        {
             throw new InvalidOperationException("Native mutation requires savepoint support.");
+        }
+
         var name = "native_" + Guid.NewGuid().ToString("N");
         await current.CreateSavepointAsync(name, ct);
-        return new(current, name);
+        return new NativeMutationTransaction(current, name);
     }
     public async Task CommitAsync(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_completed)
+        {
             throw new InvalidOperationException("Native mutation is already complete.");
+        }
+
         if (_savepoint is null)
+        {
             await _transaction.CommitAsync(ct);
+        }
         else
+        {
             await _transaction.ReleaseSavepointAsync(_savepoint, ct);
+        }
+
         _completed = true;
     }
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
+        {
             return;
+        }
+
         _disposed = true;
         if (_savepoint is null)
         { await _transaction.DisposeAsync(); return; }

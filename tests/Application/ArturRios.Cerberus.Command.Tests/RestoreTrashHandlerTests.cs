@@ -42,7 +42,7 @@ public class RestoreTrashHandlerTests
         var details = Details(kind);
         using var ct = new CancellationTokenSource();
         var store = new Mock<ITrashRestoreStore>(MockBehavior.Strict);
-        store.Setup(x => x.RestoreAsync(new(s_actor, Verifier, s_operation, 1), ct.Token)).ReturnsAsync(new VaultResult<TrashRestoreDetails>(details));
+        store.Setup(x => x.RestoreAsync(new TrashRestoreRequest(s_actor, Verifier, s_operation, 1), ct.Token)).ReturnsAsync(new VaultResult<TrashRestoreDetails>(details));
         var result = await Handler(store).HandleAsync(Command(), ct.Token);
         Assert.True(result.Success);
         Assert.Contains("trash_restored", result.Messages);
@@ -70,7 +70,7 @@ public class RestoreTrashHandlerTests
     [InlineData("trash_expired")]
     [InlineData("persistence_unavailable")]
     public async Task GivenSafePersistenceError_WhenRestoring_ThenNoPayload(string error)
-    { var r = await Handler(Store(new(Error: error))).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var r = await Handler(Store(new VaultResult<TrashRestoreDetails>(Error: error))).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("nullResult")]
     [InlineData("nullData")]
@@ -80,7 +80,7 @@ public class RestoreTrashHandlerTests
     [InlineData("withData")]
     public async Task GivenBrokenStoreContract_WhenRestoring_ThenStable503WithoutPrivateDetails(string damage)
     {
-        VaultResult<TrashRestoreDetails>? response = damage switch { "nullResult" => null, "nullData" => new(), "unknown" => new(Error: "SELECT private credentials failed"), "successError" => new(Error: "trash_restored"), "authError" => new(Error: "authentication_required"), _ => new(Details(), "not_found") };
+        VaultResult<TrashRestoreDetails>? response = damage switch { "nullResult" => null, "nullData" => new VaultResult<TrashRestoreDetails>(), "unknown" => new VaultResult<TrashRestoreDetails>(Error: "SELECT private credentials failed"), "successError" => new VaultResult<TrashRestoreDetails>(Error: "trash_restored"), "authError" => new VaultResult<TrashRestoreDetails>(Error: "authentication_required"), _ => new VaultResult<TrashRestoreDetails>(Details(), "not_found") };
         var r = await Handler(Store(response!)).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
@@ -145,7 +145,7 @@ public class RestoreTrashHandlerTests
             Items = items,
             Omissions = damage == "nullOmissions" ? null! : damage == "nullOmission" ? [null!] : damage == "duplicateOmission" ? [omission, omission] : [omission]
         };
-        var r = await Handler(Store(new(d))).HandleAsync(Command());
+        var r = await Handler(Store(new VaultResult<TrashRestoreDetails>(d))).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
@@ -157,9 +157,14 @@ public class RestoreTrashHandlerTests
         using var ct = new CancellationTokenSource();
         var store = new Mock<ITrashRestoreStore>(MockBehavior.Strict);
         if (kind == "caller")
+        {
             ct.Cancel();
+        }
         else
-            store.Setup(x => x.RestoreAsync(new(s_actor, Verifier, s_operation, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+        {
+            store.Setup(x => x.RestoreAsync(new TrashRestoreRequest(s_actor, Verifier, s_operation, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+        }
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(Command(), ct.Token));
     }
     [UnitTheory]
@@ -173,8 +178,8 @@ public class RestoreTrashHandlerTests
     [InlineData(true)]
     public async Task GivenFolderUnitWithTypedSameGuid_WhenHandling_ThenAllowOnlyDistinctSequences(bool duplicateSequence)
     {
-        var d = Details("folder") with { Items = [new("folder", s_root, 2, 7, s_time), new("record", s_root, 3, duplicateSequence ? 7 : 8, s_time)] };
-        var result = await Handler(Store(new(d))).HandleAsync(Command());
+        var d = Details("folder") with { Items = [new TrashRestoredItem("folder", s_root, 2, 7, s_time), new TrashRestoredItem("record", s_root, 3, duplicateSequence ? 7 : 8, s_time)] };
+        var result = await Handler(Store(new VaultResult<TrashRestoreDetails>(d))).HandleAsync(Command());
         if (duplicateSequence)
         { Assert.Contains("persistence_unavailable", result.Errors); Assert.Null(result.Data); }
         else
@@ -186,13 +191,13 @@ public class RestoreTrashHandlerTests
     [InlineData("record")]
     public async Task GivenNoncascadeRootWithUnrelatedRestoredMember_WhenHandling_ThenRejectBrokenUnit(string kind)
     {
-        var d = Details(kind) with { Items = [new(kind, s_root, 2, 7, s_time), new("record", Guid.NewGuid(), 2, 8, s_time)] };
-        var r = await Handler(Store(new(d))).HandleAsync(Command());
+        var d = Details(kind) with { Items = [new TrashRestoredItem(kind, s_root, 2, 7, s_time), new TrashRestoredItem("record", Guid.NewGuid(), 2, 8, s_time)] };
+        var r = await Handler(Store(new VaultResult<TrashRestoreDetails>(d))).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
     private static RestoreTrashCommand Command() { var c = new RestoreTrashCommand { ExpectedRevision = 1 }; c.SetContext(s_actor, Access, s_operation); return c; }
-    private static TrashRestoreDetails Details(string kind = "record") => new(s_operation, kind, s_root, s_time, [new(kind, s_root, 2, 7, s_time)], [new(kind, s_root, "parent", 1)]);
-    private static Mock<ITrashRestoreStore> Store(VaultResult<TrashRestoreDetails> result) { var s = new Mock<ITrashRestoreStore>(MockBehavior.Strict); s.Setup(x => x.RestoreAsync(new(s_actor, Verifier, s_operation, 1), It.IsAny<CancellationToken>())).ReturnsAsync(result); return s; }
+    private static TrashRestoreDetails Details(string kind = "record") => new(s_operation, kind, s_root, s_time, [new TrashRestoredItem(kind, s_root, 2, 7, s_time)], [new TrashRestoreOmission(kind, s_root, "parent", 1)]);
+    private static Mock<ITrashRestoreStore> Store(VaultResult<TrashRestoreDetails> result) { var s = new Mock<ITrashRestoreStore>(MockBehavior.Strict); s.Setup(x => x.RestoreAsync(new TrashRestoreRequest(s_actor, Verifier, s_operation, 1), It.IsAny<CancellationToken>())).ReturnsAsync(result); return s; }
     private static RestoreTrashHandler Handler(Mock<ITrashRestoreStore> store) => new(new RestoreTrashValidator(), store.Object);
 }

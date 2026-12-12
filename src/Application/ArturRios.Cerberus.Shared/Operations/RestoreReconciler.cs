@@ -14,17 +14,20 @@ public interface IRestoreReconciler
 
 public sealed class RestoreTrafficGate
 {
-    private readonly object _state = new();
+    private readonly Lock _state = new();
     private long _generation;
     private bool _ready;
-    public bool IsReady { get { lock (_state) return _ready; } }
+    public bool IsReady { get { lock (_state) { return _ready; } } }
     internal long Close() { lock (_state) { _ready = false; return ++_generation; } }
     internal bool Open(long generation)
     {
         lock (_state)
         {
             if (_generation != generation)
+            {
                 return false;
+            }
+
             _ready = true;
             return true;
         }
@@ -43,9 +46,15 @@ public sealed class RestoreReconciler(IErasureLedger ledger, ITerminalErasureSto
         try
         {
             await foreach (var entry in ledger.ReadAsync(cancellationToken))
+            {
                 await erasures.ReapplyAsync(entry, cancellationToken);
+            }
+
             if (!await authorization.VerifyAsync(cancellationToken))
+            {
                 return false;
+            }
+
             return gate.Open(generation);
         }
         finally { _reconciliation.Release(); }

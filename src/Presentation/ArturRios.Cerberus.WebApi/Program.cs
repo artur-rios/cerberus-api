@@ -18,7 +18,10 @@ public class Program
         {
             await using var application = Startup.CreateApplication([.. args.Except(requested)]);
             if (requested.Length == 1)
+            {
                 return await OperationalCommands.ExecuteAsync(application.Services, requested[0], default);
+            }
+
             if (await OperationalCommands.PrepareTrafficAsync(application.Services, default) != 0)
             {
                 Console.Error.WriteLine("restore_reconciliation_required");
@@ -31,7 +34,10 @@ public class Program
         catch (OptionsValidationException exception)
         {
             foreach (var failure in exception.Failures)
+            {
                 Console.Error.WriteLine(failure);
+            }
+
             return 1;
         }
         catch (Exception)

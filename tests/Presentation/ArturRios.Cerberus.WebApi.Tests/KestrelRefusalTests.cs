@@ -109,9 +109,14 @@ public sealed class KestrelRefusalTests
 
         Assert.StartsWith("HTTP/1.1 " + status + " ", response);
         if (status == "401")
+        {
             Assert.Contains("Content-Type: application/json", response); // A HEAD response carries the headers only.
+        }
         else
+        {
             Assert.Contains("Content-Length: 0\r\n", response);
+        }
+
         Assert.Contains("answered " + (status == "401" ? "405" : status) + ", with no body", ContractRegistration.Description);
         Assert.Equal(ContractRegistration.Description, OpenApiBodies.Document()["info"]!["description"]!.GetValue<string>());
     }
@@ -134,9 +139,15 @@ public sealed class KestrelRefusalTests
         var stream = client.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes(request));
         if (shutdown)
+        {
             client.Client.Shutdown(SocketShutdown.Send);
+        }
+
         if (wait is { } delay)
+        {
             await Task.Delay(delay);
+        }
+
         var buffer = new byte[4096];
         var read = new StringBuilder();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -144,7 +155,9 @@ public sealed class KestrelRefusalTests
         {
             int count;
             while ((count = await stream.ReadAsync(buffer, timeout.Token)) > 0)
+            {
                 read.Append(Encoding.ASCII.GetString(buffer, 0, count));
+            }
         }
         catch (IOException)
         {

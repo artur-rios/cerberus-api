@@ -36,15 +36,30 @@ public sealed class RetentionExpiryBoundaryTests
         DateTimeOffset? end = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
         var now = end.Value.AddDays(100);
         if (damage == "missingStart")
+        {
             start = null;
+        }
+
         if (damage == "missingEnd")
+        {
             end = null;
+        }
+
         if (damage == "short")
+        {
             start = start!.Value.AddHours(1);
+        }
+
         if (damage == "long")
+        {
             start = start!.Value.AddHours(-1);
+        }
+
         if (damage == "nonUtc")
+        {
             start = start!.Value.ToOffset(TimeSpan.FromHours(1));
+        }
+
         if (damage == "precision")
         { start = start!.Value.AddTicks(1); end = end!.Value.AddTicks(1); }
         if (damage == "beforeEpoch")

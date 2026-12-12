@@ -30,9 +30,15 @@ public sealed class TrashController(QueryMediator queries, CommandMediator comma
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || Request.Headers.Keys.Any(k => k.StartsWith("X-Cerberus-", StringComparison.OrdinalIgnoreCase)
                 && !k.Equals("X-Cerberus-Vault-Access", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess);
         var result = await commands.ExecuteCommandAsync<EmptyTrashCommand, EmptyTrashOutput>(command, cancellationToken);
@@ -57,9 +63,15 @@ public sealed class TrashController(QueryMediator queries, CommandMediator comma
             || Request.Headers.Keys.Any(k => k.StartsWith("X-Cerberus-", StringComparison.OrdinalIgnoreCase)
                 && !k.Equals("X-Cerberus-Vault-Access", StringComparison.OrdinalIgnoreCase))
             || !Guid.TryParseExact(id, "D", out var operationId) || operationId == Guid.Empty || id != operationId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, operationId);
         var result = await commands.ExecuteCommandAsync<RestoreTrashCommand, RestoreTrashOutput>(command, cancellationToken);
@@ -82,21 +94,30 @@ public sealed class TrashController(QueryMediator queries, CommandMediator comma
             || Request.Headers.TransferEncoding.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || Request.Headers.Keys.Any(k => k.StartsWith("X-Cerberus-", StringComparison.OrdinalIgnoreCase)
                 && !k.Equals("X-Cerberus-Vault-Access", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         int? size = null;
         if (Request.Query.TryGetValue("pageSize", out var rawSize))
         {
             pageSize = rawSize.ToString();
             if (!int.TryParse(pageSize, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
                 || parsed.ToString(CultureInfo.InvariantCulture) != pageSize)
+            {
                 return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+            }
+
             size = parsed;
         }
         cursor = Request.Query.TryGetValue("cursor", out var rawCursor) ? rawCursor.ToString() : null;
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<ListTrashQuery, TrashListOutput>(new(actor, vaultAccess, size, cursor), cancellationToken);
+        }
+
+        var result = await queries.ExecuteQueryAsync<ListTrashQuery, TrashListOutput>(new ListTrashQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: TrashListMessages.StatusCodes);
     }
 }

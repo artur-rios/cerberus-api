@@ -22,11 +22,20 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<CollectionMembershipDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+        {
+            return new VaultResult<CollectionMembershipDetails>(Error: "vault_access_required");
+        }
+
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid() != true)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<CollectionMembershipDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -37,12 +46,18 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
             var owner = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (owner is null || owner.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == owner.PublicId, ct))
-                return new(Error: "not_found");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "not_found");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={owner.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var initial = await SnapshotAsync(db, request, ct);
             var error = Error(initial);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             var target = JsonSerializer.Deserialize<Item>(initial.Item!, s_json)!;
             async Task<string?> Reload()
             {
@@ -54,43 +69,68 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={owner.Id} AND id={initial.Selection} FOR NO KEY UPDATE", ct);
                 error = await Reload();
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new VaultResult<CollectionMembershipDetails>(Error: error);
+                }
             }
             // Collection/grant locks precede folder/record locks, matching recipient editors.
             // Capture once: a newly required member or grant requires retry, never late locks.
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={owner.Id} AND id={target.Id} FOR UPDATE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE collection_id={target.Id} AND id=ANY({initial.GrantIds}) ORDER BY public_id FOR SHARE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.folder WHERE account_id={owner.Id} AND id=ANY({initial.FolderIds}) ORDER BY public_id FOR UPDATE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE account_id={owner.Id} AND id=ANY({initial.RecordIds}) ORDER BY public_id FOR UPDATE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_folder WHERE account_id={owner.Id} AND collection_id={target.Id} ORDER BY folder_id FOR UPDATE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_record WHERE account_id={owner.Id} AND collection_id={target.Id} ORDER BY record_id FOR UPDATE", ct);
             error = await Reload();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: error);
+            }
 
             var input = request.Input;
             if (target.Revision != input.ExpectedRevision || target.Revision == ProtocolBinary.MaxInteger || initial.Exhausted)
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "revision_conflict");
+            }
+
             var original = Convert.FromHexString(target.Envelope);
             var previous = JsonSerializer.Deserialize<EncryptedEnvelope>(original, s_json)!;
             if (input.Envelope.KeyEpoch != target.KeyEpoch
                 || input.Envelope != previous && (input.Envelope.KeySalt == previous.KeySalt || input.Envelope.Nonce == previous.Nonce))
-                return new(Error: "validation_failed");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "validation_failed");
+            }
+
             var replacement = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
             var edited = input.EditedAt.AddTicks(-(input.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond));
             var stamp = Guid.NewGuid();
@@ -121,51 +161,78 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
                   AND NOT EXISTS(SELECT FROM active_grants g WHERE NOT(g.id=ANY(@held_grants)))
                 """, parameters, ct);
             if (count != 1)
-                return new(Error: Error(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: Error(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+            }
+
             var result = await db.Collections.AsNoTracking().SingleOrDefaultAsync(x => x.Id == target.Id, ct);
             if (result is null || result.PublicId != request.CollectionId || result.AccountId != owner.Id || result.Revision != target.Revision + 1
                 || !Safe(result.ServerSequence) || result.ServerSequence <= target.Sequence || result.EditedAt != edited || result.KeyEpoch != target.KeyEpoch
                 || result.ConcurrencyStamp != stamp || !result.Envelope.AsSpan().SequenceEqual(replacement) || result.DeletedAt is not null || result.PurgeAt is not null)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
 
             var targetProjection = await RowAsync(db, "collection", target.Id, ct);
             if (targetProjection is null)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
+
             var memberProjections = new Dictionary<(string Kind, long Id), string>();
             // Count each mutation separately, so any failure rolls back the entire replacement.
             if (await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.collection_folder WHERE account_id={owner.Id} AND collection_id={target.Id}", ct) != initial.OldFolderIds.Length
                 || await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.collection_record WHERE account_id={owner.Id} AND collection_id={target.Id}", ct) != initial.OldRecordIds.Length)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_folder(account_id,collection_id,folder_id) SELECT {owner.Id},{target.Id},f.id FROM cerberus.folder f WHERE f.account_id={owner.Id} AND f.public_id=ANY({input.FolderIds})", ct) != input.FolderIds.Length
                 || await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_record(account_id,collection_id,record_id) SELECT {owner.Id},{target.Id},r.id FROM cerberus.record r WHERE r.account_id={owner.Id} AND r.public_id=ANY({input.RecordIds})", ct) != input.RecordIds.Length)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
+
             foreach (var member in members.Where(x => x.Changed).OrderBy(x => x.Kind == "folder" ? 0 : 1).ThenBy(x => x.PublicId))
             {
                 var bump = await BumpAsync(db, member, ct);
                 if (bump.Error is not null)
-                    return new(Error: bump.Error);
+                {
+                    return new VaultResult<CollectionMembershipDetails>(Error: bump.Error);
+                }
+
                 memberProjections[(member.Kind, member.Id)] = bump.Projection!;
             }
             var actualFolders = await (from cf in db.CollectionFolders join f in db.Folders on cf.FolderId equals f.Id where cf.CollectionId == target.Id && cf.AccountId == owner.Id select f.PublicId).ToArrayAsync(ct);
             var actualRecords = await (from cr in db.CollectionRecords join r in db.Records on cr.RecordId equals r.Id where cr.CollectionId == target.Id && cr.AccountId == owner.Id select r.PublicId).ToArrayAsync(ct);
             if (!actualFolders.Order().SequenceEqual(input.FolderIds.Order()) || !actualRecords.Order().SequenceEqual(input.RecordIds.Order())
                 || grants != await GrantRowsAsync(db, target.Id, ct))
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
             // Verify the final projection too: a later write/trigger must not invalidate
             // the target or a member whose immediate post-write verification already passed.
             if (await RowAsync(db, "collection", target.Id, ct) != targetProjection)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+            }
+
             foreach (var member in members)
+            {
                 if (await RowAsync(db, member.Kind, member.Id, ct) != (member.Changed ? memberProjections[(member.Kind, member.Id)] : member.Original))
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable");
+                }
+            }
+
             await tx.CommitAsync(ct);
-            return new(new(result.PublicId, result.Revision, result.ServerSequence, result.EditedAt, [.. input.RecordIds.Order()], [.. input.FolderIds.Order()]));
+            return new VaultResult<CollectionMembershipDetails>(new CollectionMembershipDetails(result.PublicId, result.Revision, result.ServerSequence, result.EditedAt, [.. input.RecordIds.Order()], [.. input.FolderIds.Order()]));
         }
-        catch (PostgresException e) when (e.SqlState == "2200H") { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (PostgresException e) when (e.SqlState == "2200H") { return new VaultResult<CollectionMembershipDetails>(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<CollectionMembershipDetails>(Error: "persistence_unavailable"); }
     }
 
     private static bool Safe(long value) => value is > 0 and <= ProtocolBinary.MaxInteger;
@@ -174,22 +241,43 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
     private static string? Error(Snapshot s)
     {
         if (!s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.Allowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.Item is null)
+        {
             return "not_found";
+        }
+
         if (s.ForeignTarget)
+        {
             return ValidNative(s) ? "vault_access_denied" : "persistence_unavailable";
+        }
+
         if (!s.Permitted)
+        {
             return "not_found";
+        }
+
         if (s.Corrupt || s.StructuralCorrupt)
+        {
             return "persistence_unavailable";
+        }
+
         var item = JsonSerializer.Deserialize<Item>(s.Item, s_json)!;
         var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(Convert.FromHexString(item.Envelope), s_json);
         if (!Safe(item.Revision) || !Safe(item.Sequence) || !Safe(item.KeyEpoch) || !Time(item.EditedAt) || item.PurgeAt is not null
             || envelope?.IsValid() != true || envelope.KeyEpoch != item.KeyEpoch || !ValidNative(s))
+        {
             return "persistence_unavailable";
+        }
+
         return null;
     }
     private static bool ValidNative(Snapshot snapshot)
@@ -197,20 +285,25 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
         var target = JsonSerializer.Deserialize<Item>(snapshot.Item!, s_json)!;
         var evidence = JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Native, s_json)!;
         if (evidence.Length != snapshot.GrantIds.Length)
+        {
             return false;
+        }
+
         foreach (var e in evidence)
         {
             if (e.Access is not ((int)CollectionGrantAccess.ReadOnly) and not ((int)CollectionGrantAccess.ReadWrite)
                 || !CollectionGrantBinding.TryReadPins(Pins(e.OwnerMaterial, e.OwnerRevision, e.OwnerEpoch, e.OwnerGeneration), out var owner)
                 || !CollectionGrantBinding.TryReadPins(Pins(e.RecipientMaterial, e.RecipientRevision, e.RecipientEpoch, e.RecipientGeneration), out var recipient)
-                || !CollectionGrantBinding.IsBound(new() { PublicId = e.GrantId, Revision = e.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(e.GrantEnvelope) },
-                    new() { PublicId = target.CollectionId, KeyEpoch = target.KeyEpoch, Envelope = Convert.FromHexString(target.Envelope) }, e.OwnerId, e.RecipientIdentity, owner!, recipient!))
+                || !CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = e.GrantId, Revision = e.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(e.GrantEnvelope) },
+                    new VaultCollection { PublicId = target.CollectionId, KeyEpoch = target.KeyEpoch, Envelope = Convert.FromHexString(target.Envelope) }, e.OwnerId, e.RecipientIdentity, owner!, recipient!))
+            {
                 return false;
+            }
         }
         return true;
     }
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
     private static Task<string> GrantRowsAsync(AppDbContext db, long id, CancellationToken ct) => db.Database.SqlQuery<string>($"SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY g.id),'[]'::jsonb)::text AS \"Value\" FROM cerberus.collection_grant g WHERE g.collection_id={id}").SingleAsync(ct);
     private static Task<string?> RowAsync(AppDbContext db, string kind, long id, CancellationToken ct)
@@ -224,7 +317,10 @@ public sealed class CollectionMembershipStore(IDbContextFactory<AppDbContext> fa
         var stamp = Guid.NewGuid();
         var sql = $"UPDATE cerberus.{member.Kind} SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={{0}} WHERE id={{1}} AND account_id={{2}} AND revision={{3}} AND server_sequence={{4}} AND concurrency_stamp={{5}} AND deleted_at IS NULL AND purge_at IS NULL AND NOT EXISTS(SELECT FROM cerberus.terminal_erasure e WHERE e.resource_kind='{member.Kind}' AND e.resource_id=cerberus.{member.Kind}.public_id)";
         if (await db.Database.ExecuteSqlRawAsync(sql, [stamp, member.Id, member.AccountId, member.Revision, member.Sequence, member.Stamp], ct) != 1)
+        {
             return ("revision_conflict", null);
+        }
+
         var readSql = $"SELECT revision,server_sequence,concurrency_stamp,(to_jsonb(r)-'revision'-'server_sequence'-'concurrency_stamp')::text stable,to_jsonb(r)::text original FROM cerberus.{member.Kind} r WHERE id={{0}}";
         var row = await db.Database.SqlQueryRaw<Written>(readSql, member.Id).SingleOrDefaultAsync(ct);
         return row is null || row.Revision != member.Revision + 1 || !Safe(row.ServerSequence) || row.ServerSequence <= member.Sequence

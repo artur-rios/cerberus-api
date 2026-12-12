@@ -55,6 +55,7 @@ public class AccountReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
                 sessionAccountId = other.Id;
             }
             if (state != "missingSession")
+            {
                 setup.VaultAccessSessions.Add(new VaultAccessSession
                 {
                     AccountId = sessionAccountId,
@@ -66,8 +67,13 @@ public class AccountReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
                     RevocationGeneration = state == "staleGeneration" ? 0 : 1,
                     Revoked = state == "revoked"
                 });
+            }
+
             if (state == "erased")
+            {
                 setup.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = s_now });
+            }
+
             await setup.SaveChangesAsync();
         }
         var result = await new AccountReadStore(fixture).ReadAsync(state == "missingAccount" ? Guid.NewGuid() : identity, verifier, s_now, default);
@@ -79,7 +85,10 @@ public class AccountReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
             Assert.Equal(new byte[] { 1, 2, 3 }, result.Account.DetailsEnvelope);
         }
         else
+        {
             Assert.Null(result.Account);
+        }
+
         await using var after = fixture.CreateContext();
         var unchanged = await after.Accounts.SingleAsync(x => x.PublicId == id);
         Assert.Equal(5, unchanged.Revision);

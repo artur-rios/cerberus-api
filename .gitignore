@@ -8,6 +8,7 @@
 !.env.example
 docs/coverage-report/
 .vs/
+.idea/
 
 # Subagent-driven-development scratch (ledger, briefs, review packages)
 .superpowers/

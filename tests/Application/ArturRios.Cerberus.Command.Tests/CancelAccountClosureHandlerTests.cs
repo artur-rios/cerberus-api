@@ -19,7 +19,10 @@ public class CancelAccountClosureHandlerTests
         var c = Command();
         c.SetContext(invalid == "actor" ? Guid.Empty : s_actor, s_now.ToUnixTimeSeconds() + (invalid == "old" ? -60 : invalid == "future" ? 1 : 0));
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         var result = await new CancelAccountClosureHandler(new Mock<IAccountClosureCancellationStore>(MockBehavior.Strict).Object, new Clock()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);
@@ -27,7 +30,7 @@ public class CancelAccountClosureHandlerTests
     [UnitFact]
     public async Task GivenCommittedCancellation_WhenHandling_ThenReturnMinimalActiveMetadata()
     {
-        var result = await Handler(new(Details())).HandleAsync(Command());
+        var result = await Handler(new AccountClosureCancellationResult(Details())).HandleAsync(Command());
         Assert.True(result.Success);
         Assert.Equal(s_account, result.Data!.AccountId);
         Assert.Equal(3, result.Data.Revision);
@@ -42,7 +45,7 @@ public class CancelAccountClosureHandlerTests
     [InlineData("fresh_authentication_required")]
     [InlineData("persistence_unavailable")]
     public async Task GivenSafeCancellationFailure_WhenHandling_ThenReturnNoAccount(string error)
-    { var result = await Handler(new(Error: error)).HandleAsync(Command()); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
+    { var result = await Handler(new AccountClosureCancellationResult(Error: error)).HandleAsync(Command()); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
     [UnitTheory]
     [InlineData("missing")]
     [InlineData("revision")]
@@ -62,20 +65,20 @@ public class CancelAccountClosureHandlerTests
             "future" => details with { CancelledAt = s_now.AddSeconds(1) },
             _ => details
         };
-        var stored = kind == "missing" ? new AccountClosureCancellationResult() : kind == "unknown" ? new(Error: "private-failure") : new(details, kind == "error-data" ? "not_found" : null);
+        var stored = kind == "missing" ? new AccountClosureCancellationResult() : kind == "unknown" ? new AccountClosureCancellationResult(Error: "private-failure") : new AccountClosureCancellationResult(details, kind == "error-data" ? "not_found" : null);
         var result = await Handler(stored).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenHandling_ThenPropagateBeforeStore()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), ct.Token)); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new AccountClosureCancellationResult()).HandleAsync(Command(), ct.Token)); }
     private static AccountClosureCancellationDetails Details() => new(s_account, 3, 3, s_now, s_now);
     private static CancelAccountClosureHandler Handler(AccountClosureCancellationResult result)
     {
         var store = new Mock<IAccountClosureCancellationStore>(MockBehavior.Strict);
         store.Setup(x => x.CancelAsync(It.Is<AccountClosureCancellationRequest>(r => r.Actor == s_actor && r.ExpectedRevision == 2 && r.AuthenticationIssuedAt == s_now.ToUnixTimeSeconds()), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object, new Clock());
+        return new CancelAccountClosureHandler(store.Object, new Clock());
     }
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => s_now; }
 }

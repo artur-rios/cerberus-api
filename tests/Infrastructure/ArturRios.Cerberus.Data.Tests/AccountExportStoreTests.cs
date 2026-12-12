@@ -89,7 +89,7 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
                     await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
                     break;
                 case "terminalOwner":
-                    db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                    db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
                     await db.SaveChangesAsync();
                     break;
                 case "foreignVerifier":
@@ -179,7 +179,9 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
             TimeSpan? interval = invalid switch { "fraction" => TimeSpan.FromSeconds(1.5), "zero" => TimeSpan.Zero, "negative" => TimeSpan.FromSeconds(-1), "missing" => null, _ => TimeSpan.FromHours(24) };
             await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.RenewalInterval, interval).SetProperty(a => a.RenewalEnabled, invalid != "disabledInterval"));
             if (invalid == "disabledInterval")
+            {
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(s => s.ExpiresAt, (DateTimeOffset?)null));
+            }
         }
         var before = await Snapshot(w);
         // When/Then: no rounded/incoherent policy is admitted to a successful archive.
@@ -252,7 +254,10 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
         // Given: profile edits may advance row revision without rewriting its wrapper context.
         var w = await World();
         await using (var db = fixture.CreateContext())
+        {
             await db.Profiles.Where(x => x.Id == w.Profile.Id).ExecuteUpdateAsync(x => x.SetProperty(p => p.Revision, 9));
+        }
+
         var before = await Snapshot(w);
         // When/Then: preserve the signed original grant revision rather than substituting9.
         var result = await Capture(w);
@@ -344,15 +349,18 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
         await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
         items.Record.FolderId = items.Folder.Id;
         for (var i = 0; i < extraRecords; i++)
-            db.Records.Add(new() { AccountId = s.InternalId, PublicId = Guid.NewGuid(), Envelope = JsonSerializer.SerializeToUtf8Bytes(ProfileSetup.Envelope(), ProtectionFixture.Json), EditedAt = items.Record.EditedAt });
+        {
+            db.Records.Add(new VaultRecord { AccountId = s.InternalId, PublicId = Guid.NewGuid(), Envelope = JsonSerializer.SerializeToUtf8Bytes(ProfileSetup.Envelope(), ProtectionFixture.Json), EditedAt = items.Record.EditedAt });
+        }
+
         await db.SaveChangesAsync();
-        return new(s, await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == pid), items.Record, items.Folder, items.Collection);
+        return new Graph(s, await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == pid), items.Record, items.Folder, items.Collection);
     }
     private static AccountExportRequest Request(Graph w) => new(w.Owner.Actor, w.Owner.Verifier, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1);
     private async Task<IAccountExportLease> Open(Graph w, IDbContextFactory<AppDbContext>? target = null, Func<string?>? diagnostic = null)
     { var result = await new AccountExportStore(target ?? fixture).OpenAsync(Request(w), default); Assert.True(result.Error is null, diagnostic?.Invoke() ?? result.Error); return Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); }
     private async Task<Captured> Capture(Graph w, IDbContextFactory<AppDbContext>? target = null, Func<string?>? diagnostic = null)
-    { await using var lease = await Open(w, target, diagnostic); var entries = new List<AccountExportEntry>(); await foreach (var e in lease.ReadAsync(default)) entries.Add(e); return new(lease.Header, entries); }
+    { await using var lease = await Open(w, target, diagnostic); var entries = new List<AccountExportEntry>(); await foreach (var e in lease.ReadAsync(default)) { entries.Add(e); } return new Captured(lease.Header, entries); }
     private IDbContextFactory<AppDbContext> Factory(DbCommandInterceptor? interceptor = null, string? tag = null, Action<NpgsqlConnectionStringBuilder>? change = null)
     {
         using var db = fixture.CreateContext();
@@ -360,7 +368,10 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
         change?.Invoke(cs);
         var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(cs.ConnectionString);
         if (interceptor is not null)
+        {
             options.AddInterceptors(interceptor);
+        }
+
         return new ProfileSetup.Factory(options.Options);
     }
     private async Task<string> Snapshot(Graph w)
@@ -401,9 +412,9 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { await Check(c, ct); return r; }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { await Check(c, ct); return r; }
         public override Task CommandFailedAsync(DbCommand c, CommandErrorEventData d, CancellationToken ct = default)
-        { if (d.Exception is PostgresException e) Failure = $"{e.SqlState} at {e.Position}: {e.MessageText}"; return Task.CompletedTask; }
+        { if (d.Exception is PostgresException e) { Failure = $"{e.SqlState} at {e.Position}: {e.MessageText}"; } return Task.CompletedTask; }
     }
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
-    public async ValueTask DisposeAsync() { if (_owners.Count == 0) return; await using var db = fixture.CreateContext(); await db.Accounts.Where(x => _owners.Contains(x.Id)).ExecuteDeleteAsync(); }
+    public async ValueTask DisposeAsync() { if (_owners.Count == 0) { return; } await using var db = fixture.CreateContext(); await db.Accounts.Where(x => _owners.Contains(x.Id)).ExecuteDeleteAsync(); }
 }
 

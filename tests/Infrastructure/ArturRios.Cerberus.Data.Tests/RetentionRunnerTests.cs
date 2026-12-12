@@ -1,3 +1,4 @@
+using System.Globalization;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Operations;
@@ -10,7 +11,7 @@ public sealed class RetentionRunnerTests(PostgresFixture fixture) : IClassFixtur
     [FunctionalFact]
     public async Task GivenFailingExecutor_WhenRetryingAfterLease_ThenPreserveWorkUntilSuccessfulCompletion()
     {
-        var clock = new TestClock(DateTimeOffset.Parse("2020-01-01T00:00:00Z"));
+        var clock = new TestClock(DateTimeOffset.Parse("2020-01-01T00:00:00Z", CultureInfo.InvariantCulture));
         var id = Guid.NewGuid();
         await using (var context = fixture.CreateContext())
         {

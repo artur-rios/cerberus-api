@@ -18,9 +18,15 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<CollectionReadDetails>(Error: "authentication_required");
+        }
+
         if (request.CollectionId == Guid.Empty)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<CollectionReadDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -114,13 +120,25 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<CollectionReadDetails>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
-                return new(Error: "vault_access_denied");
+            {
+                return new VaultResult<CollectionReadDetails>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable");
+            }
+
             if (snapshot.Item is null)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<CollectionReadDetails>(Error: "not_found");
+            }
+
             var item = JsonSerializer.Deserialize<Item>(snapshot.Item, s_json)!;
             var envelope = Convert.FromHexString(item.Envelope);
             if (snapshot.ForeignTarget)
@@ -132,24 +150,26 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
                     || !CollectionGrantBinding.TryReadPins(Pins(evidence.OwnerMaterial, evidence.OwnerRevision, evidence.OwnerEpoch, evidence.OwnerGeneration), out var owner)
                     || !CollectionGrantBinding.TryReadPins(Pins(evidence.RecipientMaterial, evidence.RecipientRevision, evidence.RecipientEpoch, evidence.RecipientGeneration), out var recipient)
                     || !CollectionGrantBinding.IsBound(
-                        new() { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
-                        new() { PublicId = item.CollectionId, KeyEpoch = item.KeyEpoch, Envelope = envelope },
+                        new CollectionGrant { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
+                        new VaultCollection { PublicId = item.CollectionId, KeyEpoch = item.KeyEpoch, Envelope = envelope },
                         evidence.OwnerId, evidence.RecipientIdentity, owner!, recipient!))
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable");
+                }
             }
             // Arrays and bytes are fresh snapshot-owned copies. The query layer's
             // shared CollectionProjection validates the final public projection.
-            return new(new(new(item.CollectionId, item.Revision, item.ServerSequence, item.EditedAt, envelope, item.KeyEpoch),
+            return new VaultResult<CollectionReadDetails>(new CollectionReadDetails(new CollectionListRow(item.CollectionId, item.Revision, item.ServerSequence, item.EditedAt, envelope, item.KeyEpoch),
                 item.ProfileIds, item.RecordIds, item.FolderIds));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable"); }
         catch (Exception exception) when (exception is DbException or TimeoutException or JsonException or FormatException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable"); }
     }
 
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
 
     private sealed record Item(Guid CollectionId, long Revision, long ServerSequence, DateTimeOffset EditedAt, string Envelope, long KeyEpoch,

@@ -1,5 +1,4 @@
-using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Trash;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,9 +30,14 @@ public partial class TrashExpiryHandlerTests
             await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='1s'");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
             if (stolen)
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimToken, Guid.NewGuid()));
+            }
             else
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            }
+
             await tx.CommitAsync();
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => Executor(ledger).ExecuteAsync(claim, default));
@@ -61,13 +65,25 @@ public partial class TrashExpiryHandlerTests
         {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(w => w.DueAt, DateTimeOffset.UtcNow.AddDays(-1)));
             if (damage == "dates")
+            {
                 await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow.AddDays(-31)));
+            }
+
             if (damage == "revision")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Revision, 0));
+            }
+
             if (damage == "active")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, (DateTimeOffset?)null).SetProperty(r => r.PurgeAt, (DateTimeOffset?)null));
+            }
+
             if (damage == "rootEntry")
+            {
                 await db.TrashEntries.Where(x => x.ResourceKind == "record" && x.ResourceId == root.ResourceId).ExecuteDeleteAsync();
+            }
+
             if (damage == "foreign")
             { using var foreignKeys = new ProtectionFixture(); var other = await ProfileSetup.Create(fixture, foreignKeys); await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.AccountId, other.InternalId)); }
         }
@@ -87,7 +103,7 @@ public partial class TrashExpiryHandlerTests
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
         await using (var db = fixture.CreateContext())
-        { db.TerminalErasures.Add(new() { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UnixEpoch }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UnixEpoch }); await db.SaveChangesAsync(); }
         await Executor().ExecuteAsync(await Claim(root), default);
         Assert.False(await Exists(root));
         await using var check = fixture.CreateContext();

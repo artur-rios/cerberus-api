@@ -4,7 +4,10 @@ using System.Text.Json;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Data.Records;
+using ArturRios.Cerberus.Domain.Access;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -23,7 +26,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var w = await PermanentDeleteSetup.Create(fixture, "direct", false);
         await using var db = fixture.CreateContext();
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = w.State.InternalId,
             HandleVerifier = verifier,
@@ -44,8 +47,8 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var blocked = new PermanentDeleteSetup.LockSignal("account");
         var factory = new ProfileSetup.Factory(fixture, blocked);
         var other = writer == "create"
-            ? new RecordCreateStore(factory).CreateAsync(new(w.State.Actor, w.State.Verifier, new(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], w.Items.Folder.PublicId)), ct.Token).ContinueWith(t => t.Result.Error)
-            : new ProfileAssociationStore(factory).SetAsync(new(w.State.Actor, w.State.Verifier, profile.PublicId, new(profile.Revision, [], [], [])), ct.Token).ContinueWith(t => t.Result.Error);
+            ? new RecordCreateStore(factory).CreateAsync(new RecordCreateRequest(w.State.Actor, w.State.Verifier, new RecordCreateInput(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], w.Items.Folder.PublicId)), ct.Token).ContinueWith(t => t.Result.Error)
+            : new ProfileAssociationStore(factory).SetAsync(new ProfileAssociationRequest(w.State.Actor, w.State.Verifier, profile.PublicId, new ProfileAssociationInput(profile.Revision, [], [], [])), ct.Token).ContinueWith(t => t.Result.Error);
         try
         { await blocked.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(other.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -62,7 +65,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var client = new ProtectionFixture();
         var recipient = await ProfileSetup.Create(fixture, client);
         await using var db = fixture.CreateContext();
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         await db.SaveChangesAsync();
         await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, w.Items.Collection, CollectionGrantAccess.ReadWrite);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -77,11 +80,11 @@ public sealed partial class RecordPermanentDeleteStoreTests
         {
             first = Store(factory: firstFactory).DeleteAsync(w.Request(), ct.Token).ContinueWith(t => t.Result.Error);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            second = new RecordUpdateStore(secondFactory).UpdateAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), ct.Token).ContinueWith(t => t.Result.Error);
+            second = new RecordUpdateStore(secondFactory).UpdateAsync(new RecordUpdateRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), ct.Token).ContinueWith(t => t.Result.Error);
         }
         else
         {
-            first = new RecordUpdateStore(firstFactory).UpdateAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), ct.Token).ContinueWith(t => t.Result.Error);
+            first = new RecordUpdateStore(firstFactory).UpdateAsync(new RecordUpdateRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), ct.Token).ContinueWith(t => t.Result.Error);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             second = Store(factory: secondFactory).DeleteAsync(w.Request(), ct.Token).ContinueWith(t => t.Result.Error);
         }
@@ -107,11 +110,14 @@ public sealed partial class RecordPermanentDeleteStoreTests
             new("folder", w.Items.Folder.PublicId, 1, ProfileSetup.Envelope(2)),
             new("collection", w.Items.Collection.PublicId, 1, ProfileSetup.Envelope(2)) };
         if (includeTerminal)
-            content.Add(new("record", w.Record.PublicId, 1, ProfileSetup.Envelope(2)));
+        {
+            content.Add(new ContentReplacement("record", w.Record.PublicId, 1, ProfileSetup.Envelope(2)));
+        }
+
         var change = new ProtectionChange(w.State.AccountId, 1, 1, "rotate-content", w.Owner.Rewrap(), [.. content]);
         var raw = JsonSerializer.SerializeToUtf8Bytes(change, ProtectionFixture.Json);
         var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(w.State.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-        var result = await new VaultProtectionChangeStore(fixture).ChangeAsync(new(w.State.Actor, w.State.Verifier, challenge.ChallengeId, w.Owner.Sign(challenge), raw, change), default);
+        var result = await new VaultProtectionChangeStore(fixture).ChangeAsync(new ProtectionChangeRequest(w.State.Actor, w.State.Verifier, challenge.ChallengeId, w.Owner.Sign(challenge), raw, change), default);
         Assert.Equal(includeTerminal ? "validation_failed" : null, result.Error);
         await using var db = fixture.CreateContext();
         var pending = await db.Records.AsNoTracking().SingleAsync(x => x.Id == w.Record.Id);
@@ -127,7 +133,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var w = await PermanentDeleteSetup.Create(fixture, "direct", false);
         await using var db = fixture.CreateContext();
         await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.FolderId, w.Items.Folder.Id));
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         long? parent = null;
         for (var n = 0; n < 40; n++)
         {
@@ -135,7 +141,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
             db.Folders.Add(folder);
             await db.SaveChangesAsync();
             parent = folder.Id;
-            db.Records.Add(new() { AccountId = w.State.InternalId, PublicId = Guid.NewGuid(), Envelope = w.Record.Envelope, EditedAt = w.Record.EditedAt, FolderId = folder.Id });
+            db.Records.Add(new VaultRecord { AccountId = w.State.InternalId, PublicId = Guid.NewGuid(), Envelope = w.Record.Envelope, EditedAt = w.Record.EditedAt, FolderId = folder.Id });
         }
         await db.SaveChangesAsync();
         var capture = new CaptureTarget(fixture);
@@ -150,7 +156,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var positions = tables.Select(t => capture.Locks.FindIndex(x => x.Contains("cerberus." + t + " "))).ToArray();
         Assert.All(positions, p => Assert.True(p >= 0));
         for (var i = 1; i < positions.Length; i++)
+        {
             Assert.True(positions[i - 1] < positions[i]);
+        }
+
         Assert.Contains("ORDER BY p.public_id", capture.Locks[positions[2]]);
         Assert.Contains("ORDER BY c.public_id", capture.Locks[positions[3]]);
     }
@@ -158,11 +167,26 @@ public sealed partial class RecordPermanentDeleteStoreTests
     private static IEnumerable<JsonElement> Nodes(JsonElement node)
     {
         if (node.ValueKind == JsonValueKind.Object)
-        { yield return node; foreach (var property in node.EnumerateObject()) foreach (var child in Nodes(property.Value)) yield return child; }
-        if (node.ValueKind == JsonValueKind.Array)
-            foreach (var value in node.EnumerateArray())
-                foreach (var child in Nodes(value))
+        {
+            yield return node;
+            foreach (var property in node.EnumerateObject())
+            {
+                foreach (var child in Nodes(property.Value))
+                {
                     yield return child;
+                }
+            }
+        }
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var value in node.EnumerateArray())
+            {
+                foreach (var child in Nodes(value))
+                {
+                    yield return child;
+                }
+            }
+        }
     }
     private sealed class BeforeTarget(Func<Task> callback) : DbCommandInterceptor
     {
@@ -174,7 +198,13 @@ public sealed partial class RecordPermanentDeleteStoreTests
     {
         internal List<string> Locks { get; } = [];
         internal string? Plan { get; private set; }
-        private void Note(DbCommand command) { if (command.CommandText.Contains("FOR UPDATE") || command.CommandText.Contains("FOR NO KEY UPDATE") || command.CommandText.Contains("FOR SHARE")) Locks.Add(command.CommandText); }
+        private void Note(DbCommand command)
+        {
+            if (command.CommandText.Contains("FOR UPDATE") || command.CommandText.Contains("FOR NO KEY UPDATE") || command.CommandText.Contains("FOR SHARE"))
+            {
+                Locks.Add(command.CommandText);
+            }
+        }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default) { Note(command); return ValueTask.FromResult(result); }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
         {
@@ -186,7 +216,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
                 await using var explain = db.Database.GetDbConnection().CreateCommand();
                 explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + command.CommandText;
                 foreach (var p in command.Parameters.Cast<NpgsqlParameter>())
+                {
                     explain.Parameters.Add(p.Clone());
+                }
+
                 Plan = (string)(await explain.ExecuteScalarAsync(ct))!;
             }
             return result;

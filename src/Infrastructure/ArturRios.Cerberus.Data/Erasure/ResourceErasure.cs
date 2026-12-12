@@ -13,11 +13,24 @@ internal static class ResourceErasure
     {
         ct.ThrowIfCancellationRequested();
         if (id == Guid.Empty || kind is not ("record" or "folder" or "collection" or "profile"))
+        {
             throw new InvalidOperationException("Invalid typed resource erasure.");
+        }
+
         if (kind == "record")
         { await RecordErasure.RemoveAsync(db, id, claim, ct); return; }
         async Task Fence()
-        { if (claim is not null) await RecordErasure.RequireClaimAsync(db, claim, ct); if (!await db.TerminalErasures.AnyAsync(x => x.ResourceKind == kind && x.ResourceId == id, ct)) throw new InvalidOperationException("Typed terminal intent is required."); }
+        {
+            if (claim is not null)
+            {
+                await RecordErasure.RequireClaimAsync(db, claim, ct);
+            }
+
+            if (!await db.TerminalErasures.AnyAsync(x => x.ResourceKind == kind && x.ResourceId == id, ct))
+            {
+                throw new InvalidOperationException("Typed terminal intent is required.");
+            }
+        }
         async Task<int> Mutate(string sql, params object[] values)
         {
             await Fence();
@@ -34,7 +47,10 @@ internal static class ResourceErasure
         var root = await ReadRoot();
         var query = db.TrashOperations.Where(o => o.RootResourceKind == kind && o.RootResourceId == id || db.TrashEntries.Any(e => e.OperationId == o.Id && e.ResourceKind == kind && e.ResourceId == id));
         if (root is not null)
+        {
             query = query.Where(o => o.AccountId == root.AccountId);
+        }
+
         var operations = await query.Select(o => new { o.Id, o.PublicId }).ToListAsync(ct);
         var operationIds = operations.Select(x => x.Id).ToArray();
         var sessions = new List<ErasureJson>();
@@ -52,54 +68,86 @@ internal static class ResourceErasure
                 var revision = before["revision"]!.GetValue<long>();
                 var sequence = before["server_sequence"]!.GetValue<long>();
                 if (revision is <= 0 or >= ProtocolBinary.MaxInteger || sequence is <= 0 or > ProtocolBinary.MaxInteger)
+                {
                     throw new InvalidOperationException("Invalid surviving child metadata.");
+                }
+
                 var stamp = Guid.NewGuid();
                 if (await Mutate(ResourceErasureSql.Detach(child.Kind), new NpgsqlParameter("owner", root.AccountId), new NpgsqlParameter("id", child.ResourceId), new NpgsqlParameter("before", child.Body), new NpgsqlParameter("stamp", stamp)) != 1)
+                {
                     throw new InvalidOperationException("Surviving child changed.");
+                }
+
                 var after = (await db.Database.SqlQueryRaw<ErasureChild>(ResourceErasureSql.Child, new NpgsqlParameter("owner", root.AccountId), new NpgsqlParameter("id", child.ResourceId), new NpgsqlParameter("kind", child.Kind)).ToListAsync(ct)).SingleOrDefault();
                 if (after is null)
+                {
                     throw new InvalidOperationException("Surviving child was removed.");
+                }
+
                 var current = JsonNode.Parse(after.Body)!.AsObject();
                 var parent = child.Kind == "record" ? "folder_id" : "parent_folder_id";
                 if (current[parent] is not null || current["revision"]!.GetValue<long>() != revision + 1 || current["server_sequence"]!.GetValue<long>() <= sequence
                     || current["server_sequence"]!.GetValue<long>() > ProtocolBinary.MaxInteger || current["concurrency_stamp"]!.GetValue<Guid>() != stamp)
+                {
                     throw new InvalidOperationException("Invalid child detachment.");
+                }
+
                 foreach (var name in new[] { parent, "revision", "server_sequence", "concurrency_stamp" })
                 { before.Remove(name); current.Remove(name); }
                 if (!JsonNode.DeepEquals(before, current))
+                {
                     throw new InvalidOperationException("Surviving child bytes changed.");
+                }
             }
         }
         var removed = await Mutate(ResourceErasureSql.Delete(kind), new NpgsqlParameter("id", id));
         if (removed != (root is null ? 0 : 1) || await ReadRoot() is not null)
+        {
             throw new InvalidOperationException("Physical erasure was not persisted.");
+        }
+
         foreach (var session in sessions)
         {
             var after = await db.Database.SqlQueryRaw<string>(ResourceErasureSql.Session, new NpgsqlParameter("id", session.Id)).SingleOrDefaultAsync(ct);
             if (after is null)
+            {
                 throw new InvalidOperationException("Related session was removed.");
+            }
+
             var before = JsonNode.Parse(session.Body)!.AsObject();
             var current = JsonNode.Parse(after)!.AsObject();
             if (current["revoked"]?.GetValue<bool>() != true)
+            {
                 throw new InvalidOperationException("Related session was not revoked.");
+            }
+
             before.Remove("revoked");
             current.Remove("revoked");
             if (!JsonNode.DeepEquals(before, current))
+            {
                 throw new InvalidOperationException("Selected session scope changed.");
+            }
         }
         await Mutate("DELETE FROM cerberus.trash_entry WHERE resource_kind=@terminal_kind AND resource_id=@terminal_id AND operation_id=ANY(@operations)", new NpgsqlParameter("operations", operationIds));
         if (await db.TrashEntries.AnyAsync(e => operationIds.Contains(e.OperationId) && e.ResourceKind == kind && e.ResourceId == id, ct))
+        {
             throw new InvalidOperationException("Erased entry was retained.");
+        }
+
         foreach (var operation in operations)
         {
             if (await db.TrashEntries.AnyAsync(e => e.OperationId == operation.Id, ct))
+            {
                 continue;
+            }
             // An active original expiry claim must remain completable after the
             // operation disappears. Never remove this worker's own claim row.
             await Mutate("DELETE FROM cerberus.retention_work_item WHERE operation_key=@key AND (claim_token IS NULL OR completed_at IS NOT NULL) AND public_id<>@preserve", new NpgsqlParameter("key", "trash/" + operation.PublicId), new NpgsqlParameter("preserve", claim?.WorkId ?? Guid.Empty));
             await Mutate("DELETE FROM cerberus.trash_operation WHERE id=@operation AND NOT EXISTS(SELECT FROM cerberus.trash_entry e WHERE e.operation_id=@operation)", new NpgsqlParameter("operation", operation.Id));
             if (await db.TrashOperations.AnyAsync(o => o.Id == operation.Id, ct))
+            {
                 throw new InvalidOperationException("Empty erasure operation was retained.");
+            }
         }
         Task<ErasureRoot?> ReadRoot() => db.Database.SqlQueryRaw<ErasureRoot>(ResourceErasureSql.Root, new NpgsqlParameter("kind", kind), new NpgsqlParameter("id", id)).SingleOrDefaultAsync(ct);
     }

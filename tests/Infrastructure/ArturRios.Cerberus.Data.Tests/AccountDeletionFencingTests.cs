@@ -1,9 +1,7 @@
 using System.Data.Common;
-using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Domain.Operations;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -17,7 +15,7 @@ public partial class AccountDeletionStoreTests
         Assert.Equal("persistence_unavailable", (await Store(ledger: new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("fixture pending"))).DeleteAsync(Request(w.Owner), default)).Error);
         await using var db = fixture.CreateContext();
         var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "account-erase/" + w.Owner.AccountId);
-        return (w, new(job.PublicId, job.ClaimToken!.Value, job.OperationKey, job.ClaimExpiresAt!.Value));
+        return (w, new RetentionClaim(job.PublicId, job.ClaimToken!.Value, job.OperationKey, job.ClaimExpiresAt!.Value));
     }
     [FunctionalTheory]
     [InlineData("expired")]
@@ -30,13 +28,21 @@ public partial class AccountDeletionStoreTests
         var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () =>
         {
             if (injected)
+            {
                 return;
+            }
+
             injected = true;
             await using var db = fixture.CreateContext();
             if (fault == "expired")
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            }
             else
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimToken, Guid.NewGuid()));
+            }
+
             expected = await Snapshot(db, w.Owner);
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => new AccountPurgeHandler(fixture, ledger).ExecuteAsync(claim, default));
@@ -48,11 +54,11 @@ public partial class AccountDeletionStoreTests
         var next = await new RetentionWorkStore(fixture).TryClaimAsync(claim.WorkId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(next);
         var handler = new AccountPurgeHandler(fixture, Ledger);
-        await handler.ExecuteAsync(next!, default);
+        await handler.ExecuteAsync(next, default);
         var files = Directory.GetFiles(_directory, "*.json").Length;
-        await handler.ExecuteAsync(next!, default);
+        await handler.ExecuteAsync(next, default);
         Assert.Equal(files, Directory.GetFiles(_directory, "*.json").Length);
-        Assert.True(await new RetentionWorkStore(fixture).TryCompleteAsync(next!, DateTimeOffset.UtcNow, default));
+        Assert.True(await new RetentionWorkStore(fixture).TryCompleteAsync(next, DateTimeOffset.UtcNow, default));
         await Purged(check, w);
     }
     [FunctionalTheory]
@@ -100,26 +106,50 @@ public partial class AccountDeletionStoreTests
         var request = Request(w.Owner);
         var bound = RealTime.Soon(RealTime.s_setupLead);
         if (fault == "access")
+        {
             await held.VaultAccessSessions.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, bound));
+        }
+
         if (fault == "freshness")
         { var fresh = RealTime.StaleSoon(60); request = request with { AuthenticationIssuedAt = fresh.IssuedAt }; bound = fresh.StaleAt; }
         var before = await Snapshot(held, w.Owner);
         await using var tx = await held.Database.BeginTransactionAsync();
         if (table == "root")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={w.Owner.InternalId} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={w.Owner.InternalId} FOR UPDATE");
+        }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var signal = new BeforeAuthorityWait(table, () => ready.TrySetResult());
         var task = Store(new ProfileSetup.Factory(fixture, signal)).DeleteAsync(request, ct.Token);
         try
-        { await ready.Task.WaitAsync(ct.Token); Assert.False(task.IsCompleted); if (fault == "cancel") ct.Cancel(); else await RealTime.Past(bound, ct.Token); }
+        {
+            await ready.Task.WaitAsync(ct.Token);
+            Assert.False(task.IsCompleted);
+            if (fault == "cancel")
+            {
+                ct.Cancel();
+            }
+            else
+            {
+                await RealTime.Past(bound, ct.Token);
+            }
+        }
         finally { await tx.CommitAsync(); }
         if (fault == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        }
         else
+        {
             Assert.Equal(fault == "access" ? "vault_access_denied" : "fresh_authentication_required", (await task).Error);
+        }
+
         Assert.Equal(before, await Snapshot(held, w.Owner));
     }
     [FunctionalTheory]
@@ -134,7 +164,10 @@ public partial class AccountDeletionStoreTests
         // goes stale on the clock while the hook waits.
         var fresh = RealTime.StaleSoon(60);
         if (identity)
+        {
             request = request with { AuthenticationIssuedAt = fresh.IssuedAt };
+        }
+
         var before = await Snapshot(db, w.Owner);
         var hook = new AfterAdmission(identity ? _ => RealTime.Past(fresh.StaleAt) : c => RealTime.ExpireNow(c, "UPDATE cerberus.vault_access_session SET expires_at=clock_timestamp() WHERE account_id=@account", ("account", w.Owner.InternalId)));
         var result = await Store(new ProfileSetup.Factory(fixture, hook)).DeleteAsync(request, default);
@@ -150,7 +183,7 @@ public partial class AccountDeletionStoreTests
     [InlineData(true)]
     public async Task GivenExpiredDatabaseClaim_WhenCompletingWithOldCallerClock_ThenNeverAcknowledgeErasure(bool afterWait)
     {
-        var (w, claim) = await Pending();
+        var (_, claim) = await Pending();
         await new AccountPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default);
         // After the wait: the claim is live until the completing statement, and expires in its transaction right before it.
         await using var db = fixture.CreateContext();
@@ -159,7 +192,7 @@ public partial class AccountDeletionStoreTests
         await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, deadline));
         var hook = new CompletionDelay(claim.WorkId);
         var factory = afterWait ? new ProfileSetup.Factory(fixture, hook) : fixture as IDbContextFactory<AppDbContext>;
-        Assert.False(await new RetentionWorkStore(factory!).TryCompleteAsync(claim, old.AddMinutes(-1), default));
+        Assert.False(await new RetentionWorkStore(factory).TryCompleteAsync(claim, old.AddMinutes(-1), default));
         Assert.Equal(afterWait, hook.Reached);
         Assert.Null(await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).Select(x => x.CompletedAt).SingleAsync());
     }
@@ -171,17 +204,17 @@ public partial class AccountDeletionStoreTests
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
         { if (!Reached && Match(c)) { Reached = true; await action(c); } return r; }
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default)
-        { if (Match(c)) Affected = r; return ValueTask.FromResult(r); }
+        { if (Match(c)) { Affected = r; } return ValueTask.FromResult(r); }
     }
     private sealed class AfterCascade : DbCommandInterceptor
     {
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default)
-        { if (c.CommandText.StartsWith("DELETE FROM cerberus.account ", StringComparison.Ordinal)) throw new TimeoutException("fixture post-cascade"); return ValueTask.FromResult(r); }
+        { if (c.CommandText.StartsWith("DELETE FROM cerberus.account ", StringComparison.Ordinal)) { throw new TimeoutException("fixture post-cascade"); } return ValueTask.FromResult(r); }
     }
     private sealed class BeforeAuthorityWait(string table, Action signal) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
-        { if (c.CommandText.Contains(table == "root" ? "FROM cerberus.account" : "FROM cerberus.vault_access_session") && c.CommandText.Contains("FOR UPDATE")) signal(); return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains(table == "root" ? "FROM cerberus.account" : "FROM cerberus.vault_access_session") && c.CommandText.Contains("FOR UPDATE")) { signal(); } return ValueTask.FromResult(r); }
     }
     private sealed class AfterAdmission(Func<DbCommand, Task> action) : DbCommandInterceptor
     {

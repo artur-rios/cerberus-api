@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ArturRios.Cerberus.Command.Folders;
 using ArturRios.Cerberus.Domain.Accounts;
@@ -36,27 +35,60 @@ public class UpdateFolderHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : Access, kind == "id" ? Guid.Empty : _target);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "unsafeRevision")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger + 1;
+        }
+
         if (kind == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (kind == "format")
+        {
             c.Envelope = c.Envelope with { Format = "unknown" };
+        }
+
         if (kind == "epoch")
+        {
             c.Envelope = c.Envelope with { KeyEpoch = 0 };
+        }
+
         if (kind == "salt")
+        {
             c.Envelope = c.Envelope with { KeySalt = "bad" };
+        }
+
         if (kind == "nonce")
+        {
             c.Envelope = c.Envelope with { Nonce = "bad" };
+        }
+
         if (kind == "tag")
+        {
             c.Envelope = c.Envelope with { Tag = "bad" };
+        }
+
         if (kind == "cipher")
+        {
             c.Envelope = c.Envelope with { Ciphertext = "AQID=" };
+        }
+
         if (kind == "time")
-            c.EditedAt = new(9, TimeSpan.Zero);
+        {
+            c.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
+        }
+
         if (kind == "offset")
+        {
             c.EditedAt = c.EditedAt.ToOffset(TimeSpan.FromHours(1));
+        }
+
         var result = await Handler(new Mock<IFolderUpdateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.False(result.Success);
         Assert.Null(result.Data);
@@ -70,14 +102,17 @@ public class UpdateFolderHandlerTests
     public async Task GivenValidReplacement_WhenHandling_ThenForwardTrustedContextHashAndReturnExactFourMetadataFields(string kind)
     {
         var c = Command();
-        c.EditedAt = kind == "minimum" ? new(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
+        c.EditedAt = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
         if (kind == "laterEpoch")
+        {
             c.Envelope = c.Envelope with { KeyEpoch = 7 };
+        }
+
         using var ct = new CancellationTokenSource();
         FolderUpdateRequest? received = null;
         CancellationToken token = default;
         var store = new Mock<IFolderUpdateStore>(MockBehavior.Strict);
-        store.Setup(x => x.UpdateAsync(It.IsAny<FolderUpdateRequest>(), It.IsAny<CancellationToken>())).Returns<FolderUpdateRequest, CancellationToken>((r, t) => { received = r; token = t; return Task.FromResult(new VaultResult<FolderCreateDetails>(new(_target, 2, 7, Normalize(c.EditedAt)))); });
+        store.Setup(x => x.UpdateAsync(It.IsAny<FolderUpdateRequest>(), It.IsAny<CancellationToken>())).Returns<FolderUpdateRequest, CancellationToken>((r, t) => { received = r; token = t; return Task.FromResult(new VaultResult<FolderCreateDetails>(new FolderCreateDetails(_target, 2, 7, Normalize(c.EditedAt)))); });
         var result = await Handler(store.Object).HandleAsync(c, ct.Token);
         Assert.True(result.Success);
         Assert.Contains("folder_updated", result.Messages);
@@ -117,7 +152,7 @@ public class UpdateFolderHandlerTests
     [InlineData("persistence_unavailable")]
     [InlineData("secret_owner_123")]
     public async Task GivenStoreErrorAndData_WhenHandling_ThenBrokenContract503WithoutPayload(string error)
-    { var c = Command(); var store = new Mock<IFolderUpdateStore>(); store.Setup(x => x.UpdateAsync(It.IsAny<FolderUpdateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<FolderCreateDetails>(new(_target, 2, 7, Normalize(c.EditedAt)), error)); var r = await Handler(store.Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains("persistence_unavailable", r.Errors); }
+    { var c = Command(); var store = new Mock<IFolderUpdateStore>(); store.Setup(x => x.UpdateAsync(It.IsAny<FolderUpdateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<FolderCreateDetails>(new FolderCreateDetails(_target, 2, 7, Normalize(c.EditedAt)), error)); var r = await Handler(store.Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains("persistence_unavailable", r.Errors); }
     [UnitTheory]
     [InlineData("nullResult")]
     [InlineData("nullData")]
@@ -164,7 +199,7 @@ public class UpdateFolderHandlerTests
     [UnitFact] public async Task GivenCancelledCaller_WhenHandling_ThenPropagateBeforePersistence() { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IFolderUpdateStore>(MockBehavior.Strict).Object).HandleAsync(Command(), ct.Token)); }
     [UnitFact] public async Task GivenStoreCancellation_WhenHandling_ThenPropagateExactCallerToken() { using var ct = new CancellationTokenSource(); var store = new Mock<IFolderUpdateStore>(); store.Setup(x => x.UpdateAsync(It.IsAny<FolderUpdateRequest>(), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token)); var e = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store.Object).HandleAsync(Command(), ct.Token)); Assert.Equal(ct.Token, e.CancellationToken); }
     [UnitFact] public void GivenUpdatedMessage_WhenMapping_Then200() => Assert.Equal(200, FolderUpdateMessages.StatusCodes["folder_updated"]);
-    private UpdateFolderCommand Command() { var c = new UpdateFolderCommand { ExpectedRevision = 1, Envelope = new("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), EditedAt = DateTimeOffset.UnixEpoch.AddTicks(19) }; c.SetContext(_actor, Access, _target); return c; }
+    private UpdateFolderCommand Command() { var c = new UpdateFolderCommand { ExpectedRevision = 1, Envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), EditedAt = DateTimeOffset.UnixEpoch.AddTicks(19) }; c.SetContext(_actor, Access, _target); return c; }
     private static DateTimeOffset Normalize(DateTimeOffset time) => time.AddTicks(-(time.Ticks % 10));
     private static UpdateFolderHandler Handler(IFolderUpdateStore store) => new(new UpdateFolderValidator(), store);
 }

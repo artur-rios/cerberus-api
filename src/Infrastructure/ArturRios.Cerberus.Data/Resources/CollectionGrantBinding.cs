@@ -14,7 +14,10 @@ internal static class CollectionGrantBinding
         try
         {
             if (row is null || row.Revision is <= 0 or > ProtocolBinary.MaxInteger)
+            {
                 return false;
+            }
+
             pins = JsonSerializer.Deserialize<ProtectionMaterial>(row.Material, s_json);
             return pins?.IsValid() == true && row.KeyEpoch == pins.PasswordWrapper.KeyEpoch && row.RecoveryGeneration == pins.RecoveryWrapper.Generation;
         }

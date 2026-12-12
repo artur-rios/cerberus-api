@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using ArturRios.Cerberus.Command.Profiles;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using Moq;
@@ -26,17 +28,35 @@ public class UpdateProfileHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access, kind == "id" ? Guid.Empty : _id);
         if (kind == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "unsafe")
+        {
             c.ExpectedRevision = 9007199254740992;
+        }
+
         if (kind == "time")
+        {
             c.EditedAt = default;
+        }
+
         if (kind == "offset")
+        {
             c.EditedAt = c.EditedAt.ToOffset(TimeSpan.FromHours(1));
+        }
+
         if (kind == "format")
+        {
             c.Envelope = c.Envelope with { Format = "unknown" };
+        }
+
         var r = await Handler(new Mock<IProfileUpdateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.False(r.Success);
@@ -49,17 +69,17 @@ public class UpdateProfileHandlerTests
     public async Task GivenValidUpdate_WhenHandling_ThenBindTrustedRequestAndReturnNormalizedMetadata(string submitted, string expected)
     {
         var c = Command();
-        c.EditedAt = DateTimeOffset.Parse(submitted);
+        c.EditedAt = DateTimeOffset.Parse(submitted, CultureInfo.InvariantCulture);
         ProfileUpdateRequest? captured = null;
         var store = new Mock<IProfileUpdateStore>(MockBehavior.Strict);
-        store.Setup(x => x.UpdateAsync(It.IsAny<ProfileUpdateRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileUpdateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<ProfileCreateDetails>(new(_id, 2, 7, DateTimeOffset.Parse(expected)))); });
+        store.Setup(x => x.UpdateAsync(It.IsAny<ProfileUpdateRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileUpdateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<ProfileCreateDetails>(new ProfileCreateDetails(_id, 2, 7, DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture)))); });
         var result = await Handler(store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Contains("profile_updated", result.Messages);
         Assert.Equal(_id, result.Data!.ProfileId);
         Assert.Equal(2, result.Data.Revision);
         Assert.Equal(7, result.Data.ServerSequence);
-        Assert.Equal(DateTimeOffset.Parse(expected), result.Data.EditedAt);
+        Assert.Equal(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture), result.Data.EditedAt);
         Assert.Equal(_actor, captured!.Actor);
         Assert.Equal(_id, captured.ProfileId);
         Assert.Equal("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925", captured.AccessVerifier);
@@ -92,6 +112,6 @@ public class UpdateProfileHandlerTests
     [UnitFact]
     public async Task GivenCancelledCaller_WhenUpdating_ThenPropagateWithoutStore()
     { using var c = new CancellationTokenSource(); c.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IProfileUpdateStore>(MockBehavior.Strict).Object).HandleAsync(Command(), c.Token)); }
-    private UpdateProfileCommand Command() { var c = new UpdateProfileCommand { ExpectedRevision = 1, Envelope = new("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), EditedAt = DateTimeOffset.Parse("2026-10-08T12:00:00Z") }; c.SetContext(_actor, Access, _id); return c; }
+    private UpdateProfileCommand Command() { var c = new UpdateProfileCommand { ExpectedRevision = 1, Envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), EditedAt = DateTimeOffset.Parse("2026-10-08T12:00:00Z", CultureInfo.InvariantCulture) }; c.SetContext(_actor, Access, _id); return c; }
     private static UpdateProfileHandler Handler(IProfileUpdateStore store) => new(new UpdateProfileValidator(), store);
 }

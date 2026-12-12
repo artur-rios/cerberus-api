@@ -29,21 +29,45 @@ public class SetProfileAssociationsHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access, kind == "id" ? Guid.Empty : _id);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "unsafe")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger + 1;
+        }
+
         if (kind == "nullRecords")
+        {
             c.RecordIds = null!;
+        }
+
         if (kind == "nullFolders")
+        {
             c.FolderIds = null!;
+        }
+
         if (kind == "nullCollections")
+        {
             c.CollectionIds = null!;
+        }
+
         if (kind == "zeroRecord")
+        {
             c.RecordIds = [Guid.Empty];
+        }
+
         if (kind == "duplicateFolder")
+        {
             c.FolderIds = [_id, _id];
+        }
+
         if (kind == "duplicateCollection")
+        {
             c.CollectionIds = [_id, _id];
+        }
+
         var r = await Handler(new Mock<IProfileAssociationStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.Null(r.Data);
@@ -58,12 +82,15 @@ public class SetProfileAssociationsHandlerTests
         if (empty)
         { c.RecordIds = []; c.FolderIds = []; c.CollectionIds = []; }
         else
+        {
             c.RecordIds = [Guid.NewGuid(), Guid.NewGuid()];
+        }
+
         ProfileAssociationRequest? captured = null;
         CancellationToken capturedToken = default;
         using var source = new CancellationTokenSource();
         var store = new Mock<IProfileAssociationStore>(MockBehavior.Strict);
-        store.Setup(x => x.SetAsync(It.IsAny<ProfileAssociationRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileAssociationRequest, CancellationToken>((request, token) => { captured = request; capturedToken = token; return Task.FromResult(new VaultResult<ProfileAssociationDetails>(new(_id, 2, 9, [.. c.RecordIds.Reverse()], c.FolderIds, c.CollectionIds))); });
+        store.Setup(x => x.SetAsync(It.IsAny<ProfileAssociationRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileAssociationRequest, CancellationToken>((request, token) => { captured = request; capturedToken = token; return Task.FromResult(new VaultResult<ProfileAssociationDetails>(new ProfileAssociationDetails(_id, 2, 9, [.. c.RecordIds.Reverse()], c.FolderIds, c.CollectionIds))); });
         var r = await Handler(store.Object).HandleAsync(c, source.Token);
         Assert.True(r.Success);
         Assert.Contains("profile_associations_set", r.Messages);
@@ -90,7 +117,7 @@ public class SetProfileAssociationsHandlerTests
     [InlineData("validation_failed")]
     [InlineData("persistence_unavailable")]
     public async Task GivenStoreError_WhenHandling_ThenForwardStableErrorWithoutPayload(string error)
-    { var store = Store(new(Error: error)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var store = Store(new VaultResult<ProfileAssociationDetails>(Error: error)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("null")]
     [InlineData("id")]
@@ -131,7 +158,7 @@ public class SetProfileAssociationsHandlerTests
             "wrongFolder" => d with { FolderIds = [Guid.NewGuid()] },
             _ => d with { CollectionIds = [Guid.NewGuid()] }
         };
-        var r = await Handler(Store(new(d)).Object).HandleAsync(c);
+        var r = await Handler(Store(new VaultResult<ProfileAssociationDetails>(d)).Object).HandleAsync(c);
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
         Assert.False(r.Success);

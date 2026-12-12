@@ -63,9 +63,15 @@ public class VaultProofTests
             _ => c
         };
         if (invalid == "body")
+        {
             raw = Encoding.UTF8.GetBytes("{ \"expectedProtectionRevision\":1}");
+        }
+
         if (invalid == "signature")
+        {
             signature = ProtectionFixture.Encode(new byte[64]);
+        }
+
         if (invalid == "key")
         { using var wrong = ECDsa.Create(ECCurve.NamedCurves.nistP256); key = ProtectionFixture.Public(wrong); }
         Assert.False(VaultProof.Verify(c, b, raw, key, signature, invalid == "expiry" ? 1060 : invalid == "future" ? 999 : 1000));

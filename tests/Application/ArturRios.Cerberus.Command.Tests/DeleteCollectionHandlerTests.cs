@@ -63,7 +63,10 @@ public class DeleteCollectionHandlerTests
     {
         var command = Command();
         if (kind == "largestRevision")
+        {
             command.ExpectedRevision = 9007199254740990;
+        }
+
         var time = kind switch
         {
             "minimum" => new DateTimeOffset(10, TimeSpan.Zero),
@@ -194,7 +197,7 @@ public class DeleteCollectionHandlerTests
             "negativeSequence" => details with { ServerSequence = -1 },
             "unsafeSequence" => details with { ServerSequence = 9007199254740992 },
             "defaultTime" => details with { DeletedAt = default, PurgeAt = DateTimeOffset.MinValue.AddHours(720) },
-            "submicroTime" => details with { DeletedAt = new(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddHours(720) },
+            "submicroTime" => details with { DeletedAt = new DateTimeOffset(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddHours(720) },
             "timeOffset" => details with { DeletedAt = details.DeletedAt.ToOffset(TimeSpan.FromHours(1)) },
             "purgeOffset" => details with { PurgeAt = details.PurgeAt.ToOffset(TimeSpan.FromHours(1)) },
             "purgeEarlier" => details with { PurgeAt = details.DeletedAt.AddHours(719) },
@@ -204,7 +207,10 @@ public class DeleteCollectionHandlerTests
             _ => details
         };
         if (kind == "exhaustedRevision")
+        {
             command.ExpectedRevision = 9007199254740991;
+        }
+
         var store = new Mock<ICollectionTrashStore>();
         store.Setup(x => x.TrashAsync(It.IsAny<CollectionTrashRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(kind == "nullResult" ? null! : new VaultResult<CollectionTrashDetails>(returned));

@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Software;
 using ArturRios.Cerberus.TestSupport;
 
@@ -77,7 +75,7 @@ public class SoftwareSecretContractTests
             "wrapEpoch" => d with { Provisioning = d.Provisioning with { KeyEnvelope = d.Provisioning.KeyEnvelope with { KeyEpoch = 2 } } },
             "signature" => d with { Provisioning = d.Provisioning with { KeyEnvelope = d.Provisioning.KeyEnvelope with { Signature = ProtectionFixture.Encode(new byte[64]) } } },
             "author" => d with { AuthorKey = key },
-            "recipient" => d with { RecipientKey = new(key.Crv, key.Kty, key.X, key.Y) },
+            "recipient" => d with { RecipientKey = new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y) },
             _ => d
         };
         Assert.False(d.IsValid(kind == "actor" ? c.Identity with { ApplicationId = Guid.NewGuid() } : c.Identity, c.Input));

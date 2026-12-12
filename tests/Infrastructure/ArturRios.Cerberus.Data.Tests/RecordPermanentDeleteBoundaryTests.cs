@@ -1,4 +1,4 @@
-using ArturRios.Cerberus.Data.Profiles;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +17,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
     {
         using var w = await PermanentDeleteSetup.Create(fixture, "wide", false);
         var request = w.Request();
-        request = field switch { "actor" => request with { Actor = Guid.Empty }, "record" => request with { RecordId = Guid.Empty }, "zero" => request with { ExpectedRevision = 0 }, "negative" => request with { ExpectedRevision = -1 }, _ => request with { ExpectedRevision = ArturRios.Cerberus.Domain.Protection.ProtocolBinary.MaxInteger + 1 } };
+        request = field switch { "actor" => request with { Actor = Guid.Empty }, "record" => request with { RecordId = Guid.Empty }, "zero" => request with { ExpectedRevision = 0 }, "negative" => request with { ExpectedRevision = -1 }, _ => request with { ExpectedRevision = Domain.Protection.ProtocolBinary.MaxInteger + 1 } };
         var dead = new ProfileSetup.Factory(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql("Host=127.0.0.1;Port=1;Database=absent;Username=fixture;Password=fixture;Timeout=1").Options);
         Assert.Equal(error, (await Store(factory: dead).DeleteAsync(request, default)).Error);
     }
@@ -43,11 +43,20 @@ public sealed partial class RecordPermanentDeleteStoreTests
         {
             await using var db = fixture.CreateContext();
             if (kind == "profile")
-                db.ProfileRecords.Add(new() { AccountId = w.State.InternalId, ProfileId = profile, RecordId = w.Record.Id });
+            {
+                db.ProfileRecords.Add(new ProfileRecord { AccountId = w.State.InternalId, ProfileId = profile, RecordId = w.Record.Id });
+            }
+
             if (kind == "collection")
-                db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+            {
+                db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+            }
+
             if (kind == "parent")
+            {
                 await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.FolderId, w.Items.Folder.Id));
+            }
+
             await db.SaveChangesAsync();
         });
         Assert.Equal("revision_conflict", (await Store(factory: new ProfileSetup.Factory(fixture, hook)).DeleteAsync(w.Request(), default)).Error);
@@ -72,9 +81,9 @@ public sealed partial class RecordPermanentDeleteStoreTests
         await using var db = fixture.CreateContext();
         await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
         if (visible)
-        { db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id }); await db.SaveChangesAsync(); }
+        { db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id }); await db.SaveChangesAsync(); }
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
-        Assert.Equal(visible ? "persistence_unavailable" : "not_found", (await Store().DeleteAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
+        Assert.Equal(visible ? "persistence_unavailable" : "not_found", (await Store().DeleteAsync(new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
         Assert.Empty(Directory.EnumerateFiles(_directory, "*.json"));
     }
@@ -90,9 +99,14 @@ public sealed partial class RecordPermanentDeleteStoreTests
         try
         {
             if (regress)
+            {
                 await db.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, previous + 100000));
+            }
             else
+            {
                 await db.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',9007199254740991,true)");
+            }
+
             var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
             Assert.Equal(regress ? "persistence_unavailable" : "revision_conflict", (await Store().DeleteAsync(w.Request(), default)).Error);
             Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
@@ -115,9 +129,14 @@ public sealed partial class RecordPermanentDeleteStoreTests
             throw new OperationCanceledException();
         });
         if (caller)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Store(ledger).DeleteAsync(w.Request(), ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await Store(ledger).DeleteAsync(w.Request(), default)).Error);
+        }
+
         await using var db = fixture.CreateContext();
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId));
         Assert.True(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "record-purge/" + w.Record.PublicId && x.CompletedAt == null));

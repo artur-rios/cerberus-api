@@ -1,6 +1,5 @@
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +14,10 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using (var db = fixture.CreateContext())
+        {
             await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteDeleteAsync();
+        }
+
         var r = await Store(new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("no cipher ledger entry needed"))).EmptyAsync(Request(s), default);
         Assert.Null(r.Error);
         Assert.Equal(0, r.Data!.TotalPurged);
@@ -46,7 +48,7 @@ public partial class TrashEmptyStoreTests
         Assert.False(await Exists(root));
         Assert.False(await db.TrashOperations.AnyAsync(x => x.PublicId == root.OperationId));
         var retained = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.Id == job.Id);
-        Assert.Equal(claim!.Token, retained.ClaimToken);
+        Assert.Equal(claim.Token, retained.ClaimToken);
         Assert.Null(retained.CompletedAt);
         Assert.True(await jobs.TryCompleteAsync(claim, DateTimeOffset.UtcNow, default));
     }
@@ -81,7 +83,7 @@ public sealed class TrashPurgeKeyTests
         var factory = new RefuseDatabase();
         var ledger = new RefuseLedger();
         Assert.Equal("trash-erase", new TrashPurgeHandler(factory, ledger).Kind);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new TrashPurgeHandler(factory, ledger).ExecuteAsync(new(Guid.NewGuid(), Guid.NewGuid(), key, DateTimeOffset.UtcNow.AddMinutes(5)), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new TrashPurgeHandler(factory, ledger).ExecuteAsync(new RetentionClaim(Guid.NewGuid(), Guid.NewGuid(), key, DateTimeOffset.UtcNow.AddMinutes(5)), default));
         Assert.False(factory.Used);
         Assert.False(ledger.Used);
     }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -83,7 +84,10 @@ public class OfflineAuthorizationHttpTests(RegistrationApiFixture fixture, Share
             Assert.Equal(state != "disabled", claims.RootElement.TryGetProperty("exp", out _));
         }
         else
+        {
             Assert.True(!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind == JsonValueKind.Null);
+        }
+
         await Unchanged(s);
     }
 
@@ -129,24 +133,48 @@ public class OfflineAuthorizationHttpTests(RegistrationApiFixture fixture, Share
     {
         var s = await Setup();
         if (invalid != "noIdentity")
+        {
             Authorize(RegistrationApiFixture.Token(s.Identity));
+        }
+
         using var request = Request(s, invalid == "empty" ? "" : (invalid == "bom" ? "\uFEFF" : "") + "{\"profileId\":\"" + s.Profile + "\",\"expectedProfileRevision\":3}");
         if (invalid == "noHandle")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (invalid == "handle")
         { request.Headers.Remove("X-Cerberus-Vault-Access"); request.Headers.Add("X-Cerberus-Vault-Access", "invalid"); }
         if (invalid == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Handle);
+        }
+
         if (invalid == "query")
-            request.RequestUri = new("/api/offline-authorizations?profileId=" + s.Profile, UriKind.Relative);
+        {
+            request.RequestUri = new Uri("/api/offline-authorizations?profileId=" + s.Profile, UriKind.Relative);
+        }
+
         if (invalid == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid is "media" or "textJson" or "vendorJson")
-            request.Content!.Headers.ContentType = new(invalid == "media" ? "text/plain" : invalid == "textJson" ? "text/json" : "application/cerberus+json");
+        {
+            request.Content!.Headers.ContentType = new MediaTypeHeaderValue(invalid == "media" ? "text/plain" : invalid == "textJson" ? "text/json" : "application/cerberus+json");
+        }
+
         if (invalid == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (invalid == "parameter")
-            request.Content!.Headers.ContentType!.Parameters.Add(new("extra", "value"));
+        {
+            request.Content!.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("extra", "value"));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -181,7 +209,7 @@ public class OfflineAuthorizationHttpTests(RegistrationApiFixture fixture, Share
     private async Task<SetupState> Setup(string state = "active")
     {
         var identity = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(identity, "fixture-password", Deleted: state == "identityDeleted", IdentityUnavailable: state == "identityUnavailable");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password", Deleted: state == "identityDeleted", IdentityUnavailable: state == "identityUnavailable");
         var handle = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         await using var db = fixture.Context();
@@ -222,7 +250,7 @@ public class OfflineAuthorizationHttpTests(RegistrationApiFixture fixture, Share
             Revoked = state == "revoked"
         });
         await db.SaveChangesAsync();
-        return new(identity, account.PublicId, profile.PublicId, handle);
+        return new SetupState(identity, account.PublicId, profile.PublicId, handle);
     }
     private sealed record SetupState(Guid Identity, Guid Account, Guid Profile, string Handle);
 }

@@ -2,7 +2,6 @@ using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
-using ArturRios.Cerberus.WebApi;
 using ArturRios.Cerberus.WebApi.Operations;
 using ArturRios.Configuration.Enums;
 using ArturRios.Util.Test.Functional;
@@ -114,7 +113,9 @@ public class FoundationHostTests : WebApiTest<Program>
     {
         base.Dispose(disposing);
         if (disposing)
+        {
             TestEnvironment.Restore();
+        }
     }
 
     private static class TestEnvironment
@@ -159,10 +160,15 @@ public class FoundationHostTests : WebApiTest<Program>
         public static void Restore()
         {
             foreach (var (key, value) in s_previous)
+            {
                 Environment.SetEnvironmentVariable(key, value);
+            }
+
             s_previous.Clear();
             if (s_ledger is not null && Directory.Exists(s_ledger))
+            {
                 Directory.Delete(s_ledger, recursive: true);
+            }
         }
     }
 }

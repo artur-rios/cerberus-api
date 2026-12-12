@@ -10,7 +10,10 @@ public sealed record PublicJwk(string Crv, string Kty, string X, string Y)
     public bool IsValid()
     {
         if (Crv != "P-256" || Kty != "EC" || !ProtocolBinary.TryDecode(X, 32, out var x) || !ProtocolBinary.TryDecode(Y, 32, out var y))
+        {
             return false;
+        }
+
         try
         { using var key = ECDsa.Create(Parameters(x, y)); return key.KeySize == 256; }
         catch (Exception exception) when (exception is CryptographicException or ArgumentException) { return false; }
@@ -20,7 +23,10 @@ public sealed record PublicJwk(string Crv, string Kty, string X, string Y)
     public bool Verify(byte[] data, byte[] signature)
     {
         if (signature is not { Length: 64 } || !IsValid())
+        {
             return false;
+        }
+
         ProtocolBinary.TryDecode(X, 32, out var x);
         ProtocolBinary.TryDecode(Y, 32, out var y);
         try

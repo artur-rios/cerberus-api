@@ -149,6 +149,8 @@ public class CerberusOptionsValidatorTests
         var result = new CerberusOptionsValidator().Validate(null, options);
         Assert.Equal(valid, result.Succeeded);
         if (!valid)
+        {
             Assert.Equal(["Invalid or missing CERBERUS_RETENTION_INTERVAL."], result.Failures);
+        }
     }
 }

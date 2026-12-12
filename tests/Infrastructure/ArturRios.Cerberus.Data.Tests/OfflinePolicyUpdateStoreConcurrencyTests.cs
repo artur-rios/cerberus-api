@@ -24,7 +24,10 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         var hook = new Before(c => Lock(c, "account"), async _ =>
         {
             if (Interlocked.Increment(ref count) == 2)
+            {
                 captured.TrySetResult();
+            }
+
             await release.Task.WaitAsync(ct.Token);
         });
         var one = Store(hook).UpdateAsync(s.Request, ct.Token);
@@ -63,17 +66,35 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         if (change == "closure")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET state=1 WHERE id={s.Owner}");
+        }
+
         if (change == "revision")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET revision=revision+1 WHERE id={s.Owner}");
+        }
+
         if (change == "policy")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET policy_revision=policy_revision+1 WHERE id={s.Owner}");
+        }
+
         if (change == "generation")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET revocation_generation=revocation_generation+1 WHERE id={s.Owner}");
+        }
+
         if (change == "session")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.vault_access_session SET revoked=true WHERE id={s.Session}");
+        }
+
         if (change == "profile")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.profile SET deleted_at=statement_timestamp(),purge_at=statement_timestamp()+interval '30 days' WHERE id={s.Profile}");
+        }
+
         await tx.CommitAsync();
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(error, result.Error);
@@ -97,9 +118,14 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         await using var tx = await held.Database.BeginTransactionAsync();
         var id = table == "profile" ? s.Profile!.Value : s.Session;
         if (table == "profile")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={id} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={id} FOR UPDATE");
+        }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var pending = Store(new Before(c => Lock(c, table), _ => { ready.TrySetResult(); return Task.CompletedTask; }))
@@ -109,9 +135,13 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
             await ready.Task.WaitAsync(ct.Token);
             Assert.False(pending.IsCompleted);
             if (table == "profile")
+            {
                 await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.profile SET deleted_at=statement_timestamp(),purge_at=statement_timestamp()+interval '30 days' WHERE id={id}");
+            }
             else
+            {
                 await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.vault_access_session SET revoked=true WHERE id={id}");
+            }
         }
         finally { await tx.CommitAsync(); }
         var result = await pending.WaitAsync(ct.Token);
@@ -219,7 +249,7 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         };
         db.VaultAccessSessions.Add(session);
         await db.SaveChangesAsync();
-        return new(account.Id, session.Id, profile?.Id, profile?.PublicId ?? Guid.Empty, new(identity, verifier, 1, true, TimeSpan.FromSeconds(1)));
+        return new SetupState(account.Id, session.Id, profile?.Id, profile?.PublicId ?? Guid.Empty, new OfflinePolicyUpdateRequest(identity, verifier, 1, true, TimeSpan.FromSeconds(1)));
     }
     private sealed record SetupState(long Owner, long Session, long? Profile, Guid ProfilePublic, OfflinePolicyUpdateRequest Request);
     private OfflinePolicyUpdateStore Store(DbCommandInterceptor hook) => new(new Factory(fixture, hook));
@@ -230,18 +260,18 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         public AppDbContext CreateDbContext()
         {
             using var db = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
         }
     }
     private sealed class Before(Func<DbCommand, bool> matches, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d,
             InterceptionResult<int> result, CancellationToken ct = default)
-        { if (matches(c)) await action(c); return result; }
+        { if (matches(c)) { await action(c); } return result; }
     }
     private sealed class After(Func<DbCommand, bool> matches, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int result, CancellationToken ct = default)
-        { if (matches(c) && result == 1) await action(c); return result; }
+        { if (matches(c) && result == 1) { await action(c); } return result; }
     }
 }

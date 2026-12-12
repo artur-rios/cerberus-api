@@ -82,7 +82,10 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
         if (error is null)
         { Assert.Equal(client.Material, result.Data!.Material); Assert.Equal(input.Id, result.Data.AccountId); }
         else
+        {
             Assert.Null(result.Data);
+        }
+
         Assert.Equal(input.Before, await Snapshot(input.Actor));
     }
 
@@ -133,9 +136,14 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
         Assert.Equal(result.Data.IssuedAt, access.IssuedAt);
         Assert.Equal(result.Data.ExpiresAt, access.ExpiresAt);
         if (state == "noExpiry")
+        {
             Assert.Null(access.ExpiresAt);
+        }
         else
+        {
             Assert.Equal(TimeSpan.FromHours(24), access.ExpiresAt - access.IssuedAt);
+        }
+
         Assert.True((await after.Set<VaultUnlockChallenge>().SingleAsync(x => x.PublicId == challenge.ChallengeId)).Consumed);
         Assert.Equal(input.Before, await Snapshot(input.Actor));
         var replay = await Store().UnlockAsync(input.Actor, 1, challenge.ChallengeId, client.Sign(challenge), s_body, default);
@@ -165,7 +173,10 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
         {
             var stored = await edit.Set<VaultUnlockChallenge>().SingleAsync(x => x.PublicId == challenge.ChallengeId);
             if (invalid == "consumed")
+            {
                 stored.Consumed = true;
+            }
+
             if (invalid is "expired" or "future")
             {
                 var issued = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (invalid == "expired" ? -60 : 60);
@@ -175,13 +186,25 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
             }
             var account = await edit.Accounts.SingleAsync(x => x.Id == input.InternalId);
             if (invalid == "policy")
+            {
                 account.PolicyRevision++;
+            }
+
             if (invalid == "generation")
+            {
                 account.RevocationGeneration++;
+            }
+
             if (invalid == "closing")
+            {
                 account.State = AccountState.ClosurePending;
+            }
+
             if (invalid == "erased")
+            {
                 edit.TerminalErasures.Add(new TerminalErasure { ResourceId = input.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await edit.SaveChangesAsync();
         }
         var before = await Snapshot(input.Actor);
@@ -259,11 +282,20 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var account = await holder.Accounts.SingleAsync(x => x.Id == input.InternalId);
         if (change == "closing")
+        {
             account.State = AccountState.ClosurePending;
+        }
+
         if (change == "policy")
+        {
             account.PolicyRevision++;
+        }
+
         if (change == "erased")
+        {
             holder.TerminalErasures.Add(new TerminalErasure { ResourceId = input.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+        }
+
         await holder.SaveChangesAsync();
         await held.CommitAsync();
         Assert.Equal(error, (await task).Error);
@@ -354,9 +386,15 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
             await context.SaveChangesAsync();
             internalId = account.Id;
             if (protection)
+            {
                 context.Set<VaultProtection>().Add(new VaultProtection { AccountId = account.Id, Material = JsonSerializer.SerializeToUtf8Bytes(material, ProtectionFixture.Json) });
+            }
+
             if (state == "erased")
+            {
                 context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await context.SaveChangesAsync();
         }
         return (actor, id, internalId, await Snapshot(actor));
@@ -377,11 +415,11 @@ public class VaultProtectionStoreTests(PostgresFixture fixture) : IClassFixture<
     private sealed class LockSignal(TaskCompletionSource signal) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        { if (command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal)) signal.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal)) { signal.TrySetResult(); } return ValueTask.FromResult(result); }
     }
     private sealed class RejectInsert : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        { if (command.CommandText.Contains("INSERT INTO cerberus.vault_access_session", StringComparison.Ordinal)) throw new TimeoutException("synthetic session write failure"); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("INSERT INTO cerberus.vault_access_session", StringComparison.Ordinal)) { throw new TimeoutException("synthetic session write failure"); } return ValueTask.FromResult(result); }
     }
 }

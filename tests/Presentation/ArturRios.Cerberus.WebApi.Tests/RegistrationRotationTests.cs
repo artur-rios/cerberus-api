@@ -19,8 +19,8 @@ public class RegistrationRotationTests(RegistrationApiFixture fixture)
         {
             AccountId = Guid.NewGuid(),
             IdempotencyKey = Guid.NewGuid(),
-            Identity = new("Fixture Owner", Guid.NewGuid().ToString("N") + "@example.test", "fixture-password"),
-            Details = new("cerberus-content-v1", 1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA")
+            Identity = new HeimdallRegistration("Fixture Owner", Guid.NewGuid().ToString("N") + "@example.test", "fixture-password"),
+            Details = new EncryptedEnvelope("cerberus-content-v1", 1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA")
         };
         var identityId = Guid.NewGuid();
         var identity = new Mock<IHeimdallClient>(MockBehavior.Strict);
@@ -29,7 +29,7 @@ public class RegistrationRotationTests(RegistrationApiFixture fixture)
             .ReturnsAsync(new RegistrationIdentity(RegistrationIdentityStatus.Verified, identityId))
             .ReturnsAsync(new RegistrationIdentity(RegistrationIdentityStatus.Verified, identityId));
 
-        async Task<ArturRios.Output.DataOutput<RegisterAccountOutput?>> Attempt(string signingKey)
+        async Task<Output.DataOutput<RegisterAccountOutput?>> Attempt(string signingKey)
         {
             var factory = new Mock<IDbContextFactory<AppDbContext>>();
             factory.Setup(x => x.CreateDbContextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => fixture.Context());

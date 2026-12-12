@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Http.Headers;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi.Operations;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,10 +28,13 @@ public partial class TrashRestoreHttpTests
         var root = await ExpiryHttpRoot(s, keys, kind);
         await ExpireHttpRoot(root);
         using (var before = await Send(s, "/api/trash/" + root.Operation + "/restore", HttpMethod.Post, Bytes(new { expectedRevision = 2 })))
+        {
             await Failure(before, 410, "trash_expired");
+        }
+
         var measurements = new ConcurrentBag<(string Name, long Value, int Tags)>();
         using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, current) => { if (instrument.Meter.Name == "ArturRios.Cerberus.Retention") current.EnableMeasurementEvents(instrument); };
+        listener.InstrumentPublished = (instrument, current) => { if (instrument.Meter.Name == "ArturRios.Cerberus.Retention") { current.EnableMeasurementEvents(instrument); } };
         listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measurements.Add((instrument.Name, value, tags.Length)));
         listener.Start();
         using var host = new WebApplicationFactory<Program>();
@@ -45,15 +48,30 @@ public partial class TrashRestoreHttpTests
         Assert.False(await db.TrashOperations.AnyAsync(x => x.PublicId == root.Operation));
         Assert.True(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "trash/" + root.Operation && x.CompletedAt != null));
         using (var read = await Send(s, root.Route + "/" + root.Id))
+        {
             await Failure(read, 404, "not_found");
+        }
+
         using (var restore = await Send(s, "/api/trash/" + root.Operation + "/restore", HttpMethod.Post, Bytes(new { expectedRevision = 2 })))
+        {
             await Failure(restore, 404, "not_found");
+        }
+
         using (var list = await Send(s))
-        { var data = await Success(list); Assert.Empty(data.GetProperty("items").EnumerateArray()); if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1") await File.WriteAllTextAsync("/tmp/cerberus-uc53-http-" + kind + ".json", data.GetRawText()); }
+        {
+            var data = await Success(list);
+            Assert.Empty(data.GetProperty("items").EnumerateArray());
+            if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1")
+            {
+                await File.WriteAllTextAsync("/tmp/cerberus-uc53-http-" + kind + ".json", data.GetRawText());
+            }
+        }
         Assert.Contains(measurements, x => x.Name == "cerberus.retention.completed" && x.Value >= 1);
         Assert.All(measurements, x => Assert.Equal(0, x.Tags));
         if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1")
+        {
             await File.WriteAllTextAsync("/tmp/cerberus-uc53-metrics-" + kind + ".json", System.Text.Json.JsonSerializer.Serialize(measurements.Select(x => new { name = x.Name, value = x.Value, tagCount = x.Tags }).ToArray()));
+        }
     }
     [FunctionalFact]
     public async Task GivenWorkerLedgerOutage_WhenReadingAndRetryingExpiry_ThenNeverRestoreExpiredContentAndFinishOriginalJob()
@@ -70,9 +88,19 @@ public partial class TrashRestoreHttpTests
         var job = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash/" + root.Operation);
         Assert.Null(job.CompletedAt);
         using (var restore = await Send(s, "/api/trash/" + root.Operation + "/restore", HttpMethod.Post, Bytes(new { expectedRevision = 2 })))
+        {
             await Failure(restore, 404, "not_found");
+        }
+
         using (var list = await Send(s))
-        { var data = await Success(list); Assert.Empty(data.GetProperty("items").EnumerateArray()); if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1") await File.WriteAllTextAsync("/tmp/cerberus-uc53-http-outage.json", data.GetRawText()); }
+        {
+            var data = await Success(list);
+            Assert.Empty(data.GetProperty("items").EnumerateArray());
+            if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1")
+            {
+                await File.WriteAllTextAsync("/tmp/cerberus-uc53-http-outage.json", data.GetRawText());
+            }
+        }
         await db.RetentionWorkItems.Where(x => x.PublicId == job.PublicId).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         using var healthy = new WebApplicationFactory<Program>();
         using var healthyClient = healthy.CreateClient();
@@ -87,7 +115,10 @@ public partial class TrashRestoreHttpTests
         var s = await Setup(keys);
         var id = Guid.NewGuid();
         using (var created = await Send(s, "/api/records", HttpMethod.Post, Bytes(new { recordId = id, envelope = Envelope(), editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), folderId = (Guid?)null })))
+        {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
         using (var request = Request(s, "/api/accounts/me/closure", HttpMethod.Post, Bytes(new { expectedRevision = 1 })))
         { request.Headers.Remove("X-Cerberus-Vault-Access"); using var closed = await Gateway.Client.SendAsync(request); await Success(closed); }
         await using var db = fixture.Context();
@@ -106,12 +137,14 @@ public partial class TrashRestoreHttpTests
         Assert.True(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "account-purge/" + s.AccountId && x.CompletedAt != null));
         Assert.Contains(fixture.Users.Values, x => x.Id == s.Actor && !x.Deleted);
         using var read = new HttpRequestMessage(HttpMethod.Get, "/api/accounts/me");
-        read.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor));
+        read.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         read.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         using var response = await Gateway.Client.SendAsync(read);
         await Failure(response, 404, "not_found");
         if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC53_JSON") == "1")
+        {
             await File.WriteAllTextAsync("/tmp/cerberus-uc53-http-account-gone.json", await response.Content.ReadAsStringAsync());
+        }
     }
     private sealed record ExpiryHttpResource(string Kind, Guid Id, Guid Operation, string Route);
     private async Task<ExpiryHttpResource> ExpiryHttpRoot(State s, ProtectionFixture keys, string kind)
@@ -124,14 +157,17 @@ public partial class TrashRestoreHttpTests
             "record" => new { recordId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), folderId = (Guid?)null },
             "folder" => new { folderId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), parentFolderId = (Guid?)null },
             "collection" => new { collectionId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), recordIds = Array.Empty<Guid>(), folderIds = Array.Empty<Guid>() },
-            _ => new ProfileCreateInput(id, env, new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
+            _ => new ProfileCreateInput(id, env, new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
         };
         var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : kind + "s");
         using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))
+        {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
         using var deleted = await Send(s, route + "/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 }));
         var data = await Success(deleted);
-        return new(kind, id, data.GetProperty("trashOperationId").GetGuid(), route);
+        return new ExpiryHttpResource(kind, id, data.GetProperty("trashOperationId").GetGuid(), route);
     }
     private async Task ExpireHttpRoot(ExpiryHttpResource root)
     {

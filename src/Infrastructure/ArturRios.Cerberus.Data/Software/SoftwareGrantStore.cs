@@ -21,11 +21,20 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<SoftwareGrantDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+        {
+            return new VaultResult<SoftwareGrantDetails>(Error: "vault_access_required");
+        }
+
         if (request.Input?.IsValid() != true)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<SoftwareGrantDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -33,7 +42,10 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
             var captured = await SnapshotAsync(db, request, ct);
             var error = AuthorityError(captured);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: error);
+            }
+
             async Task<string?> Recheck()
             {
                 var current = await SnapshotAsync(db, request, ct);
@@ -43,23 +55,36 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
             var locked = await SnapshotAsync(db, request, ct);
             error = AuthorityError(locked);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: error);
+            }
             // Protection writers use the same account lock. Parse these pins once.
             var protection = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == captured.OwnerId, ct);
             if (!CollectionGrantBinding.TryReadPins(protection, out var pins))
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+            }
+
             if (locked.Stable != captured.Stable || locked.Grants != captured.Grants)
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: "revision_conflict");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={captured.OwnerId} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: error);
+            }
+
             if (captured.Selection is { } profile)
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={captured.OwnerId} AND id={profile} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: error);
+                }
             }
             var targets = JsonSerializer.Deserialize<Target[]>(captured.Targets, s_json)!;
             // Canonical kind order agrees with native collection/member writers.
@@ -68,26 +93,37 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
             {
                 var ids = targets.Where(x => x.Kind == kind).Select(x => x.PublicId).ToArray();
                 if (ids.Length == 0)
+                {
                     continue;
+                }
+
                 var lockSql = kind == "collection"
                     ? "SELECT FROM cerberus.collection WHERE account_id={0} AND public_id=ANY({1}) ORDER BY public_id FOR UPDATE"
                     : "SELECT FROM cerberus.record WHERE account_id={0} AND public_id=ANY({1}) ORDER BY public_id FOR UPDATE";
                 await db.Database.ExecuteSqlRawAsync(lockSql, [captured.OwnerId, ids], ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: error);
+                }
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.software_grant WHERE public_id={request.Input.GrantId} ORDER BY public_id FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: error);
+            }
+
             var input = request.Input;
             var old = JsonSerializer.Deserialize<GrantRow[]>(captured.Rows, s_json)!.SingleOrDefault();
             if (captured.Reserved || old is null && input.ExpectedRevision is not null
                 || old is not null && (old.PublicId != input.GrantId || old.AccountId != captured.OwnerId
                     || old.Identity != input.SoftwareIdentityId || old.State != (int)SoftwareGrantState.Revoked
                     || old.Revision != input.ExpectedRevision || old.Revision is <= 0 or >= ProtocolBinary.MaxInteger))
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: "revision_conflict");
+            }
+
             var revision = (input.ExpectedRevision ?? 0) + 1;
             foreach (var target in targets)
             {
@@ -95,7 +131,9 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
                 var supplied = input.Targets.Single(x => x.Kind == target.Kind && x.Id == target.PublicId);
                 if (!supplied.KeyEnvelope.Verify(captured.OwnerPublicId, target.Kind, target.PublicId, target.KeyEpoch ?? envelope.KeyEpoch,
                     input.GrantId, revision, input.SoftwareIdentityId, input.RecipientKey.ToPublicJwk(), pins!.AuthorKey))
-                    return new(Error: "validation_failed");
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: "validation_failed");
+                }
             }
             var key = JsonSerializer.SerializeToUtf8Bytes(input.RecipientKey, s_json);
             var stamp = Guid.NewGuid();
@@ -124,21 +162,32 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
                 """);
             var count = await db.Database.ExecuteSqlRawAsync(writeSql, parameters, ct);
             if (count != 1)
-                return new(Error: AuthorityError(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: AuthorityError(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+            }
+
             var saved = await db.SoftwareGrants.AsNoTracking().SingleOrDefaultAsync(x => x.PublicId == input.GrantId, ct);
             if (saved is null)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+            }
+
             var grantId = saved.Id;
             if (old is not null)
             {
                 if (grantId != old.Id)
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+                }
+
                 using var evidence = JsonDocument.Parse(captured.Grants);
                 if (await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.software_grant_record WHERE account_id={captured.OwnerId} AND grant_id={grantId}", ct)
                         != evidence.RootElement.GetProperty("records").GetArrayLength()
                     || await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.software_grant_collection WHERE account_id={captured.OwnerId} AND grant_id={grantId}", ct)
                         != evidence.RootElement.GetProperty("collections").GetArrayLength())
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+                }
             }
             foreach (var target in targets)
             {
@@ -147,7 +196,9 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
                     ? "INSERT INTO cerberus.software_grant_record(account_id,grant_id,record_id,recipient_key_envelope) VALUES({0},{1},{2},{3})"
                     : "INSERT INTO cerberus.software_grant_collection(account_id,grant_id,collection_id,recipient_key_envelope) VALUES({0},{1},{2},{3})";
                 if (await db.Database.ExecuteSqlRawAsync(insertSql, [captured.OwnerId, grantId, target.Id, bytes], ct) != 1)
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+                }
             }
             // Only the time predicate is bypassed after authorization. Natural expiry
             // must not cancel an already authorized, still atomic aggregate.
@@ -160,7 +211,10 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
                 || saved.State != SoftwareGrantState.Active || saved.Revision != revision || saved.ConcurrencyStamp != stamp
                 || !saved.RecipientKey.AsSpan().SequenceEqual(key) || records.Length != targets.Count(x => x.Kind == "record")
                 || collections.Length != targets.Count(x => x.Kind == "collection"))
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+            }
+
             foreach (var target in targets)
             {
                 var record = records.SingleOrDefault(x => x.RecordId == target.Id);
@@ -169,16 +223,18 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
                 var owner = target.Kind == "record" ? record?.AccountId : collection?.AccountId;
                 var expected = JsonSerializer.SerializeToUtf8Bytes(input.Targets.Single(x => x.Kind == target.Kind && x.Id == target.PublicId).KeyEnvelope, s_json);
                 if (owner != captured.OwnerId || bytes is null || !bytes.AsSpan().SequenceEqual(expected))
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable");
+                }
             }
             await tx.CommitAsync(ct);
-            return new(new(input.GrantId, revision));
+            return new VaultResult<SoftwareGrantDetails>(new SoftwareGrantDetails(input.GrantId, revision));
         }
-        catch (Exception e) when (IsConflict(e)) { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (Exception e) when (IsConflict(e)) { return new VaultResult<SoftwareGrantDetails>(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<SoftwareGrantDetails>(Error: "persistence_unavailable"); }
     }
 
     // Npgsql's transient errors can be wrapped by EF's execution strategy even
@@ -189,34 +245,50 @@ public sealed class SoftwareGrantStore(IDbContextFactory<AppDbContext> factory) 
     private static string? AuthorityError(Snapshot s)
     {
         if (!s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.SessionAllowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.MissingOrHiddenTarget)
+        {
             return "not_found";
+        }
+
         if (s.CorruptAncestry)
+        {
             return "persistence_unavailable";
+        }
+
         var targets = JsonSerializer.Deserialize<Target[]>(s.Targets, s_json)!;
         foreach (var target in targets)
         {
             var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(Convert.FromHexString(target.Envelope), s_json);
             if (envelope?.IsValid() != true || target.KeyEpoch is { } epoch && epoch != envelope.KeyEpoch || target.PurgeAt is not null
                 || target.Revision is <= 0 or > ProtocolBinary.MaxInteger || target.Sequence is <= 0 or > ProtocolBinary.MaxInteger)
+            {
                 return "persistence_unavailable";
+            }
         }
         foreach (var g in JsonSerializer.Deserialize<Native[]>(s.Native, s_json)!)
         {
             if (!CollectionGrantBinding.TryReadPins(Pins(g.OwnerMaterial, g.OwnerRevision, g.OwnerEpoch, g.OwnerGeneration), out var owner)
                 || !CollectionGrantBinding.TryReadPins(Pins(g.RecipientMaterial, g.RecipientRevision, g.RecipientEpoch, g.RecipientGeneration), out var recipient)
-                || !CollectionGrantBinding.IsBound(new() { PublicId = g.GrantId, Revision = g.Revision, RecipientKeyEnvelope = Convert.FromHexString(g.Envelope) },
-                    new() { PublicId = g.CollectionId, KeyEpoch = g.CollectionEpoch, Envelope = Convert.FromHexString(g.CollectionEnvelope) },
+                || !CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = g.GrantId, Revision = g.Revision, RecipientKeyEnvelope = Convert.FromHexString(g.Envelope) },
+                    new VaultCollection { PublicId = g.CollectionId, KeyEpoch = g.CollectionEpoch, Envelope = Convert.FromHexString(g.CollectionEnvelope) },
                     g.OwnerPublicId, s.ActorIdentity, owner!, recipient!))
+            {
                 return "persistence_unavailable";
+            }
         }
         return targets.Any(x => x.OwnerId != s.OwnerId) ? "vault_access_denied" : null;
     }
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
     private static object[] Parameters(SoftwareGrantRequest r, bool authorized = false) =>
     [new NpgsqlParameter("actor", r.Actor), new NpgsqlParameter("verifier", r.AccessVerifier), new NpgsqlParameter("grant", r.Input.GrantId),

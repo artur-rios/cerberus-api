@@ -39,16 +39,25 @@ public sealed class ProfileReadStore(IDbContextFactory<AppDbContext> factory) : 
                     Items = rows.ToList()
                 }).AsSingleQuery().SingleOrDefaultAsync(cancellationToken);
             if (result is null || result.State != AccountState.Active || result.Erased)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<ProfileReadDetails>(Error: "not_found");
+            }
+
             if (!result.Allowed)
-                return new(Error: "vault_access_denied");
+            {
+                return new VaultResult<ProfileReadDetails>(Error: "vault_access_denied");
+            }
+
             if (result.Items.Count == 0)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<ProfileReadDetails>(Error: "not_found");
+            }
+
             var row = result.Items[0];
-            return new(new(row, row.RecordIds, row.FolderIds, row.CollectionIds));
+            return new VaultResult<ProfileReadDetails>(new ProfileReadDetails(row, row.RecordIds, row.FolderIds, row.CollectionIds));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<ProfileReadDetails>(Error: "persistence_unavailable"); }
     }
 }

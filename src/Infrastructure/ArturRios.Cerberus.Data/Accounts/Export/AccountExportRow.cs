@@ -23,9 +23,15 @@ internal sealed class AccountExportRow
     internal AccountExportEntry Read(AccountExportHeader header, string capturedHeader)
     {
         if (Error is not null)
+        {
             throw new AccountExportException(Error is "not_found" or "vault_access_denied" or "fresh_authentication_required" or "revision_conflict" ? Error : "persistence_unavailable");
+        }
+
         if (Header != capturedHeader || Body is null)
+        {
             throw Unavailable();
+        }
+
         var entry = JsonSerializer.Deserialize<AccountExportEntry>(Body, s_json) ?? throw Unavailable();
         var valid = entry switch
         {
@@ -65,7 +71,10 @@ internal sealed class AccountExportRow
     {
         var fences = Fences is null ? null : JsonSerializer.Deserialize<AccountExportFence[]>(Fences, s_json);
         if (fences is null || fences.Any(f => !Id(f.Id) || !(Kind(f.Kind) || f.Kind is "account" or "grant")))
+        {
             throw Unavailable();
+        }
+
         return fences.Select(f => (f.Kind, f.Id));
     }
     private static bool Id(Guid id) => id != Guid.Empty;
@@ -73,8 +82,8 @@ internal sealed class AccountExportRow
     private static bool Direction(string source, string target) => source switch { "profile" => target is "record" or "folder" or "collection", "collection" => target is "record" or "folder", "record" or "folder" => target == "folder", _ => false };
     private static bool Access(string access) => access is "read-only" or "read-write";
     private static bool State(string state) => state is "active" or "revoked";
-    internal static bool Counter(long n) => n is > 0 and <= AccountExportSql.Max;
-    internal static bool Timestamp(DateTimeOffset t) => t.Offset == TimeSpan.Zero && t >= DateTimeOffset.UnixEpoch && t.Ticks % 10 == 0;
+    private static bool Counter(long n) => n is > 0 and <= AccountExportSql.Max;
+    private static bool Timestamp(DateTimeOffset t) => t.Offset == TimeSpan.Zero && t >= DateTimeOffset.UnixEpoch && t.Ticks % 10 == 0;
     private static bool OptionalId(Guid? id) => id is null || id != Guid.Empty;
     private static bool Native(Guid id, long rev, long sequence, DateTimeOffset edit, DateTimeOffset? deleted, DateTimeOffset? purge, byte[] bytes, AccountExportHeader header) =>
         id != Guid.Empty && Counter(rev) && Counter(sequence) && Timestamp(edit) && bytes is not null

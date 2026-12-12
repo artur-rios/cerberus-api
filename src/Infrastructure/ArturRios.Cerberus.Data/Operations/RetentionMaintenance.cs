@@ -25,7 +25,10 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
             """).ToListAsync(ct);
         var scheduled = 0;
         foreach (var candidate in trash)
+        {
             scheduled += await ScheduleTrashAsync(candidate, ct);
+        }
+
         if (scheduled < pageSize)
         {
             var accounts = await read.Database.SqlQuery<Candidate>($"""
@@ -39,7 +42,9 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
                 ORDER BY a.closure_purge_at,a.public_id LIMIT {pageSize - scheduled}
                 """).ToListAsync(ct);
             foreach (var candidate in accounts)
+            {
                 scheduled += await ScheduleAccountAsync(candidate, ct);
+            }
         }
         // Busy downloads keep their stream lock; cleanup skips them and retries
         // later. Upload idempotency rows are never an age-based cleanup target.
@@ -49,7 +54,7 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
               ORDER BY expires_at,public_id LIMIT {pageSize} FOR UPDATE SKIP LOCKED)
             DELETE FROM cerberus.sync_stream s WHERE s.id IN(SELECT id FROM expired) AND s.expires_at<=statement_timestamp()
             """, ct);
-        return new(scheduled, streams);
+        return new RetentionPreparationResult(scheduled, streams);
     }
     private async Task<int> ScheduleTrashAsync(Candidate candidate, CancellationToken ct)
     {
@@ -75,7 +80,9 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
             if (op is not null && RetentionExpiry.Due(op.DeletedAt, op.PurgeAt, now) && op.RootResourceId != Guid.Empty
                 && op.RootResourceKind is "record" or "folder" or "collection" or "profile"
                 && await db.Accounts.AnyAsync(x => x.Id == candidate.AccountId && (x.State == AccountState.Active || x.State == AccountState.ClosurePending), ct))
+            {
                 throw new InvalidOperationException("Trash expiry scheduling was not persisted.");
+            }
         }
         await tx.CommitAsync(ct);
         return changed;
@@ -105,7 +112,9 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
             if (owner is not null && owner.State == AccountState.ClosurePending && RetentionExpiry.Due(owner.ClosureRequestedAt, owner.ClosurePurgeAt, now)
                 && owner.Revision is > 0 and <= ProtocolBinary.MaxInteger && owner.RevocationGeneration is > 0 and <= ProtocolBinary.MaxInteger
                 && owner.PolicyRevision is > 0 and <= ProtocolBinary.MaxInteger)
+            {
                 throw new InvalidOperationException("Account expiry scheduling was not persisted.");
+            }
         }
         await tx.CommitAsync(ct);
         return changed;

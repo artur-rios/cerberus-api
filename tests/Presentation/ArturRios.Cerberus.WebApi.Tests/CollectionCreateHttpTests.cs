@@ -1,5 +1,5 @@
 using System.Net;
-using System.Net.Http.Json;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +12,7 @@ using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -21,7 +22,6 @@ using ArturRios.Cerberus.Query.Profiles;
 using ArturRios.Cerberus.Query.Records;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 
@@ -56,7 +56,10 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         using var list = await Read(s, "/api/profiles");
         var profiles = await Success<ProfileListOutput>(list, 200);
         foreach (var id in input.ProfileIds)
+        {
             Assert.Contains(input.CollectionId, profiles.Items.Single(x => x.ProfileId == id).CollectionIds);
+        }
+
         if (input.FolderIds.Length != 0)
         {
             using var get = await Read(s, "/api/folders/" + child.PublicId);
@@ -157,10 +160,10 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         {
             db.Collections.Add(c);
             await db.SaveChangesAsync();
-            db.CollectionFolders.Add(new() { AccountId = source.InternalId, CollectionId = c.Id, FolderId = f.Id });
-            db.CollectionRecords.Add(new() { AccountId = source.InternalId, CollectionId = c.Id, RecordId = r.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = source.InternalId, CollectionId = c.Id, FolderId = f.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = source.InternalId, CollectionId = c.Id, RecordId = r.Id });
             var id = Guid.NewGuid();
-            db.CollectionGrants.Add(new() { PublicId = id, CollectionId = c.Id, RecipientAccountId = s.InternalId, Access = access, RecipientKeyEnvelope = Bytes(owner.WrapGrant(source.AccountId, c.PublicId, id, s.Actor, client.Material.RecipientKey)) });
+            db.CollectionGrants.Add(new CollectionGrant { PublicId = id, CollectionId = c.Id, RecipientAccountId = s.InternalId, Access = access, RecipientKeyEnvelope = Bytes(owner.WrapGrant(source.AccountId, c.PublicId, id, s.Actor, client.Material.RecipientKey)) });
             await db.SaveChangesAsync();
         }
         using var visible = await Read(s, folder ? "/api/folders/" + f.PublicId : "/api/records/" + r.PublicId);
@@ -201,12 +204,15 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         await using (var db = fixture.Context())
         {
             if (state == "terminal")
-            { db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (state == "trash")
             { var sql = "UPDATE cerberus." + kind + " SET deleted_at=statement_timestamp() WHERE public_id={0}"; await db.Database.ExecuteSqlRawAsync(sql, id); }
         }
         if (state == "missing")
+        {
             id = Guid.NewGuid();
+        }
+
         var input = Input(kind == "profile" ? [id] : [], kind == "folder" ? [id] : [], kind == "record" ? [id] : []);
         var before = await Snapshot(s);
         var other = await Snapshot(foreign);
@@ -234,21 +240,45 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId);
             if (kind == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (kind == "terminal")
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            {
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "selection")
+            {
                 v.ProfileId = long.MaxValue;
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -267,10 +297,13 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         using var owner = new ProtectionFixture();
         var s = await Setup(owner);
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        {
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         var before = await Snapshot(s);
         using var request = Request(s, Bytes(Input()));
-        request.Headers.Authorization = kind == "missing" ? null : new("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "wrongScope" ? Guid.NewGuid() : null));
+        request.Headers.Authorization = kind == "missing" ? null : new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "wrongScope" ? Guid.NewGuid() : null));
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -288,7 +321,7 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var other = kind == "foreign" ? await Setup(owner) : s;
         var input = Input();
         await using (var db = fixture.Context())
-        { if (kind == "terminal") db.TerminalErasures.Add(new() { ResourceKind = "collection", ResourceId = input.CollectionId, DeletedAt = DateTimeOffset.UtcNow }); else db.Collections.Add(new() { PublicId = input.CollectionId, AccountId = other.InternalId, Envelope = Bytes(Envelope()), EditedAt = DateTimeOffset.UnixEpoch, DeletedAt = kind == "trash" ? DateTimeOffset.UtcNow : null }); await db.SaveChangesAsync(); }
+        { if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "collection", ResourceId = input.CollectionId, DeletedAt = DateTimeOffset.UtcNow }); } else { db.Collections.Add(new VaultCollection { PublicId = input.CollectionId, AccountId = other.InternalId, Envelope = Bytes(Envelope()), EditedAt = DateTimeOffset.UnixEpoch, DeletedAt = kind == "trash" ? DateTimeOffset.UtcNow : null }); } await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         var foreign = await Snapshot(other);
         using var response = await Send(s, input);
@@ -309,7 +342,13 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var responses = await Task.WhenAll(Send(s, input), Send(other, input));
         try
         { await Success<CreateCollectionOutput>(Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Created), 201); await Failure(Assert.Single(responses, x => x.StatusCode != HttpStatusCode.Created), 409); }
-        finally { foreach (var response in responses) response.Dispose(); }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
         var before = await Snapshot(s);
         using var retry = await Send(s, input);
         await Failure(retry, 409);
@@ -352,9 +391,15 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var before = await Snapshot(s);
         using var request = Request(s, bytes);
         if (kind == "gzip")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "iso-8859-1";
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, kind == "oversized" ? 413 : 400, kind == "oversized" ? null : "validation_failed");
         Assert.Equal(before, await Snapshot(s));
@@ -366,75 +411,177 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var envelope = body["envelope"]!.AsObject();
         var missing = kind switch { "missingCollectionId" => "collectionId", "missingEnvelope" => "envelope", "missingEditedAt" => "editedAt", "missingProfileIds" => "profileIds", "missingFolderIds" => "folderIds", "missingRecordIds" => "recordIds", _ => null };
         if (missing is not null)
+        {
             body.Remove(missing);
+        }
+
         if (kind == "nullEnvelope")
+        {
             body["envelope"] = null;
+        }
+
         if (kind == "nullProfiles")
+        {
             body["profileIds"] = null;
+        }
+
         if (kind == "nullFolders")
+        {
             body["folderIds"] = null;
+        }
+
         if (kind == "nullRecords")
+        {
             body["recordIds"] = null;
+        }
+
         if (kind == "zeroId")
+        {
             body["collectionId"] = Guid.Empty;
+        }
+
         var array = kind is "duplicateProfiles" or "zeroProfile" or "upperProfile" or "numericProfiles" ? "profileIds" : kind is "duplicateFolders" or "zeroFolder" or "upperFolder" or "numericFolder" ? "folderIds" : "recordIds";
         if (kind.StartsWith("duplicate", StringComparison.Ordinal) && kind != "duplicate")
+        {
             body[array] = new JsonArray(JsonValue.Create("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), JsonValue.Create("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
+        }
+
         if (kind is "zeroProfile" or "zeroFolder" or "zeroRecord")
+        {
             body[array] = new JsonArray(JsonValue.Create(Guid.Empty));
+        }
+
         if (kind is "upperProfile" or "upperFolder" or "upperRecord")
+        {
             body[array] = new JsonArray(JsonValue.Create("AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"));
+        }
+
         if (kind is "numericProfiles" or "numericFolder" or "numericRecords")
+        {
             body[array] = new JsonArray(JsonValue.Create(1));
+        }
+
         if (kind == "upperId")
+        {
             body["collectionId"] = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA";
+        }
+
         if (kind == "compactId")
+        {
             body["collectionId"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        }
+
         if (kind == "numericId")
+        {
             body["collectionId"] = 1;
+        }
+
         if (kind == "badFormat")
+        {
             envelope["format"] = "unknown";
+        }
+
         if (kind is "epoch0" or "epoch2")
+        {
             envelope["keyEpoch"] = kind == "epoch0" ? 0 : 2;
+        }
+
         if (kind == "badSalt")
+        {
             envelope["keySalt"] = "bad";
+        }
+
         if (kind == "paddedNonce")
+        {
             envelope["nonce"] = envelope["nonce"]!.GetValue<string>() + "=";
+        }
+
         if (kind == "emptyCiphertext")
+        {
             envelope["ciphertext"] = "";
+        }
+
         if (kind == "badTag")
+        {
             envelope["tag"] = "bad";
+        }
+
         if (kind == "timeOffset")
+        {
             body["editedAt"] = DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromHours(1));
+        }
+
         if (kind == "timeDefault")
+        {
             body["editedAt"] = default(DateTimeOffset);
+        }
+
         if (kind == "time9Ticks")
+        {
             body["editedAt"] = new DateTimeOffset(9, TimeSpan.Zero);
+        }
+
         if (kind is "actor" or "accountId" or "vaultAccess" or "name" or "fields" or "keyWrappers" or "grants" or "proof" or "expectedRevision" or "parentFolderId" or "collectionIds" or "unknown")
+        {
             body[kind] = null;
+        }
+
         if (kind == "numericEpoch")
+        {
             envelope["keyEpoch"] = "1";
+        }
+
         if (kind == "fractionEpoch")
+        {
             envelope["keyEpoch"] = 1.5;
+        }
+
         if (kind == "nestedUnknown")
+        {
             envelope["name"] = "plaintext";
+        }
+
         if (kind == "nestedMissing")
+        {
             envelope.Remove("keyEpoch");
+        }
+
         var raw = body.ToJsonString();
         if (kind == "duplicate")
+        {
             raw = raw.Insert(1, "\"profileIds\":[],");
+        }
+
         if (kind == "case")
+        {
             raw = raw.Replace("profileIds", "ProfileIds");
+        }
+
         if (kind == "nestedCase")
+        {
             raw = raw.Replace("keyEpoch", "KeyEpoch");
+        }
+
         if (kind == "nestedDuplicate")
+        {
             raw = raw.Replace("\"envelope\":{", "\"envelope\":{\"keyEpoch\":1,");
+        }
+
         if (kind == "null")
+        {
             raw = "null";
+        }
+
         if (kind == "array")
+        {
             raw = "[]";
+        }
+
         if (kind == "oversized")
+        {
             raw = new string(' ', 65537) + raw;
+        }
+
         return raw;
     }
 
@@ -463,11 +610,17 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         {
             using var request = Request(s, raw, kind == "query" ? "/api/collections?unknown=1" : kind == "profileOverride" ? "/api/collections?profileId=" + Guid.NewGuid() : "/api/collections");
             if (kind == "missing")
+            {
                 request.Headers.Remove("X-Cerberus-Vault-Access");
+            }
+
             if (kind == "bad")
             { request.Headers.Remove("X-Cerberus-Vault-Access"); request.Headers.Add("X-Cerberus-Vault-Access", "bad"); }
             if (kind == "duplicate")
+            {
                 request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
+            }
+
             using var response = await Gateway.Client.SendAsync(request);
             await Failure(response, status);
         }
@@ -484,7 +637,7 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
     {
         using var owner = new ProtectionFixture();
         var s = await Setup(owner);
-        var input = Input() with { EditedAt = kind switch { "minimum" => new(10, TimeSpan.Zero), "pre2000" => new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19), "pre2000Last" => new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(-1), "maximum" => DateTimeOffset.MaxValue, _ => DateTimeOffset.UnixEpoch.AddTicks(19) } };
+        var input = Input() with { EditedAt = kind switch { "minimum" => new DateTimeOffset(10, TimeSpan.Zero), "pre2000" => new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19), "pre2000Last" => new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(-1), "maximum" => DateTimeOffset.MaxValue, _ => DateTimeOffset.UnixEpoch.AddTicks(19) } };
         var before = await Snapshot(s);
         using var response = await Send(s, input);
         await CheckCreated(s, input, before, await Success<CreateCollectionOutput>(response, 201));
@@ -502,7 +655,7 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var s = await Setup(owner);
         var input = Input();
         await using (var db = fixture.Context())
-        { db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = input.CollectionId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = input.CollectionId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         using var response = await Send(s, input);
         await CheckCreated(s, input, before, await Success<CreateCollectionOutput>(response, 201));
@@ -581,7 +734,10 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var r = await Record(s, f.PublicId);
         var input = Input([p.PublicId], [f.PublicId], [r.PublicId]) with { CollectionId = kind == "typedAlias" ? r.PublicId : Guid.NewGuid() };
         using (var create = await Send(s, input))
+        {
             await Success<CreateCollectionOutput>(create, 201);
+        }
+
         var selected = await Open(s, p.PublicId, scoped);
         await using var db = fixture.Context();
         p = await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == p.Id);
@@ -596,9 +752,15 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
             new("folder", f.PublicId, f.Revision, Envelope(2)), new("record", r.PublicId, r.Revision, Envelope(2))
         };
         if (kind != "omit")
-            replacements.Add(new("collection", kind == "foreign" ? Guid.NewGuid() : c.PublicId, kind == "stale" ? c.Revision + 1 : c.Revision, Envelope(2)));
+        {
+            replacements.Add(new ContentReplacement("collection", kind == "foreign" ? Guid.NewGuid() : c.PublicId, kind == "stale" ? c.Revision + 1 : c.Revision, Envelope(2)));
+        }
+
         if (kind == "extra")
-            replacements.Add(new("collection", Guid.NewGuid(), 1, Envelope(2)));
+        {
+            replacements.Add(new ContentReplacement("collection", Guid.NewGuid(), 1, Envelope(2)));
+        }
+
         var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [.. replacements]);
         var raw = Bytes(change);
         var challenge = await Challenge(s, raw);
@@ -622,7 +784,10 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
             var previous = JsonNode.Parse(before)!.AsObject();
             var after = JsonNode.Parse(await Snapshot(s))!.AsObject();
             foreach (var table in new[] { "ProfileCollections", "CollectionFolders", "CollectionRecords", "ProfileFolders", "ProfileRecords" })
+            {
                 Assert.Equal(previous[table]!.ToJsonString(), after[table]!.ToJsonString());
+            }
+
             using var stale = await Send(s with { Access = selected }, Input([p.PublicId]));
             await Failure(stale, 403, "vault_access_denied");
         }
@@ -633,22 +798,22 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
     private async Task<State> Setup(ProtectionFixture owner)
     {
         var actor = Guid.NewGuid();
-        fixture.Users[actor + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var a = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = Bytes(Envelope()) };
         db.Accounts.Add(a);
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = a.Id, Material = Bytes(owner.Material) });
-        db.VaultAccessSessions.Add(new() { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = Bytes(owner.Material) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, a.PublicId, a.Id, access);
+        return new State(actor, a.PublicId, a.Id, access);
     }
     private async Task<Profile> Profile(State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master")
     {
         var id = Guid.NewGuid();
-        var input = new ProfileCreateInput(id, Envelope(), new(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], []);
+        var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], []);
         using var request = Request(s, Bytes(input), "/api/profiles");
         using var response = await Gateway.Client.SendAsync(request);
         await Success<CreateProfileOutput>(response, 201);
@@ -721,20 +886,37 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         var old = JsonNode.Parse(before)!.AsObject();
         var after = JsonNode.Parse(await Snapshot(s))!.AsObject();
         foreach (var table in new[] { "Collections", "ProfileCollections", "CollectionFolders", "CollectionRecords" })
-        { var array = after[table]!.AsArray(); foreach (var item in array.ToArray()) if (item![table == "Collections" ? "Id" : "CollectionId"]!.GetValue<long>() == row.Id) array.Remove(item); }
+        {
+            var array = after[table]!.AsArray();
+            foreach (var item in array.ToArray())
+            {
+                if (item![table == "Collections" ? "Id" : "CollectionId"]!.GetValue<long>() == row.Id)
+                {
+                    array.Remove(item);
+                }
+            }
+        }
         foreach (var (table, ids) in new[] { ("Profiles", input.ProfileIds), ("Folders", input.FolderIds), ("Records", input.RecordIds) })
+        {
             foreach (var item in after[table]!.AsArray())
             {
                 if (!ids.Contains(item!["PublicId"]!.GetValue<Guid>()))
+                {
                     continue;
+                }
+
                 var previous = old[table]!.AsArray().Single(x => x!["Id"]!.GetValue<long>() == item["Id"]!.GetValue<long>())!;
                 Assert.Equal(previous["Revision"]!.GetValue<long>() + 1, item["Revision"]!.GetValue<long>());
                 Assert.True(item["ServerSequence"]!.GetValue<long>() > previous["ServerSequence"]!.GetValue<long>());
                 Assert.InRange(item["ServerSequence"]!.GetValue<long>(), 1, ProtocolBinary.MaxInteger);
                 Assert.NotEqual(previous["ConcurrencyStamp"]!.ToJsonString(), item["ConcurrencyStamp"]!.ToJsonString());
                 foreach (var key in new[] { "Revision", "ServerSequence", "ConcurrencyStamp" })
+                {
                     item[key] = previous[key]!.DeepClone();
+                }
             }
+        }
+
         Assert.Equal(old.ToJsonString(), after.ToJsonString());
     }
     private async Task<string> Snapshot(State s)
@@ -764,9 +946,9 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
     private static EncryptedEnvelope Envelope(long epoch = 1) => new("cerberus-content-v1", epoch, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(73)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(16)));
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private static HttpRequestMessage Request(State s, byte[] body, string path = "/api/collections")
-    { var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(body) }; request.Content.Headers.ContentType = new("application/json"); request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); return request; }
+    { var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(body) }; request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); return request; }
     private async Task<HttpResponseMessage> Send(State s, CollectionCreateInput input) { using var request = Request(s, Bytes(input)); return await Gateway.Client.SendAsync(request); }
-    private async Task<HttpResponseMessage> Read(State s, string path) { using var request = new HttpRequestMessage(HttpMethod.Get, path); request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); return await Gateway.Client.SendAsync(request); }
+    private async Task<HttpResponseMessage> Read(State s, string path) { using var request = new HttpRequestMessage(HttpMethod.Get, path); request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); return await Gateway.Client.SendAsync(request); }
     private static async Task<T> Success<T>(HttpResponseMessage response, int status) where T : class
     {
         Assert.Equal((HttpStatusCode)status, response.StatusCode);
@@ -788,8 +970,13 @@ public class CollectionCreateHttpTests(RegistrationApiFixture fixture, SharedApi
         using var document = JsonDocument.Parse(text);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
         if (document.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
         if (error is not null)
+        {
             Assert.Contains(error, document.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
     }
 }

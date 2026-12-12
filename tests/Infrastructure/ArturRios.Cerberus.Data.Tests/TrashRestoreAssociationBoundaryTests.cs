@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
@@ -24,7 +23,10 @@ public partial class TrashRestoreAssociationTests
         await using (var db = fixture.CreateContext())
         {
             if (damage == "wrappers")
+            {
                 await db.Profiles.Where(x => x.Id == root.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.KeyWrappers, "bad"u8.ToArray()));
+            }
+
             if (damage == "signature")
             {
                 var p = await db.Profiles.SingleAsync(x => x.Id == root.InternalId);
@@ -34,7 +36,9 @@ public partial class TrashRestoreAssociationTests
                 await db.SaveChangesAsync();
             }
             if (damage == "pins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, "bad"u8.ToArray()));
+            }
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         Assert.Equal("persistence_unavailable", (await Restore(s, root)).Error);
@@ -54,7 +58,7 @@ public partial class TrashRestoreAssociationTests
         var p = await Profile(s, keys, scoped);
         var grant = await AssociationSetup.Grant(fixture, other, author, s, keys, a.Collection);
         await using (var db = fixture.CreateContext())
-        { db.ProfileCollections.Add(new() { ProfileId = p.Id, CollectionId = a.Collection.Id }); await db.SaveChangesAsync(); }
+        { db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = a.Collection.Id }); await db.SaveChangesAsync(); }
         var root = await TrashRestoreSetup.TrashAsync(fixture, s, "profile", p.PublicId, p.Revision, p.Id, p.EditedAt);
         await using (var db = fixture.CreateContext())
         { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray()).SetProperty(g => g.State, revoked ? CollectionGrantState.Revoked : CollectionGrantState.Active)); }
@@ -81,19 +85,31 @@ public partial class TrashRestoreAssociationTests
         await using (var db = fixture.CreateContext())
         {
             if (damage is "max" or "zero")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.Revision, damage == "max" ? ProtocolBinary.MaxInteger : 0));
+            }
+
             if (damage == "cycle")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, a.Folder.Id));
+            }
+
             if (damage == "trashed")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow));
+            }
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         var r = await Restore(s, root);
         Assert.Equal(error, r.Error);
         if (error is not null)
+        {
             Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
+        }
         else
+        {
             Assert.Contains(r.Data!.Omissions, x => x.AssociationKind == "parent" && x.Count == 1);
+        }
     }
     [FunctionalFact]
     public async Task GivenReciprocalProfileForeignCollectionLinks_WhenRestoringBoth_ThenShareLocksAvoidDeadlockAndRetainGrants()
@@ -111,14 +127,14 @@ public partial class TrashRestoreAssociationTests
         await AssociationSetup.Grant(fixture, a, ka, b, kb, ia.Collection);
         await AssociationSetup.Grant(fixture, b, kb, a, ka, ib.Collection);
         await using (var db = fixture.CreateContext())
-        { foreach (var c in new[] { ia.Collection, ib.Collection }) foreach (var p in new[] { pa, pb }) db.ProfileCollections.Add(new() { ProfileId = p.Id, CollectionId = c.Id }); await db.SaveChangesAsync(); }
+        { foreach (var c in new[] { ia.Collection, ib.Collection }) { foreach (var p in new[] { pa, pb }) { db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = c.Id }); } } await db.SaveChangesAsync(); }
         var ra = await TrashRestoreSetup.TrashAsync(fixture, a, "profile", pa.PublicId, pa.Revision, pa.Id, pa.EditedAt);
         var rb = await TrashRestoreSetup.TrashAsync(fixture, b, "profile", pb.PublicId, pb.Revision, pb.Id, pb.EditedAt);
         var left = new CollectionBarrier();
         var right = new CollectionBarrier();
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var first = new TrashRestoreStore(new ProfileSetup.Factory(fixture, left)).RestoreAsync(new(a.Actor, a.Verifier, ra.OperationId, ra.Revision), ct.Token);
-        var second = new TrashRestoreStore(new ProfileSetup.Factory(fixture, right)).RestoreAsync(new(b.Actor, b.Verifier, rb.OperationId, rb.Revision), ct.Token);
+        var first = new TrashRestoreStore(new ProfileSetup.Factory(fixture, left)).RestoreAsync(new TrashRestoreRequest(a.Actor, a.Verifier, ra.OperationId, ra.Revision), ct.Token);
+        var second = new TrashRestoreStore(new ProfileSetup.Factory(fixture, right)).RestoreAsync(new TrashRestoreRequest(b.Actor, b.Verifier, rb.OperationId, rb.Revision), ct.Token);
         try
         { await Task.WhenAll(left.Ready.Task, right.Ready.Task).WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(first.IsCompleted); Assert.False(second.IsCompleted); }
         finally { left.Release.TrySetResult(); right.Release.TrySetResult(); }

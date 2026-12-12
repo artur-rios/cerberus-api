@@ -65,7 +65,7 @@ public sealed class RetentionWorkerTests
     {
         var counts = new ConcurrentDictionary<string, (long Value, int Tags)>();
         using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, current) => { if (instrument.Meter.Name == "ArturRios.Cerberus.Retention") current.EnableMeasurementEvents(instrument); };
+        listener.InstrumentPublished = (instrument, current) => { if (instrument.Meter.Name == "ArturRios.Cerberus.Retention") { current.EnableMeasurementEvents(instrument); } };
         listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => counts[instrument.Name] = (value, tags.Length));
         listener.Start();
         var sink = new CapturingSink();

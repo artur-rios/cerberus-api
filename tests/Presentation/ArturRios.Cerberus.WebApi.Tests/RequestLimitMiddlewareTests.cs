@@ -15,7 +15,10 @@ public class RequestLimitMiddlewareTests
         context.Request.Body = new MemoryStream(new byte[16]);
         context.Response.Body = new MemoryStream();
         if (declaredLength)
+        {
             context.Request.ContentLength = 16;
+        }
+
         var consumed = false;
         await new RequestLimitMiddleware(async request =>
         {
@@ -66,7 +69,10 @@ public class RequestLimitMiddlewareTests
                 _ => await body.ReadAsync(buffer.AsMemory(), CancellationToken.None)
             };
             if (read == 0)
+            {
                 return total;
+            }
+
             total += read;
         }
     }

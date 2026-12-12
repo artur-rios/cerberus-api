@@ -1,6 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
-using System.Security.Claims;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Configuration;
@@ -118,7 +118,10 @@ public sealed class OperationalHealthAuthorizationTests
         }
         var json = JsonSerializer.Serialize(claims);
         if (kind == "duplicate-id")
+        {
             json = json.Replace("\"id\":", $"\"id\":\"{s_other}\",\"id\":", StringComparison.Ordinal);
+        }
+
         var token = kind == "empty" ? "" : kind == "malformed" ? "not-a-token" : Sign(options, json);
         Assert.Equal(OperationalAuthorization.Unauthenticated, await Authorizer(http, options).AuthorizeAsync(token, default));
     }
@@ -175,7 +178,7 @@ public sealed class OperationalHealthAuthorizationTests
         var options = Options(actor);
         using var canceled = new CancellationTokenSource();
         var stream = new PendingBody();
-        using var http = Transport(options, _ => { canceled.Cancel(); var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) }; r.Content.Headers.ContentType = new("application/json"); return Task.FromResult(r); });
+        using var http = Transport(options, _ => { canceled.Cancel(); var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) }; r.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); return Task.FromResult(r); });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Authorizer(http, options).AuthorizeAsync(Token(options, actor), canceled.Token));
     }
     [UnitTheory]
@@ -188,7 +191,7 @@ public sealed class OperationalHealthAuthorizationTests
         var expires = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeSeconds();
         c["exp"] = expires;
         var entered = 0;
-        using var http = Transport(options, async r => { Interlocked.Increment(ref entered); var remaining = DateTimeOffset.FromUnixTimeSeconds(expires).AddMilliseconds(100) - DateTimeOffset.UtcNow; if (remaining > TimeSpan.Zero) await Task.Delay(remaining); return Live(options, actor, r); });
+        using var http = Transport(options, async r => { Interlocked.Increment(ref entered); var remaining = DateTimeOffset.FromUnixTimeSeconds(expires).AddMilliseconds(100) - DateTimeOffset.UtcNow; if (remaining > TimeSpan.Zero) { await Task.Delay(remaining); } return Live(options, actor, r); });
         Assert.Equal(OperationalAuthorization.Unauthenticated, await Authorizer(http, options).AuthorizeAsync(Sign(options, JsonSerializer.Serialize(c)), default));
         Assert.True(entered > 0, "Expiry must occur after a real provider request; initial refusal cannot satisfy this case.");
     }
@@ -199,7 +202,7 @@ public sealed class OperationalHealthAuthorizationTests
     public async Task GivenStalledAuthorityBody_WhenAuthorizing_ThenBoundResponseWithoutLeakingException(string actor)
     {
         var options = Options(actor);
-        using var http = Transport(options, _ => { var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new PendingBody()) }; r.Content.Headers.ContentType = new("application/json"); return Task.FromResult(r); });
+        using var http = Transport(options, _ => { var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new PendingBody()) }; r.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); return Task.FromResult(r); });
         http.Timeout = TimeSpan.FromMilliseconds(40);
         Assert.Equal(OperationalAuthorization.Unavailable, await Authorizer(http, options).AuthorizeAsync(Token(options, actor), default).WaitAsync(TimeSpan.FromSeconds(2)));
     }
@@ -212,7 +215,17 @@ public sealed class OperationalHealthAuthorizationTests
         if (actor == "application")
         { d["tokenKind"] = "application"; d["credentialId"] = s_credential.ToString(); d["scopeId"] = o.HeimdallScopeId.ToString(); }
         else
-        { d["roleId"] = actor == "operator" ? "2" : "3"; if (actor == "operator") d["ownedScopeIds"] = $"{s_other},{o.HeimdallScopeId}"; else d["scopeId"] = o.HeimdallScopeId.ToString(); }
+        {
+            d["roleId"] = actor == "operator" ? "2" : "3";
+            if (actor == "operator")
+            {
+                d["ownedScopeIds"] = $"{s_other},{o.HeimdallScopeId}";
+            }
+            else
+            {
+                d["scopeId"] = o.HeimdallScopeId.ToString();
+            }
+        }
         return d;
     }
     private static string Token(CerberusOptions o, string actor) => Sign(o, JsonSerializer.Serialize(Claims(o, actor)));
@@ -221,21 +234,34 @@ public sealed class OperationalHealthAuthorizationTests
     private static HttpResponseMessage Live(CerberusOptions o, string actor, HttpRequestMessage r, string kind = "ok")
     {
         if (int.TryParse(kind, out var status))
-            return new((HttpStatusCode)status);
+        {
+            return new HttpResponseMessage((HttpStatusCode)status);
+        }
+
         if (kind == "malformed")
-            return new(HttpStatusCode.OK) { Content = new StringContent("private-provider-diagnostic", Encoding.UTF8, "application/json") };
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("private-provider-diagnostic", Encoding.UTF8, "application/json") };
+        }
+
         object data;
         if (actor == "application")
+        {
             data = new { applicationId = s_subject, name = "Fixture", scopeId = o.HeimdallScopeId, credentialId = kind == "wrong-credential" ? s_other : s_credential, expiresAt = DateTimeOffset.FromUnixTimeSeconds(new JwtSecurityTokenHandler().ReadJwtToken(r.Headers.Authorization!.Parameter).Payload.Expiration!.Value) };
+        }
         else if (r.RequestUri!.AbsolutePath.Contains("/api/scopes/", StringComparison.Ordinal))
+        {
             data = new { id = o.HeimdallScopeId, isDeleted = false, ownerIds = kind == "lost-owner" ? [] : new[] { s_subject }, name = "Fixture" };
+        }
         else
+        {
             data = new { id = kind == "wrong-id" ? s_other : s_subject, scopeId = actor == "operator" ? (Guid?)null : kind == "wrong-scope" ? s_other : o.HeimdallScopeId, role = kind == "wrong-role" ? 1 : actor == "operator" ? 2 : 3, isDeleted = kind == "deleted", ownedScopeIds = kind == "lost-scope" ? [] : new[] { s_other, o.HeimdallScopeId }, name = "Fixture", email = "fixture@example.test", emailVerified = true, twoFactorEnabled = false };
-        return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data }), Encoding.UTF8, "application/json") };
+        }
+
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data }), Encoding.UTF8, "application/json") };
     }
     private static HttpClient Transport(CerberusOptions o, Func<HttpRequestMessage, Task<HttpResponseMessage>> send) => new(new Handler(send)) { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
     private static OperationalHealthAuthorizer Authorizer(HttpClient c, CerberusOptions o)
-    { var tokens = new HeimdallTokenValidator(o); var apps = new HeimdallApplicationTokenValidator(o); return new(o, tokens, apps, new HeimdallClient(c, o, tokens), new HeimdallApplicationClient(c, o, apps)); }
+    { var tokens = new HeimdallTokenValidator(o); var apps = new HeimdallApplicationTokenValidator(o); return new OperationalHealthAuthorizer(o, tokens, apps, new HeimdallClient(c, o, tokens), new HeimdallApplicationClient(c, o, apps)); }
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => send(r); }
     private sealed class PendingBody : MemoryStream

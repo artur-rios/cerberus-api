@@ -24,7 +24,7 @@ public class GetRecordHandlerTests
     public async Task GivenInvalidContext_WhenGetting_ThenRejectBeforePersistence(string kind, string error)
     {
         var store = new Mock<IRecordReadStore>(MockBehavior.Strict);
-        var r = await Handler(store).HandleAsync(new(kind == "actor" ? Guid.Empty : s_actor, kind switch { "missing" => null, "bad" => "bad", "empty" => "", "padded" => Access + "=", _ => Access }, kind == "target" ? Guid.Empty : Guid.NewGuid()));
+        var r = await Handler(store).HandleAsync(new GetRecordQuery(kind == "actor" ? Guid.Empty : s_actor, kind switch { "missing" => null, "bad" => "bad", "empty" => "", "padded" => Access + "=", _ => Access }, kind == "target" ? Guid.Empty : Guid.NewGuid()));
         Assert.Contains(error, r.Errors);
         Assert.Null(r.Data);
         store.VerifyNoOtherCalls();
@@ -40,8 +40,8 @@ public class GetRecordHandlerTests
         Guid? folder = references ? row.RecordId : null;
         using var ct = new CancellationTokenSource();
         var store = new Mock<IRecordReadStore>(MockBehavior.Strict);
-        store.Setup(x => x.ReadAsync(new(s_actor, Verifier, row.RecordId), ct.Token)).ReturnsAsync(new VaultResult<RecordReadDetails>(new(row, profiles, folder, collections)));
-        var result = await Handler(store).HandleAsync(new(s_actor, Access, row.RecordId), ct.Token);
+        store.Setup(x => x.ReadAsync(new RecordReadRequest(s_actor, Verifier, row.RecordId), ct.Token)).ReturnsAsync(new VaultResult<RecordReadDetails>(new RecordReadDetails(row, profiles, folder, collections)));
+        var result = await Handler(store).HandleAsync(new GetRecordQuery(s_actor, Access, row.RecordId), ct.Token);
         Assert.True(result.Success);
         Assert.Contains("record_found", result.Messages);
         var item = result.Data!;
@@ -100,7 +100,7 @@ public class GetRecordHandlerTests
         };
         Guid[] profiles = kind switch { "nullProfiles" => null!, "zeroProfile" => [Guid.Empty], "duplicateProfile" => [s_actor, s_actor], _ => [] };
         Guid[] collections = kind switch { "nullCollections" => null!, "zeroCollection" => [Guid.Empty], "duplicateCollection" => [s_actor, s_actor], _ => [] };
-        var result = await Handler(MockStore(new(new(row, profiles, kind == "zeroFolder" ? Guid.Empty : null, collections)))).HandleAsync(new(s_actor, Access, good.RecordId));
+        var result = await Handler(MockStore(new VaultResult<RecordReadDetails>(new RecordReadDetails(row, profiles, kind == "zeroFolder" ? Guid.Empty : null, collections)))).HandleAsync(new GetRecordQuery(s_actor, Access, good.RecordId));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
@@ -109,7 +109,7 @@ public class GetRecordHandlerTests
     [InlineData("vault_access_denied")]
     [InlineData("persistence_unavailable")]
     public async Task GivenAllowlistedStoreError_WhenGetting_ThenReturnSafeErrorWithoutPayload(string error)
-    { var result = await Handler(MockStore(new(Error: error))).HandleAsync(new(s_actor, Access, Guid.NewGuid())); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
+    { var result = await Handler(MockStore(new VaultResult<RecordReadDetails>(Error: error))).HandleAsync(new GetRecordQuery(s_actor, Access, Guid.NewGuid())); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
     [UnitTheory]
     [InlineData("nullResult")]
     [InlineData("nullData")]
@@ -120,18 +120,18 @@ public class GetRecordHandlerTests
     public async Task GivenBrokenStoreContract_WhenGetting_ThenFailClosedWithoutLeakingPrivateErrors(string kind)
     {
         var row = Row(1);
-        VaultResult<RecordReadDetails>? data = kind switch { "nullResult" => null, "nullData" => new(), "unknownError" => new(Error: "SELECT private table failed"), "errorWithData" => new(new(row, [], null, []), "not_found"), "successAsError" => new(Error: "record_found"), _ => new(Error: "authentication_required") };
-        var r = await Handler(MockStore(data!)).HandleAsync(new(s_actor, Access, row.RecordId));
+        VaultResult<RecordReadDetails>? data = kind switch { "nullResult" => null, "nullData" => new VaultResult<RecordReadDetails>(), "unknownError" => new VaultResult<RecordReadDetails>(Error: "SELECT private table failed"), "errorWithData" => new VaultResult<RecordReadDetails>(new RecordReadDetails(row, [], null, []), "not_found"), "successAsError" => new VaultResult<RecordReadDetails>(Error: "record_found"), _ => new VaultResult<RecordReadDetails>(Error: "authentication_required") };
+        var r = await Handler(MockStore(data!)).HandleAsync(new GetRecordQuery(s_actor, Access, row.RecordId));
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
         Assert.DoesNotContain("SELECT private table failed", r.Errors);
     }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenGetting_ThenPropagateBeforeStore()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); var store = new Mock<IRecordReadStore>(MockBehavior.Strict); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new(s_actor, Access, Guid.NewGuid()), ct.Token)); store.VerifyNoOtherCalls(); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); var store = new Mock<IRecordReadStore>(MockBehavior.Strict); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new GetRecordQuery(s_actor, Access, Guid.NewGuid()), ct.Token)); store.VerifyNoOtherCalls(); }
     [UnitFact]
     public async Task GivenStoreCancellation_WhenGetting_ThenPropagateSameCallerToken()
-    { using var ct = new CancellationTokenSource(); var target = Guid.NewGuid(); var store = new Mock<IRecordReadStore>(MockBehavior.Strict); store.Setup(x => x.ReadAsync(new(s_actor, Verifier, target), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token)); var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new(s_actor, Access, target), ct.Token)); Assert.Equal(ct.Token, ex.CancellationToken); store.VerifyAll(); }
+    { using var ct = new CancellationTokenSource(); var target = Guid.NewGuid(); var store = new Mock<IRecordReadStore>(MockBehavior.Strict); store.Setup(x => x.ReadAsync(new RecordReadRequest(s_actor, Verifier, target), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token)); var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new GetRecordQuery(s_actor, Access, target), ct.Token)); Assert.Equal(ct.Token, ex.CancellationToken); store.VerifyAll(); }
     [UnitTheory]
     [InlineData("nullBytes")]
     [InlineData("badJson")]
@@ -176,7 +176,7 @@ public class GetRecordHandlerTests
             _ => json
         };
         row = row with { Envelope = kind == "nullBytes" ? null! : Encoding.UTF8.GetBytes(json) };
-        var result = await Handler(MockStore(new(new(row, [], null, [])))).HandleAsync(new(s_actor, Access, row.RecordId));
+        var result = await Handler(MockStore(new VaultResult<RecordReadDetails>(new RecordReadDetails(row, [], null, [])))).HandleAsync(new GetRecordQuery(s_actor, Access, row.RecordId));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }

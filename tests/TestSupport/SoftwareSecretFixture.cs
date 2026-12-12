@@ -23,7 +23,7 @@ internal static class SoftwareSecretFixture
         var point = ephemeral.ExportParameters(false).Q;
         var wrap = new RecipientEnvelope("cerberus-recipient-wrap-v1", 1, grant, 1, identity.ApplicationId, recipientKey.Fingerprint(), authorKey.Fingerprint(), ProtectionFixture.Encode([4, .. point.X!, .. point.Y!]), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(48)), "");
         wrap = wrap with { Signature = ProtectionFixture.Encode(author.SignData(wrap.SigningBytes(owner, provision.Kind, provision.Id), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) };
-        return new(identity, new(grant, kind, target.Id, member ? provision.Id : null), new(owner, grant, 1, target, new(provision, wrap), new(recipientKey.Crv, recipientKey.Kty, recipientKey.X, recipientKey.Y), authorKey));
+        return new Case(identity, new SoftwareSecretInput(grant, kind, target.Id, member ? provision.Id : null), new SoftwareSecretDetails(owner, grant, 1, target, new SoftwareSecretProvisioning(provision, wrap), new SoftwareRecipientKey(recipientKey.Crv, recipientKey.Kty, recipientKey.X, recipientKey.Y), authorKey));
     }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16]));
 }

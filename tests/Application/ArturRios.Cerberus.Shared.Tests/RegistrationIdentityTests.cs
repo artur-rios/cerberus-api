@@ -22,7 +22,10 @@ public class RegistrationIdentityTests
         {
             calls.Add(request.RequestUri!.AbsolutePath);
             if (calls.Count == 1)
+            {
                 return Status(401);
+            }
+
             Assert.Equal(options.HeimdallServiceCredential, request.Headers.Authorization?.Parameter);
             return Person(options);
         }, options);
@@ -114,7 +117,10 @@ public class RegistrationIdentityTests
     {
         var options = Options();
         if (invalidService)
+        {
             options.HeimdallServiceCredential = "invalid-service-proof";
+        }
+
         using var transport = Transport(_ => throw new InvalidOperationException("No fallback may send credentials."), options);
         var result = await Client(transport, options).EstablishRegistrationIdentityAsync(s_input, invalidService ? null : "invalid-user-proof", default);
         Assert.Equal(invalidService ? RegistrationIdentityStatus.Forbidden : RegistrationIdentityStatus.Denied, result.Status);
@@ -130,9 +136,15 @@ public class RegistrationIdentityTests
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/auth/login")
+            {
                 return created ? Login(options) : Status(401);
+            }
+
             if (path == $"/api/persons/{s_identity:D}")
+            {
                 return Person(options);
+            }
+
             creations++;
             created = true;
             throw new TaskCanceledException("Simulate response lost after upstream commit.");

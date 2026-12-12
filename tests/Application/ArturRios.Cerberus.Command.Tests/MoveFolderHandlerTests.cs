@@ -26,7 +26,7 @@ public class MoveFolderHandlerTests
     [InlineData("negative", "validation_failed")]
     [InlineData("unsafe", "validation_failed")]
     public async Task GivenInvalidContextRevisionOrSelfParent_WhenHandling_ThenRejectBeforePersistence(string kind, string error)
-    { var c = Command(); c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : kind == "noncanonical" ? new string('A', 42) + "B" : Access, kind == "id" ? Guid.Empty : _target); c.ExpectedRevision = kind == "zero" ? 0 : kind == "negative" ? -1 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1; if (kind == "parent") c.ParentFolderId = Guid.Empty; if (kind == "self") c.ParentFolderId = _target; var r = await Handler(new Mock<IFolderMoveStore>(MockBehavior.Strict).Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains(error, r.Errors); }
+    { var c = Command(); c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : kind == "noncanonical" ? new string('A', 42) + "B" : Access, kind == "id" ? Guid.Empty : _target); c.ExpectedRevision = kind == "zero" ? 0 : kind == "negative" ? -1 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1; if (kind == "parent") { c.ParentFolderId = Guid.Empty; } if (kind == "self") { c.ParentFolderId = _target; } var r = await Handler(new Mock<IFolderMoveStore>(MockBehavior.Strict).Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains(error, r.Errors); }
     [UnitTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -37,7 +37,10 @@ public class MoveFolderHandlerTests
         var c = Command();
         c.ParentFolderId = nullParent ? null : _parent;
         if (largestRevision)
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger - 1;
+        }
+
         var d = new FolderMoveDetails(_target, c.ParentFolderId, c.ExpectedRevision + 1, largestRevision ? ProtocolBinary.MaxInteger : 1);
         using var ct = new CancellationTokenSource();
         FolderMoveRequest? received = null;

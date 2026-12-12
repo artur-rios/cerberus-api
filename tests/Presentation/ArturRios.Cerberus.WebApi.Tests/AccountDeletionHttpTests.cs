@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -44,7 +45,7 @@ public partial class AccountDeletionHttpTests(RegistrationApiFixture fixture, Sh
         Gateway.Client.DefaultRequestHeaders.Authorization = null;
         var actor = Guid.NewGuid();
         var email = Guid.NewGuid() + "@example.test";
-        fixture.Users[email] = new(actor, "fixture-password", Deleted: kind == "deletedIdentity", IdentityUnavailable: kind == "identityUnavailable");
+        fixture.Users[email] = new RegistrationApiFixture.User(actor, "fixture-password", Deleted: kind == "deletedIdentity", IdentityUnavailable: kind == "identityUnavailable");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = [1, 2, 3] };
@@ -53,15 +54,15 @@ public partial class AccountDeletionHttpTests(RegistrationApiFixture fixture, Sh
         {
             db.Accounts.Add(account);
             await db.SaveChangesAsync();
-            db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = kind == "expired" ? DateTimeOffset.UtcNow.AddMinutes(-1) : DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1, Revoked = kind == "revoked", ProfileId = kind == "selected" ? 42 : null });
+            db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = kind == "expired" ? DateTimeOffset.UtcNow.AddMinutes(-1) : DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1, Revoked = kind == "revoked", ProfileId = kind == "selected" ? 42 : null });
             await db.SaveChangesAsync();
         }
-        return new(actor, account.PublicId, handle, email);
+        return new State(actor, account.PublicId, handle, email);
     }
     private static HttpRequestMessage Request(State s, string body = "{\"expectedRevision\":1}")
     {
         var request = new HttpRequestMessage(HttpMethod.Delete, "/api/accounts/me/permanent") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", s.Handle);
         return request;
     }

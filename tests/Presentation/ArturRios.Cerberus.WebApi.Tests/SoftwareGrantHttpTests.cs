@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ using ArturRios.Cerberus.Data.Software;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -21,7 +23,6 @@ using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
-using ArturRios.Util.Test.Functional;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -72,7 +73,10 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
                 PersonCalls++;
                 PersonBearer = request.Headers.Authorization!.Parameter;
                 if (PersonState == "unavailable")
+                {
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                }
+
                 data = new
                 {
                     id,
@@ -92,9 +96,15 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
                 Assert.Equal($"/api/scopes/{RegistrationApiFixture.Scope:D}/applications/{id:D}", path);
                 Assert.NotEqual(PersonBearer, request.Headers.Authorization!.Parameter);
                 if (ApplicationState is "missing" or "unavailable")
+                {
                     return Task.FromResult(new HttpResponseMessage(ApplicationState == "missing" ? HttpStatusCode.NotFound : HttpStatusCode.ServiceUnavailable));
+                }
+
                 if (ApplicationState == "malformed")
+                {
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"private\":true}", Encoding.UTF8, "application/json") });
+                }
+
                 data = new
                 {
                     id,
@@ -109,7 +119,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(Bytes(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data }))
-                { Headers = { ContentType = new("application/json") } }
+                { Headers = { ContentType = new MediaTypeHeaderValue("application/json") } }
             });
         }
     }
@@ -123,7 +133,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
     private static WebApplicationFactory<Program> Host(IdentityHandler identity, StoreCounter? counter = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
     {
         services.RemoveAll<IHeimdallClient>();
-        services.AddScoped<IHeimdallClient>(sp => new HeimdallClient(new HttpClient(identity, false) { BaseAddress = new("http://fixture.test") },
+        services.AddScoped<IHeimdallClient>(sp => new HeimdallClient(new HttpClient(identity, false) { BaseAddress = new Uri("http://fixture.test") },
             sp.GetRequiredService<CerberusOptions>(), sp.GetRequiredService<HeimdallTokenValidator>()));
         if (counter is not null)
         {
@@ -206,28 +216,54 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var before = await Vault(s);
         var raw = kind == "empty" ? [] : kind == "oversized" ? Encoding.UTF8.GetBytes(new string(' ', 65537)) : kind == "utf8" ? [0xc3, 0x28] : Bytes(input);
         if (kind == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var request = Request(s, raw, "/api/software-grants" + (kind == "query" ? "?actor=forged" : ""));
         if (kind is "missingHeader" or "badHeader")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (kind == "badHeader")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", "bad");
+        }
+
         if (kind == "duplicateHeader")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "noToken")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "invalidToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        }
+
         if (kind is "scope" or "zeroActor")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(kind == "zeroActor" ? Guid.Empty : s.Actor, kind == "scope" ? Guid.NewGuid() : null));
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(kind == "zeroActor" ? Guid.Empty : s.Actor, kind == "scope" ? Guid.NewGuid() : null));
+        }
+
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind is "noMedia" or "text" or "suffix" or "prefix" or "parameter" or "charset" or "brokenMedia" or "duplicateCharset")
         {
             request.Content!.Headers.Remove("Content-Type");
             if (kind != "noMedia")
+            {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch
                 { "text" => "text/json", "suffix" => "application/problem+json", "prefix" => "application/json-forged", "parameter" => "application/json; boundary=forged", "charset" => "application/json; charset=utf-16", "duplicateCharset" => "application/json; charset=utf-8; charset=utf-8", _ => "application/json; charset=\"utf-8" });
+            }
         }
         using var response = await client.SendAsync(request);
         await Failure(response, status, kind == "missingHeader" ? "vault_access_required" : status == 401 ? "authentication_required" : status == 400 ? "validation_failed" : null);
@@ -235,7 +271,10 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         Assert.Equal(0, counter.Calls);
         Assert.Equal(before, await Vault(s));
         if (kind is "noToken" or "invalidToken" or "scope" or "zeroActor")
+        {
             Assert.Equal(0, identity.PersonCalls);
+        }
+
         await Absent(input.GrantId);
     }
 
@@ -255,7 +294,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var s = await Setup(owner, author);
         var input = Input(s, author, recipient, await Record(client, s), await Collection(client, s));
         using var request = Request(s, Bytes(input));
-        request.Content!.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(media);
+        request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var response = await client.SendAsync(request);
         await Success<GrantSoftwareAccessOutput>(response, 201);
     }
@@ -502,12 +541,18 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var input = Input(s, author, recipient, await Record(client, s), await Collection(client, s));
         using (var request = Request(s, Bytes(input)))
         using (var response = await client.SendAsync(request))
+        {
             await Success<GrantSoftwareAccessOutput>(response, 201);
+        }
+
         var winner = await Aggregate(input.GrantId);
         var before = await Vault(s);
         using (var request = Request(s, Bytes(input)))
         using (var response = await client.SendAsync(request))
+        {
             await Failure(response, 409, "revision_conflict");
+        }
+
         Assert.Equal(winner, await Aggregate(input.GrantId));
         Assert.Equal(before, await Vault(s));
         await using var db = fixture.Context();
@@ -536,7 +581,10 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         winner = await Aggregate(input.GrantId);
         using (var request = Request(s, Bytes(next)))
         using (var response = await client.SendAsync(request))
+        {
             await Failure(response, 409, "revision_conflict");
+        }
+
         Assert.Equal(winner, await Aggregate(input.GrantId));
     }
 
@@ -565,35 +613,61 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var input = Input(s, author, recipient, record, collection);
         var target = input.Targets[0];
         if (kind is "signature" or "epoch" or "author")
+        {
             input.Targets[0] = target with
             {
                 KeyEnvelope = kind switch
                 { "signature" => target.KeyEnvelope with { Signature = ProtectionFixture.Encode(new byte[64]) }, "epoch" => target.KeyEnvelope with { KeyEpoch = 2 }, _ => target.KeyEnvelope with { AuthorKeyFingerprint = ProtectionFixture.Public(recipient).Fingerprint() } }
             };
+        }
+
         if (kind == "missing")
+        {
             input.Targets[0] = target with { Id = Guid.NewGuid() };
+        }
+
         await using var db = fixture.Context();
         if (kind == "trashed")
+        {
             await db.Records.Where(x => x.PublicId == record).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceId = record, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceId = record, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (kind == "session")
+        {
             await db.VaultAccessSessions.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "storedEnvelope")
+        {
             await db.Records.Where(x => x.PublicId == record).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, [1]));
+        }
+
         var before = await Vault(s);
         if (kind == "database")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.software_grant RENAME TO fixture_unavailable_software_grant");
+        }
+
         if (kind == "childWrite")
+        {
             await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION cerberus.software_http_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private fixture fault'; END $$; CREATE TRIGGER software_http_fault AFTER INSERT ON cerberus.software_grant_record FOR EACH ROW EXECUTE FUNCTION cerberus.software_http_fault()");
+        }
+
         try
         { using var request = Request(s, Bytes(input)); using var response = await client.SendAsync(request); await Failure(response, status, status switch { 400 => "validation_failed", 403 => "vault_access_denied", 404 => "not_found", _ => "persistence_unavailable" }); }
         finally
         {
             if (kind == "database")
+            {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_software_grant RENAME TO software_grant");
+            }
+
             if (kind == "childWrite")
+            {
                 await db.Database.ExecuteSqlRawAsync("DROP TRIGGER software_http_fault ON cerberus.software_grant_record; DROP FUNCTION cerberus.software_http_fault()");
+            }
         }
         Assert.Equal(before, await Vault(s));
         await Absent(input.GrantId);
@@ -644,12 +718,15 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var record = await Record(client, s);
         var collection = await Collection(client, s);
         var profileId = Guid.NewGuid();
-        var profile = new ProfileCreateInput(profileId, Envelope(), new(mode, scoped.Material.UnlockVerifier,
+        var profile = new ProfileCreateInput(profileId, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier,
             Signed(s, author, owner.Material.RecipientKey, "profile", profileId, profileId, s.Actor, 1), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null),
             DateTimeOffset.UnixEpoch, linked ? [record] : [], [], linked ? [collection] : []);
         using (var request = Request(s, Bytes(profile), "/api/profiles"))
         using (var response = await client.SendAsync(request))
+        {
             await Success<CreateProfileOutput>(response, 201);
+        }
+
         await using var db = fixture.Context();
         var revision = await db.Profiles.Where(x => x.PublicId == profileId).Select(x => x.Revision).SingleAsync();
         var raw = Bytes(new { expectedRevision = revision });
@@ -668,7 +745,9 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         using var post = Request(selected, Bytes(input));
         using var result = await client.SendAsync(post);
         if (linked)
+        {
             await Success<GrantSoftwareAccessOutput>(result, 201);
+        }
         else
         { await Failure(result, 404, "not_found"); await Absent(input.GrantId); }
         Assert.Equal(before, await Vault(s));
@@ -698,10 +777,16 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var native = new CollectionGrantInput(grantId, r.AccountId, null, access, Signed(s, author, foreign.Material.RecipientKey, "collection", collection, grantId, r.Actor, 1));
         using (var request = Request(s, Bytes(native), $"/api/collections/{collection}/grants"))
         using (var response = await client.SendAsync(request))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         await using var db = fixture.Context();
         if (corrupt)
+        {
             await db.CollectionGrants.Where(x => x.PublicId == grantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1]));
+        }
+
         var input = Input(r, foreignAuthor, software, Guid.NewGuid(), collection);
         input = input with { Targets = [input.Targets[1]] };
         var before = await Vault(r);
@@ -765,7 +850,10 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal([error], doc.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
         if (doc.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
         Assert.DoesNotContain("private", raw);
         Assert.DoesNotContain("fixture", raw);
     }
@@ -790,24 +878,24 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(owner.Material with { AuthorKey = ProtectionFixture.Public(author) }) });
-        db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(owner.Material with { AuthorKey = ProtectionFixture.Public(author) }) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access);
+        return new State(actor, account.PublicId, account.Id, access);
     }
     private static SoftwareGrantInput Input(State s, ECDsa author, ECDsa recipient, Guid record, Guid collection, Guid? grant = null, Guid? identity = null, long? expected = null)
     {
         var id = grant ?? Guid.NewGuid();
         var app = identity ?? Guid.NewGuid();
         var key = ProtectionFixture.Public(recipient);
-        return new(id, app, expected, new(key.Crv, key.Kty, key.X, key.Y), [Target("record", record), Target("collection", collection)]);
+        return new SoftwareGrantInput(id, app, expected, new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y), [Target("record", record), Target("collection", collection)]);
         SoftwareGrantTargetInput Target(string kind, Guid target)
         {
             using var ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var p = ephemeral.ExportParameters(false).Q;
             var envelope = new RecipientEnvelope("cerberus-recipient-wrap-v1", 1, id, (expected ?? 0) + 1, app, key.Fingerprint(), ProtectionFixture.Public(author).Fingerprint(),
                 ProtectionFixture.Encode([4, .. p.X!, .. p.Y!]), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(48)), "");
-            return new(kind, target, envelope with { Signature = ProtectionFixture.Encode(author.SignData(envelope.SigningBytes(s.AccountId, kind, target), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) });
+            return new SoftwareGrantTargetInput(kind, target, envelope with { Signature = ProtectionFixture.Encode(author.SignData(envelope.SigningBytes(s.AccountId, kind, target), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) });
         }
     }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(73)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(16)));
@@ -815,8 +903,8 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
     private static HttpRequestMessage Request(State state, byte[] raw, string path = "/api/software-grants")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(state.Actor));
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(state.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", state.Access);
         return request;
     }

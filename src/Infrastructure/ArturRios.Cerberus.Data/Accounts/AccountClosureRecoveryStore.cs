@@ -11,7 +11,10 @@ public sealed class AccountClosureRecoveryStore(IDbContextFactory<AppDbContext> 
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new AccountClosureRecoveryResult(Error: "authentication_required");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -26,23 +29,38 @@ public sealed class AccountClosureRecoveryStore(IDbContextFactory<AppDbContext> 
                 """).ToListAsync(ct);
             var a = rows.SingleOrDefault();
             if (a is null || a.Erased || a.State != (int)AccountState.ClosurePending)
-                return new(Error: "authentication_required");
+            {
+                return new AccountClosureRecoveryResult(Error: "authentication_required");
+            }
+
             if (!FreshAuthentication.IsFresh(request.AuthenticationIssuedAt, a.Now))
-                return new(Error: "fresh_authentication_required");
+            {
+                return new AccountClosureRecoveryResult(Error: "fresh_authentication_required");
+            }
+
             if (a.Start is not { } start || a.Deadline is not { } deadline || a.Policy is <= 0 or > ProtocolBinary.MaxInteger
                 || !new AccountClosureDetails(a.AccountId, a.Revision, a.Generation, start, deadline, a.Now, true).IsValid())
-                return new(Error: "persistence_unavailable");
+            {
+                return new AccountClosureRecoveryResult(Error: "persistence_unavailable");
+            }
+
             if (deadline <= a.Now)
-                return new(Error: "closure_expired");
+            {
+                return new AccountClosureRecoveryResult(Error: "closure_expired");
+            }
+
             if (a.WorkId is null || a.WorkId == Guid.Empty || a.Due != deadline || a.Completed is not null)
-                return new(Error: "persistence_unavailable");
+            {
+                return new AccountClosureRecoveryResult(Error: "persistence_unavailable");
+            }
+
             var details = new AccountClosureRecoveryDetails(a.AccountId, a.Revision, deadline, a.Now);
-            return details.IsValid() ? new(details) : new(Error: "persistence_unavailable");
+            return details.IsValid() ? new AccountClosureRecoveryResult(details) : new AccountClosureRecoveryResult(Error: "persistence_unavailable");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new AccountClosureRecoveryResult(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountClosureRecoveryResult(Error: "persistence_unavailable"); }
     }
     private sealed class Row
     {

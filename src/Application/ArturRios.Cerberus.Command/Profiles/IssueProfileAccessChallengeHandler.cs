@@ -13,12 +13,21 @@ public sealed class IssueProfileAccessChallengeHandler(IValidator<IssueProfileAc
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<IssueProfileAccessChallengeOutput?>.New;
         if (command.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
+
         var result = await store.ChallengeAsync(command.ToRequest(), cancellationToken);
         if (result?.Error is not null)
+        {
             return output.WithError(ProfileAccessMessages.SafeError(result.Error));
+        }
+
         var data = result?.Data;
         var c = data?.Challenge;
         var p = data?.Profile;
@@ -28,7 +37,10 @@ public sealed class IssueProfileAccessChallengeHandler(IValidator<IssueProfileAc
             || c.KeyEpoch != p.Envelope.KeyEpoch || c.ProtectionRevision != p.Revision || c.Generation is not null
             || c.ChallengeId == Guid.Empty || !ProtocolBinary.TryDecode(c.Nonce, 32, out _) || c.RequestHash != command.RequestHash
             || c.IssuedAt is < 0 or > ProtocolBinary.MaxInteger - 60 || c.ExpiresAt != c.IssuedAt + 60)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         return output.WithData(new IssueProfileAccessChallengeOutput { Challenge = c, Profile = p }).WithMessage("profile_access_challenge_issued");
     }
 }

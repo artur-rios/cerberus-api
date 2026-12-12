@@ -27,19 +27,40 @@ public class VaultProtectionHandlerTests
         using var client = new ProtectionFixture();
         var command = Init(client.Material);
         if (invalid == "actor")
+        {
             command.SetActor(Guid.Empty);
+        }
+
         if (invalid == "account")
+        {
             command.AccountId = Guid.Empty;
+        }
+
         if (invalid == "revision")
+        {
             command.ExpectedAccountRevision = 0;
+        }
+
         if (invalid == "unsafeRevision")
+        {
             command.ExpectedAccountRevision = 9007199254740992;
+        }
+
         if (invalid == "material")
+        {
             command.Material = null!;
+        }
+
         if (invalid == "epoch")
+        {
             command.Material = client.Material with { PasswordWrapper = client.Material.PasswordWrapper with { KeyEpoch = 2 } };
+        }
+
         if (invalid == "generation")
+        {
             command.Material = client.Material with { RecoveryWrapper = client.Material.RecoveryWrapper with { Generation = 2 } };
+        }
+
         var result = await new InitializeVaultHandler(new InitializeVaultValidator(), Strict()).HandleAsync(command);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);
@@ -51,7 +72,7 @@ public class VaultProtectionHandlerTests
         using var client = new ProtectionFixture();
         var store = new Mock<IVaultProtectionStore>(MockBehavior.Strict);
         store.Setup(x => x.InitializeAsync(s_actor, s_account, 3, client.Material, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<VaultProtectionDetails>(new(s_account, 1, 1, 1, client.Material)));
+            .ReturnsAsync(new VaultResult<VaultProtectionDetails>(new VaultProtectionDetails(s_account, 1, 1, 1, client.Material)));
         var result = await new InitializeVaultHandler(new InitializeVaultValidator(), store.Object).HandleAsync(Init(client.Material));
         Assert.True(result.Success);
         Assert.Equal(s_account, result.Data!.AccountId);
@@ -84,7 +105,7 @@ public class VaultProtectionHandlerTests
         using var client = new ProtectionFixture();
         var store = new Mock<IVaultProtectionStore>();
         store.Setup(x => x.InitializeAsync(s_actor, s_account, 3, client.Material, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<VaultProtectionDetails>(invalid == "missing" ? null : new(invalid == "foreign" ? Guid.NewGuid() : s_account, invalid == "revision" ? 2 : 1, 1, 1, client.Material)));
+            .ReturnsAsync(new VaultResult<VaultProtectionDetails>(invalid == "missing" ? null : new VaultProtectionDetails(invalid == "foreign" ? Guid.NewGuid() : s_account, invalid == "revision" ? 2 : 1, 1, 1, client.Material)));
         var result = await new InitializeVaultHandler(new InitializeVaultValidator(), store.Object).HandleAsync(Init(client.Material));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);

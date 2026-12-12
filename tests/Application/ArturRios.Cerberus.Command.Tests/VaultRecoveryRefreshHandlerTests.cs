@@ -17,7 +17,7 @@ public class VaultRecoveryRefreshHandlerTests
         var c = Command(client);
         OpaqueAccessHandle.TryHash(s_access, out var verifier);
         var store = new Mock<IVaultRecoveryStore>(MockBehavior.Strict);
-        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.Actor == s_actor && r.AccessVerifier == verifier && r.Replacement.Operation == "refresh-recovery" && r.Replacement == c.ToReplacement() && r.ChallengeId == s_challenge && r.Proof == s_proof && r.RawBody.Length == 1), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new("committed", 2, 2, 2)));
+        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.Actor == s_actor && r.AccessVerifier == verifier && r.Replacement.Operation == "refresh-recovery" && r.Replacement == c.ToReplacement() && r.ChallengeId == s_challenge && r.Proof == s_proof && r.RawBody.Length == 1), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new RecoveryDetails("committed", 2, 2, 2)));
         var result = await new RecoverVaultHandler(new RecoverVaultValidator(), store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Equal("committed", result.Data!.Status);
@@ -44,7 +44,7 @@ public class VaultRecoveryRefreshHandlerTests
         c.Operation = "recover";
         c.SetContext(s_actor, 1000, s_challenge, s_proof, [1], "untrusted");
         var store = new Mock<IVaultRecoveryStore>(MockBehavior.Strict);
-        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.AccessVerifier == null && r.Replacement.Operation == "recover"), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new("committed", 2, 2, 2)));
+        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.AccessVerifier == null && r.Replacement.Operation == "recover"), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new RecoveryDetails("committed", 2, 2, 2)));
         Assert.True((await new RecoverVaultHandler(new RecoverVaultValidator(), store.Object).HandleAsync(c)).Success);
     }
     [UnitTheory]
@@ -76,7 +76,9 @@ public class VaultRecoveryRefreshHandlerTests
         var result = await new IssueVaultChallengeHandler(new IssueVaultChallengeValidator(), store.Object).HandleAsync(c);
         Assert.Equal(success, result.Success);
         if (!success)
+        {
             Assert.Contains("persistence_unavailable", result.Errors);
+        }
     }
     private static RecoverVaultCommand Command(ProtectionFixture client)
     {

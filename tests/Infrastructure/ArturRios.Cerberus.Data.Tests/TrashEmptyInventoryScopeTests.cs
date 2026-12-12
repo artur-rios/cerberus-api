@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -42,7 +41,10 @@ public partial class TrashEmptyStoreTests
                 await using var explain = db.Database.GetDbConnection().CreateCommand();
                 explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + c.CommandText;
                 foreach (var p in c.Parameters.Cast<NpgsqlParameter>())
+                {
                     explain.Parameters.Add(p.Clone());
+                }
+
                 Plan = (string)(await explain.ExecuteScalarAsync(ct))!;
             }
             return r;

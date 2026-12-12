@@ -10,7 +10,10 @@ public sealed class OfflineLeaseSigner(CerberusOptions options) : IOfflineLeaseS
     {
         if (!OfflineLease.ValidIssuer(options.OfflineLeaseIssuer)
             || !OfflineLease.TrySigningPublicKey(options.OfflineLeasePrivateKeyPem, out _))
+        {
             return null;
+        }
+
         try
         { return OfflineLease.Sign(snapshot, options.OfflineLeaseIssuer!, options.OfflineLeasePrivateKeyPem!); }
         catch (Exception e) when (e is CryptographicException or ArgumentException) { return null; }

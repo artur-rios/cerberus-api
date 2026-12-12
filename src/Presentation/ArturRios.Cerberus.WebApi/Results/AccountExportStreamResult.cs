@@ -26,7 +26,9 @@ public sealed class AccountExportStreamResult(IAccountExportLease lease) : IActi
         {
             reader = lease.ReadAsync(ct).GetAsyncEnumerator(ct);
             if (!await reader.MoveNextAsync())
+            {
                 throw new AccountExportException("persistence_unavailable");
+            }
             // Validate/serialize the first entry before committing status/attachment headers.
             var encoded = JsonSerializer.SerializeToUtf8Bytes<AccountExportEntry>(reader.Current, s_json);
             var prefix = Encoding.UTF8.GetBytes("{\"format\":\"" + Format + "\",\"header\":" + JsonSerializer.Serialize(lease.Header, s_json) + ",\"entries\":[");
@@ -43,13 +45,22 @@ public sealed class AccountExportStreamResult(IAccountExportLease lease) : IActi
             {
                 ct.ThrowIfCancellationRequested();
                 if (count > 0)
+                {
                     response.BodyWriter.Write(","u8);
+                }
+
                 await Write(response, encoded, ct);
                 count = checked(count + 1);
                 if (count > ProtocolBinary.MaxInteger)
+                {
                     throw new AccountExportException("persistence_unavailable");
+                }
+
                 if (!await reader.MoveNextAsync())
+                {
                     break;
+                }
+
                 encoded = JsonSerializer.SerializeToUtf8Bytes<AccountExportEntry>(reader.Current, s_json);
             } while (true);
             // Both cleanup boundaries can fail: neither may follow a success footer.
@@ -82,6 +93,8 @@ public sealed class AccountExportStreamResult(IAccountExportLease lease) : IActi
     {
         var flush = await response.BodyWriter.WriteAsync(bytes, ct);
         if (flush.IsCanceled || flush.IsCompleted)
+        {
             throw new IOException("Account export is unavailable.");
+        }
     }
 }

@@ -10,7 +10,6 @@ using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Query.Accounts;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -96,7 +95,9 @@ public class AccountUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHos
         using var response = await Send(input.Handle);
         await Failure(response, status);
         if (state != "missing")
+        {
             await AssertStored(input.Id, input.Identity);
+        }
     }
 
     [FunctionalTheory]
@@ -213,7 +214,7 @@ public class AccountUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHos
     {
         var id = Guid.NewGuid();
         var identity = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(identity, "fixture-password");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         if (state != "missing")
@@ -241,7 +242,10 @@ public class AccountUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHos
                 RevocationGeneration = 1
             });
             if (state == "erased")
+            {
                 context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await context.SaveChangesAsync();
         }
         return (id, identity, handle);
@@ -252,7 +256,10 @@ public class AccountUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHos
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/accounts/me")
         { Content = JsonContent.Create(new { expectedRevision = 3, details = Envelope(ciphertext) }) };
         if (handle is not null)
+        {
             request.Headers.Add(Header, handle);
+        }
+
         return await Gateway.Client.SendAsync(request);
     }
     private async Task AssertStored(Guid id, Guid identity, long revision = 3, string ciphertext = "AQID")

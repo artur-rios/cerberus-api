@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ArturRios.Cerberus.Command.Folders;
 using ArturRios.Cerberus.Domain.Folders;
@@ -34,7 +33,10 @@ public class DeleteFolderHandlerTests
     {
         var c = Command();
         if (kind == "largestRevision")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger - 1;
+        }
+
         var time = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero) : DateTimeOffset.UnixEpoch;
         var d = new FolderTrashDetails(_target, _operation, c.ExpectedRevision + 1, 7, time, time.AddDays(30));
         using var ct = new CancellationTokenSource();
@@ -105,7 +107,7 @@ public class DeleteFolderHandlerTests
     [InlineData("purgeLate")]
     [InlineData("purgePrecision")]
     public async Task GivenMalformedStoreSuccess_WhenHandling_Then503WithoutAnyMetadata(string kind)
-    { FolderTrashDetails? d = Details(); d = kind switch { "nullData" => null, "folderId" => d with { FolderId = Guid.NewGuid() }, "emptyId" => d with { FolderId = Guid.Empty }, "operation" => d with { TrashOperationId = Guid.Empty }, "revision0" => d with { Revision = 0 }, "revisionOld" => d with { Revision = 1 }, "revisionAhead" => d with { Revision = 3 }, "unsafeRevision" => d with { Revision = ProtocolBinary.MaxInteger + 1 }, "sequence0" => d with { ServerSequence = 0 }, "negativeSequence" => d with { ServerSequence = -1 }, "unsafeSequence" => d with { ServerSequence = ProtocolBinary.MaxInteger + 1 }, "defaultTime" => d with { DeletedAt = default, PurgeAt = DateTimeOffset.MinValue.AddDays(30) }, "submicroTime" => d with { DeletedAt = new(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddDays(30) }, "timeOffset" => d with { DeletedAt = d.DeletedAt.ToOffset(TimeSpan.FromHours(1)) }, "purgeOffset" => d with { PurgeAt = d.PurgeAt.ToOffset(TimeSpan.FromHours(1)) }, "purgeEarlier" => d with { PurgeAt = d.DeletedAt.AddDays(29) }, "purgeLate" => d with { PurgeAt = d.DeletedAt.AddDays(31) }, "purgePrecision" => d with { PurgeAt = d.PurgeAt.AddTicks(1) }, _ => d }; var store = new Mock<IFolderTrashStore>(); store.Setup(x => x.TrashAsync(It.IsAny<FolderTrashRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(kind == "nullResult" ? null! : new VaultResult<FolderTrashDetails>(d)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains("persistence_unavailable", r.Errors); }
+    { FolderTrashDetails? d = Details(); d = kind switch { "nullData" => null, "folderId" => d with { FolderId = Guid.NewGuid() }, "emptyId" => d with { FolderId = Guid.Empty }, "operation" => d with { TrashOperationId = Guid.Empty }, "revision0" => d with { Revision = 0 }, "revisionOld" => d with { Revision = 1 }, "revisionAhead" => d with { Revision = 3 }, "unsafeRevision" => d with { Revision = ProtocolBinary.MaxInteger + 1 }, "sequence0" => d with { ServerSequence = 0 }, "negativeSequence" => d with { ServerSequence = -1 }, "unsafeSequence" => d with { ServerSequence = ProtocolBinary.MaxInteger + 1 }, "defaultTime" => d with { DeletedAt = default, PurgeAt = DateTimeOffset.MinValue.AddDays(30) }, "submicroTime" => d with { DeletedAt = new DateTimeOffset(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddDays(30) }, "timeOffset" => d with { DeletedAt = d.DeletedAt.ToOffset(TimeSpan.FromHours(1)) }, "purgeOffset" => d with { PurgeAt = d.PurgeAt.ToOffset(TimeSpan.FromHours(1)) }, "purgeEarlier" => d with { PurgeAt = d.DeletedAt.AddDays(29) }, "purgeLate" => d with { PurgeAt = d.DeletedAt.AddDays(31) }, "purgePrecision" => d with { PurgeAt = d.PurgeAt.AddTicks(1) }, _ => d }; var store = new Mock<IFolderTrashStore>(); store.Setup(x => x.TrashAsync(It.IsAny<FolderTrashRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(kind == "nullResult" ? null! : new VaultResult<FolderTrashDetails>(d)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains("persistence_unavailable", r.Errors); }
     [UnitFact] public void GivenOmittedExpectedRevision_WhenParsing_ThenRejectRequiredMember() => Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<DeleteFolderCommand>("{}", s_json));
     [UnitTheory]
     [InlineData("actor")]

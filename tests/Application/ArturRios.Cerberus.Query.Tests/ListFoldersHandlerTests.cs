@@ -58,9 +58,9 @@ public class ListFoldersHandlerTests
         options.MaxPageSize = maximum;
         using var ct = new CancellationTokenSource();
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, expected, 0, null), ct.Token))
-            .ReturnsAsync(new VaultResult<FolderListPage>(new([], 0, false)));
-        var result = await new ListFoldersHandler(store.Object, options, new(options)).HandleAsync(new(s_actor, Access, requested, null), ct.Token);
+        store.Setup(x => x.ListAsync(new FolderListRequest(s_actor, Verifier, expected, 0, null), ct.Token))
+            .ReturnsAsync(new VaultResult<FolderListPage>(new FolderListPage([], 0, false)));
+        var result = await new ListFoldersHandler(store.Object, options, new FolderListCursor(options)).HandleAsync(new ListFoldersQuery(s_actor, Access, requested, null), ct.Token);
         Assert.True(result.Success);
         Assert.Contains("folders_found", result.Messages);
         Assert.Empty(result.Data!.Items);
@@ -73,12 +73,12 @@ public class ListFoldersHandlerTests
     {
         var row = Row(1);
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 1, 0, null), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<FolderListPage>(new([row], 3, true)));
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<FolderListPage>(new([Row(3)], 3, false)));
+        store.Setup(x => x.ListAsync(new FolderListRequest(s_actor, Verifier, 1, 0, null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VaultResult<FolderListPage>(new FolderListPage([row], 3, true)));
+        store.Setup(x => x.ListAsync(new FolderListRequest(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new VaultResult<FolderListPage>(new FolderListPage([Row(3)], 3, false)));
         var handler = Handler(store);
-        var result = await handler.HandleAsync(new(s_actor, Access, 1, null));
+        var result = await handler.HandleAsync(new ListFoldersQuery(s_actor, Access, 1, null));
         Assert.True(result.Success);
         var item = Assert.Single(result.Data!.Items);
         Assert.Equal(row.FolderId, item.FolderId);
@@ -95,7 +95,7 @@ public class ListFoldersHandlerTests
         Assert.DoesNotContain(Verifier, cursor);
         Assert.True(new FolderListCursor(Options()).TryDecode(cursor, out var decoded));
         Assert.Equal(new FolderListContinuation(s_actor, Verifier, 1, 1, 3), decoded);
-        var next = await handler.HandleAsync(new(s_actor, Access, 1, cursor));
+        var next = await handler.HandleAsync(new ListFoldersQuery(s_actor, Access, 1, cursor));
         Assert.True(next.Success);
         Assert.Equal(3, Assert.Single(next.Data!.Items).ServerSequence);
         Assert.Null(next.Data.NextCursor);
@@ -113,13 +113,16 @@ public class ListFoldersHandlerTests
     {
         var options = Options();
         var codec = new FolderListCursor(options);
-        var cursor = kind == "profilePurpose" ? new ProfileListCursor(options).Encode(new(s_actor, Verifier, 1, 1, 3)) : kind == "recordPurpose" ? new RecordListCursor(options).Encode(new(s_actor, Verifier, 1, 1, 3)) : codec.Encode(new(s_actor, Verifier, 1, 1, 3));
+        var cursor = kind == "profilePurpose" ? new ProfileListCursor(options).Encode(new ProfileListContinuation(s_actor, Verifier, 1, 1, 3)) : kind == "recordPurpose" ? new RecordListCursor(options).Encode(new RecordListContinuation(s_actor, Verifier, 1, 1, 3)) : codec.Encode(new FolderListContinuation(s_actor, Verifier, 1, 1, 3));
         if (kind == "tamper")
         { Assert.True(ProtocolBinary.TryDecode(cursor, null, out var bytes)); bytes[^1] ^= 1; cursor = ProtocolBinary.Encode(bytes); }
         if (kind == "key")
+        {
             options.RegistrationFingerprintKey = new string('z', 40);
+        }
+
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
-        var result = await new ListFoldersHandler(store.Object, options, new(options)).HandleAsync(new(
+        var result = await new ListFoldersHandler(store.Object, options, new FolderListCursor(options)).HandleAsync(new ListFoldersQuery(
             kind == "actor" ? Guid.NewGuid() : s_actor,
             kind == "access" ? ProtocolBinary.Encode([.. Enumerable.Repeat((byte)1, 32)]) : Access,
             kind == "size" ? 2 : 1, cursor));
@@ -190,7 +193,7 @@ public class ListFoldersHandlerTests
     [InlineData("vault_access_denied")]
     [InlineData("persistence_unavailable")]
     public async Task GivenAllowlistedStoreError_WhenListing_ThenReturnSafeErrorWithoutPayload(string error)
-    { var result = await Handler(MockStore(new(Error: error))).HandleAsync(new(s_actor, Access, null, null)); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
+    { var result = await Handler(MockStore(new VaultResult<FolderListPage>(Error: error))).HandleAsync(new ListFoldersQuery(s_actor, Access, null, null)); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
 
     [UnitTheory]
     [InlineData("nullResult")]
@@ -204,13 +207,13 @@ public class ListFoldersHandlerTests
         VaultResult<FolderListPage>? page = kind switch
         {
             "nullResult" => null,
-            "nullData" => new(),
-            "unknownError" => new(Error: "SELECT private table failed"),
-            "errorWithData" => new(new([Row(1)], 1, false), "not_found"),
-            "successAsError" => new(Error: "folders_found"),
-            _ => new(Error: "authentication_required")
+            "nullData" => new VaultResult<FolderListPage>(),
+            "unknownError" => new VaultResult<FolderListPage>(Error: "SELECT private table failed"),
+            "errorWithData" => new VaultResult<FolderListPage>(new FolderListPage([Row(1)], 1, false), "not_found"),
+            "successAsError" => new VaultResult<FolderListPage>(Error: "folders_found"),
+            _ => new VaultResult<FolderListPage>(Error: "authentication_required")
         };
-        var result = await Handler(MockStore(page!)).HandleAsync(new(s_actor, Access, null, null));
+        var result = await Handler(MockStore(page!)).HandleAsync(new ListFoldersQuery(s_actor, Access, null, null));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
         Assert.DoesNotContain("SELECT private table failed", result.Errors);
@@ -264,8 +267,8 @@ public class ListFoldersHandlerTests
             _ => [row]
         };
         var boundary = kind switch { "boundaryNegative" => -1, "boundaryUnsafe" => ProtocolBinary.MaxInteger + 1, "outsideBoundary" => 0, "atBoundaryMore" => 1, _ => 100 };
-        var result = await Handler(MockStore(new(new(rows, boundary, kind is "emptyMore" or "shortMore" or "atBoundaryMore"))))
-            .HandleAsync(new(s_actor, Access, kind == "atBoundaryMore" ? 1 : null, null));
+        var result = await Handler(MockStore(new VaultResult<FolderListPage>(new FolderListPage(rows, boundary, kind is "emptyMore" or "shortMore" or "atBoundaryMore"))))
+            .HandleAsync(new ListFoldersQuery(s_actor, Access, kind == "atBoundaryMore" ? 1 : null, null));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
@@ -314,7 +317,7 @@ public class ListFoldersHandlerTests
             _ => json
         };
         row = row with { Envelope = kind == "nullBytes" ? null! : Encoding.UTF8.GetBytes(json) };
-        var result = await Handler(MockStore(new(new([Row(1), row], 2, false)))).HandleAsync(new(s_actor, Access, null, null));
+        var result = await Handler(MockStore(new VaultResult<FolderListPage>(new FolderListPage([Row(1), row], 2, false)))).HandleAsync(new ListFoldersQuery(s_actor, Access, null, null));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
@@ -325,26 +328,26 @@ public class ListFoldersHandlerTests
     [InlineData("afterRepeated")]
     public async Task GivenInvalidContinuationPage_WhenListing_ThenRejectStoreViolation(string kind)
     {
-        var cursor = new FolderListCursor(Options()).Encode(new(s_actor, Verifier, 1, 1, 3));
+        var cursor = new FolderListCursor(Options()).Encode(new FolderListContinuation(s_actor, Verifier, 1, 1, 3));
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>())).ReturnsAsync(
-            new VaultResult<FolderListPage>(new([Row(kind == "afterRepeated" ? 1 : 2)], kind == "boundaryChanged" ? 4 : kind == "boundaryBehind" ? 0 : 3, false)));
-        var result = await Handler(store).HandleAsync(new(s_actor, Access, 1, cursor));
+        store.Setup(x => x.ListAsync(new FolderListRequest(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>())).ReturnsAsync(
+            new VaultResult<FolderListPage>(new FolderListPage([Row(kind == "afterRepeated" ? 1 : 2)], kind == "boundaryChanged" ? 4 : kind == "boundaryBehind" ? 0 : 3, false)));
+        var result = await Handler(store).HandleAsync(new ListFoldersQuery(s_actor, Access, 1, cursor));
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
 
     [UnitFact]
     public async Task GivenCancelledCaller_WhenListing_ThenPropagateBeforeStore()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new(MockBehavior.Strict)).HandleAsync(new(s_actor, Access, null, null), ct.Token)); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IFolderListStore>(MockBehavior.Strict)).HandleAsync(new ListFoldersQuery(s_actor, Access, null, null), ct.Token)); }
 
     [UnitFact]
     public async Task GivenStoreCancellation_WhenListing_ThenPropagateSameCallerToken()
     {
         using var ct = new CancellationTokenSource();
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 50, 0, null), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new(s_actor, Access, null, null), ct.Token));
+        store.Setup(x => x.ListAsync(new FolderListRequest(s_actor, Verifier, 50, 0, null), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(new ListFoldersQuery(s_actor, Access, null, null), ct.Token));
     }
 
     private static Mock<IFolderListStore> MockStore(VaultResult<FolderListPage> result)
@@ -353,7 +356,7 @@ public class ListFoldersHandlerTests
         store.Setup(x => x.ListAsync(It.Is<FolderListRequest>(r => r.Actor == s_actor && r.AccessVerifier == Verifier && r.After == 0 && r.Boundary == null), It.IsAny<CancellationToken>())).ReturnsAsync(result);
         return store;
     }
-    private static ListFoldersHandler Handler(Mock<IFolderListStore> store) => new(store.Object, Options(), new(Options()));
+    private static ListFoldersHandler Handler(Mock<IFolderListStore> store) => new(store.Object, Options(), new FolderListCursor(Options()));
     private static FolderListRow Row(long sequence) => new(Guid.NewGuid(), 1, sequence, DateTimeOffset.FromUnixTimeSeconds(1780000000),
         JsonSerializer.SerializeToUtf8Bytes(new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), ProtectionFixture.Json));
     private static string AuthenticatedJson(string plaintext)

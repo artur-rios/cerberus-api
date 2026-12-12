@@ -21,10 +21,16 @@ public sealed class RetentionRunner(IRetentionWorkStore store, IRetentionExecuto
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
         if (lease <= TimeSpan.Zero)
+        {
             throw new ArgumentOutOfRangeException(nameof(lease));
+        }
+
         var preparation = maintenance is null ? new RetentionPreparationResult(0, 0) : await maintenance.PrepareAsync(pageSize, cancellationToken);
         if (preparation.ScheduledJobs < 0 || preparation.ExpiredStreams < 0)
+        {
             throw new InvalidOperationException("Invalid retention preparation result.");
+        }
+
         var completed = 0;
         var failed = 0;
         var due = await store.GetDueAsync(clock.GetUtcNow(), pageSize, cancellationToken);
@@ -33,14 +39,21 @@ public sealed class RetentionRunner(IRetentionWorkStore store, IRetentionExecuto
             cancellationToken.ThrowIfCancellationRequested();
             var claim = await store.TryClaimAsync(id, clock.GetUtcNow(), lease, cancellationToken);
             if (claim is null)
+            {
                 continue;
+            }
+
             try
             {
                 await executor.ExecuteAsync(claim, cancellationToken);
                 if (await store.TryCompleteAsync(claim, clock.GetUtcNow(), cancellationToken))
+                {
                     completed++;
+                }
                 else
+                {
                     failed++;
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception) { failed++; } // Dependency exceptions may contain protected data.

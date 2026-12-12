@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Accounts.Export;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -95,8 +95,8 @@ public partial class AccountExportStoreTests
         var grant = await Incoming(w, foreign);
         await using (var db = fixture.CreateContext())
         {
-            db.ProfileCollections.Add(new() { ProfileId = w.Profile.Id, CollectionId = foreign.Collection.Id });
-            db.ProfileCollections.Add(new() { ProfileId = foreign.Profile.Id, CollectionId = w.Collection.Id });
+            db.ProfileCollections.Add(new ProfileCollection { ProfileId = w.Profile.Id, CollectionId = foreign.Collection.Id });
+            db.ProfileCollections.Add(new ProfileCollection { ProfileId = foreign.Profile.Id, CollectionId = w.Collection.Id });
             await db.SaveChangesAsync();
             switch (state)
             {
@@ -137,9 +137,15 @@ public partial class AccountExportStoreTests
         Assert.Equal(included, result.Entries.OfType<AccountExportRelationship>().Any(x => x.SourceKind == "profile" && x.SourceId == w.Profile.PublicId && x.TargetKind == "collection" && x.TargetId == foreign.Collection.PublicId));
         var json = JsonSerializer.Serialize(result.Entries, ProtectionFixture.Json);
         foreach (var bytes in canaries)
+        {
             Assert.DoesNotContain(Convert.ToBase64String(bytes), json);
+        }
+
         foreach (var id in new[] { foreign.Profile.PublicId, foreign.Record.PublicId, foreign.Folder.PublicId, unrelated.Owner.AccountId, unrelated.Profile.PublicId })
+        {
             Assert.DoesNotContain(id.ToString(), json);
+        }
+
         Assert.Equal(before, await Snapshot(w));
         Assert.Equal(foreignBefore, await Snapshot(foreign));
     }
@@ -227,9 +233,15 @@ public partial class AccountExportStoreTests
         var result = await Capture(w);
         var json = JsonSerializer.Serialize(result.Entries, ProtectionFixture.Json);
         foreach (var id in new[] { other.Profile.PublicId, other.Record.PublicId, other.Folder.PublicId, other.Collection.PublicId, foreignGrants.Software.PublicId })
+        {
             Assert.DoesNotContain(id.ToString(), json);
+        }
+
         foreach (var bytes in canaries)
+        {
             Assert.DoesNotContain(Convert.ToBase64String(bytes), json);
+        }
+
         Assert.Equal(before, await Snapshot(w));
         Assert.Equal(foreignBefore, await Snapshot(other));
     }
@@ -251,7 +263,7 @@ public partial class AccountExportStoreTests
             await db.SaveChangesAsync();
             var extra = collections.Select(c => new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = c.Id, RecipientAccountId = w.Owner.InternalId, RecipientKeyEnvelope = [1, 2, 3] }).ToArray();
             db.CollectionGrants.AddRange(extra);
-            db.ProfileCollections.Add(new() { ProfileId = w.Profile.Id, CollectionId = foreign.Collection.Id });
+            db.ProfileCollections.Add(new ProfileCollection { ProfileId = w.Profile.Id, CollectionId = foreign.Collection.Id });
             db.ProfileCollections.AddRange(collections.Select(c => new ProfileCollection { ProfileId = w.Profile.Id, CollectionId = c.Id }));
             await db.SaveChangesAsync();
             grants.AddRange(extra);
@@ -260,7 +272,13 @@ public partial class AccountExportStoreTests
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         var delivered = new HashSet<Guid>();
         for (var i = 0; i < 32; i++)
-        { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) delivered.Add(edge.TargetId); }
+        {
+            Assert.True(await reader.MoveNextAsync());
+            if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge)
+            {
+                delivered.Add(edge.TargetId);
+            }
+        }
         await using var lookup = fixture.CreateContext();
         var pending = await lookup.Collections.Where(c => c.AccountId == foreign.Owner.InternalId && !delivered.Contains(c.PublicId)).Select(c => new { c.Id, c.PublicId }).FirstAsync();
         var target = grants.Single(g => g.CollectionId == pending.Id);
@@ -268,12 +286,12 @@ public partial class AccountExportStoreTests
         await Marker(kind, kind switch { "grant" => target.PublicId, "collection" => collectionId, _ => foreign.Owner.AccountId });
         var winner = await Snapshot(w);
         // When/Then: typed reference fences also cover foreign owner/grant/collection IDs.
-        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportSharedReference reference) Assert.NotEqual(target.PublicId, reference.GrantId); if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) Assert.NotEqual(collectionId, edge.TargetId); } });
+        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportSharedReference reference) { Assert.NotEqual(target.PublicId, reference.GrantId); } if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) { Assert.NotEqual(collectionId, edge.TargetId); } } });
         Assert.Equal(winner, await Snapshot(w));
     }
 
     private async Task Links(Graph w)
-    { await using var db = fixture.CreateContext(); db.ProfileRecords.Add(new() { AccountId = w.Owner.InternalId, ProfileId = w.Profile.Id, RecordId = w.Record.Id }); db.ProfileFolders.Add(new() { AccountId = w.Owner.InternalId, ProfileId = w.Profile.Id, FolderId = w.Folder.Id }); db.ProfileCollections.Add(new() { ProfileId = w.Profile.Id, CollectionId = w.Collection.Id }); db.CollectionRecords.Add(new() { AccountId = w.Owner.InternalId, CollectionId = w.Collection.Id, RecordId = w.Record.Id }); db.CollectionFolders.Add(new() { AccountId = w.Owner.InternalId, CollectionId = w.Collection.Id, FolderId = w.Folder.Id }); await db.SaveChangesAsync(); }
+    { await using var db = fixture.CreateContext(); db.ProfileRecords.Add(new ProfileRecord { AccountId = w.Owner.InternalId, ProfileId = w.Profile.Id, RecordId = w.Record.Id }); db.ProfileFolders.Add(new ProfileFolder { AccountId = w.Owner.InternalId, ProfileId = w.Profile.Id, FolderId = w.Folder.Id }); db.ProfileCollections.Add(new ProfileCollection { ProfileId = w.Profile.Id, CollectionId = w.Collection.Id }); db.CollectionRecords.Add(new CollectionRecord { AccountId = w.Owner.InternalId, CollectionId = w.Collection.Id, RecordId = w.Record.Id }); db.CollectionFolders.Add(new CollectionFolder { AccountId = w.Owner.InternalId, CollectionId = w.Collection.Id, FolderId = w.Folder.Id }); await db.SaveChangesAsync(); }
     private sealed record ExportGrants(CollectionGrant Collection, SoftwareGrant Software, byte[] RecordKey, byte[] CollectionKey);
     private async Task<ExportGrants> Grants(Graph w, Graph recipient, bool revoked = false)
     {
@@ -284,15 +302,15 @@ public partial class AccountExportStoreTests
         db.CollectionGrants.Add(c);
         db.SoftwareGrants.Add(s);
         await db.SaveChangesAsync();
-        db.SoftwareGrantRecords.Add(new() { AccountId = w.Owner.InternalId, GrantId = s.Id, RecordId = w.Record.Id, RecipientKeyEnvelope = recordKey });
-        db.SoftwareGrantCollections.Add(new() { AccountId = w.Owner.InternalId, GrantId = s.Id, CollectionId = w.Collection.Id, RecipientKeyEnvelope = collectionKey });
+        db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = w.Owner.InternalId, GrantId = s.Id, RecordId = w.Record.Id, RecipientKeyEnvelope = recordKey });
+        db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = w.Owner.InternalId, GrantId = s.Id, CollectionId = w.Collection.Id, RecipientKeyEnvelope = collectionKey });
         await db.SaveChangesAsync();
-        return new(c, s, recordKey, collectionKey);
+        return new ExportGrants(c, s, recordKey, collectionKey);
     }
     private async Task<CollectionGrant> Incoming(Graph recipient, Graph owner)
     { var grant = new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = owner.Collection.Id, RecipientAccountId = recipient.Owner.InternalId, Revision = 4, RecipientKeyEnvelope = [201, 202, 203] }; await using var db = fixture.CreateContext(); db.CollectionGrants.Add(grant); await db.SaveChangesAsync(); return grant; }
     private async Task Marker(string kind, Guid id)
-    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
     private async Task<byte[][]> ForeignCanaries(Graph w)
     {
         var values = Enumerable.Range(1, 10).Select(i => Encoding.UTF8.GetBytes("private-foreign-uc54-" + i + "-" + Guid.NewGuid().ToString("N"))).ToArray();

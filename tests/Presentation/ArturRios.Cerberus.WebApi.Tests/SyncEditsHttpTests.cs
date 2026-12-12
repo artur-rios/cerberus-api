@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Sync;
 using ArturRios.Cerberus.TestSupport;
@@ -140,24 +142,48 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
     {
         var s = await Setup();
         if (invalid != "noIdentity")
+        {
             Authorize(RegistrationApiFixture.Token(s.Actor));
+        }
+
         using var request = Request(s, invalid == "empty" ? "" : invalid == "size" ? new string(' ', 65537) : (invalid == "bom" ? "\uFEFF" : "") + s.Body);
         if (invalid == "noHandle")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (invalid == "handle")
         { request.Headers.Remove("X-Cerberus-Vault-Access"); request.Headers.Add("X-Cerberus-Vault-Access", "invalid"); }
         if (invalid == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (invalid == "query")
-            request.RequestUri = new("/api/sync/edits?pageSize=1", UriKind.Relative);
+        {
+            request.RequestUri = new Uri("/api/sync/edits?pageSize=1", UriKind.Relative);
+        }
+
         if (invalid == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid == "media")
-            request.Content!.Headers.ContentType = new("application/cerberus+json");
+        {
+            request.Content!.Headers.ContentType = new MediaTypeHeaderValue("application/cerberus+json");
+        }
+
         if (invalid == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (invalid == "parameter")
-            request.Content!.Headers.ContentType!.Parameters.Add(new("extra", "value"));
+        {
+            request.Content!.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("extra", "value"));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -167,14 +193,14 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
     private async Task<State> Setup()
     {
         var actor = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32));
         Assert.True(OpaqueAccessHandle.TryHash(access, out var verifier));
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = account.Id,
             HandleVerifier = verifier,
@@ -186,8 +212,8 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         await db.SaveChangesAsync();
         var id = Guid.NewGuid();
         var envelope = new EncryptedEnvelope("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16]));
-        var body = JsonSerializer.Serialize(new SyncEditsInput([new SyncRecordCreate(Guid.NewGuid(), new(id, envelope, DateTimeOffset.FromUnixTimeSeconds(1000), []))]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        return new(actor, account.Id, id, access, body);
+        var body = JsonSerializer.Serialize(new SyncEditsInput([new SyncRecordCreate(Guid.NewGuid(), new RecordCreateInput(id, envelope, DateTimeOffset.FromUnixTimeSeconds(1000), []))]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        return new State(actor, account.Id, id, access, body);
     }
     private static HttpRequestMessage Request(State s, string body)
     {
@@ -205,14 +231,14 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
     public async Task GivenCurrentAccountAccessAndEncryptedCreate_WhenPostingThenReplaying_ThenReturnStableOutcomeWithoutPayload()
     {
         var actor = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32));
         Assert.True(OpaqueAccessHandle.TryHash(access, out var verifier));
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = account.Id,
             HandleVerifier = verifier,
@@ -243,7 +269,10 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             Assert.DoesNotContain("ciphertext", raw);
             Assert.DoesNotContain("envelope", raw);
             if (n == 0)
+            {
                 await File.WriteAllTextAsync(Path.Combine(directory, "applied.json"), raw);
+            }
+
             using var json = JsonDocument.Parse(raw);
             var outcome = Assert.Single(json.RootElement.GetProperty("data").GetProperty("outcomes").EnumerateArray());
             Assert.Equal(operation, outcome.GetProperty("operationId").GetGuid());
@@ -251,13 +280,17 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             Assert.Equal("applied", outcome.GetProperty("status").GetString());
             Assert.Equal(1, outcome.GetProperty("revision").GetInt64());
             if (first is null)
+            {
                 first = outcome.GetRawText();
+            }
             else
+            {
                 Assert.Equal(first, outcome.GetRawText());
+            }
         }
         Assert.Equal(1, await db.Records.CountAsync(x => x.PublicId == id));
-        var older = new SyncRecordUpdate(Guid.NewGuid(), new(id, envelope, DateTimeOffset.FromUnixTimeSeconds(999)));
-        var hidden = new SyncRecordUpdate(Guid.NewGuid(), new(Guid.NewGuid(), envelope, DateTimeOffset.FromUnixTimeSeconds(1001)));
+        var older = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(id, envelope, DateTimeOffset.FromUnixTimeSeconds(999)));
+        var hidden = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(Guid.NewGuid(), envelope, DateTimeOffset.FromUnixTimeSeconds(1001)));
         var nextBody = JsonSerializer.Serialize(new SyncEditsInput([older, hidden]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/sync/edits") { Content = new StringContent(nextBody, Encoding.UTF8, "application/json") })
         {
@@ -273,7 +306,7 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             await File.WriteAllTextAsync(Path.Combine(directory, "update-request.json"), nextBody);
             await File.WriteAllTextAsync(Path.Combine(directory, "superseded-denied.json"), raw);
         }
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = id, DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = id, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         await db.Records.Where(x => x.PublicId == id).ExecuteDeleteAsync();
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/sync/edits") { Content = new StringContent(body, Encoding.UTF8, "application/json") })

@@ -1,11 +1,10 @@
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Sync;
 using ArturRios.Cerberus.Shared.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace ArturRios.Cerberus.Data.Tests;
 
@@ -47,7 +46,7 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
     {
         using var keys = new ProtectionFixture();
         var s = await Owner(keys);
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var db = fixture.CreateContext();
         var due = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp()-interval '1 second' AS \"Value\"").SingleAsync();
         await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.ClosureRequestedAt, due.AddDays(-30)).SetProperty(a => a.ClosurePurgeAt, due));
@@ -71,13 +70,24 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using var db = fixture.CreateContext();
         if (state != "future")
+        {
             await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
+        }
+
         if (state == "malformed")
+        {
             await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow.AddDays(-31)));
+        }
+
         if (state == "completed")
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(w => w.CompletedAt, DateTimeOffset.UtcNow));
+        }
         else
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteDeleteAsync();
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         var result = await Run();
         Assert.Equal(0, result.ScheduledJobs);
@@ -98,9 +108,9 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
         db.AddRange(expired, current);
         await db.SaveChangesAsync();
         var resource = Guid.NewGuid();
-        db.SyncInventories.Add(new() { StreamId = expired.Id, ResourceKind = "record", ResourceId = resource, Fingerprint = new byte[32] });
-        db.SyncChanges.Add(new() { StreamId = expired.Id, ResourceKind = "record", ResourceId = resource, WindowVersion = 1, EventType = "upsert" });
-        db.SyncOperations.Add(new() { AccountId = s.InternalId, OperationId = Guid.NewGuid(), ResourceKind = "record", ResourceId = resource, Action = "create", Status = "denied", RequestFingerprint = new byte[32], CreatedAt = now.AddYears(-1) });
+        db.SyncInventories.Add(new SyncInventory { StreamId = expired.Id, ResourceKind = "record", ResourceId = resource, Fingerprint = new byte[32] });
+        db.SyncChanges.Add(new SyncChange { StreamId = expired.Id, ResourceKind = "record", ResourceId = resource, WindowVersion = 1, EventType = "upsert" });
+        db.SyncOperations.Add(new SyncOperation { AccountId = s.InternalId, OperationId = Guid.NewGuid(), ResourceKind = "record", ResourceId = resource, Action = "create", Status = "denied", RequestFingerprint = new byte[32], CreatedAt = now.AddYears(-1) });
         await db.SaveChangesAsync();
         var result = await Run();
         Assert.Equal(1, result.ExpiredStreams);
@@ -151,7 +161,10 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
     public async ValueTask DisposeAsync()
     {
         if (_owners.Count == 0)
+        {
             return;
+        }
+
         await using var db = fixture.CreateContext();
         var ids = await db.Accounts.Where(x => _owners.Contains(x.Id)).Select(x => x.PublicId).ToListAsync();
         var operations = await db.TrashOperations.Where(x => _owners.Contains(x.AccountId)).Select(x => x.PublicId).ToListAsync();

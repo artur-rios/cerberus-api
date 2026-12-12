@@ -72,7 +72,10 @@ public partial class AccountDeletionHttpTests
         var interceptor = new ClaimCommittedIntent(fixture, s.AccountId);
         string connection;
         await using (var db = fixture.Context())
+        {
             connection = db.Database.GetConnectionString()!;
+        }
+
         var factory = new TestFactory(connection, interceptor);
         using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.ConfigureTestServices(services =>
         {
@@ -107,7 +110,7 @@ public partial class AccountDeletionHttpTests
     private sealed class TestFactory(string connection, IInterceptor? interceptor = null) : IDbContextFactory<AppDbContext>
     {
         public AppDbContext CreateDbContext()
-        { var b = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) b.AddInterceptors(interceptor); return new(b.Options); }
+        { var b = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) { b.AddInterceptors(interceptor); } return new AppDbContext(b.Options); }
     }
     private sealed class ClaimCommittedIntent(RegistrationApiFixture fixture, Guid account) : DbTransactionInterceptor
     {
@@ -116,7 +119,10 @@ public partial class AccountDeletionHttpTests
         public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
             if (_attempted)
+            {
                 return;
+            }
+
             _attempted = true;
             await using var db = fixture.Context();
             var job = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "account-erase/" + account, cancellationToken);

@@ -2,6 +2,7 @@ using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.Shared.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,7 @@ namespace ArturRios.Cerberus.Data.Tests;
 public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "cerberus-trash-expiry-" + Guid.NewGuid().ToString("N"));
-    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new(_directory); } }
+    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) { throw new PlatformNotSupportedException(); } Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
     private IRetentionExecutor Executor(IErasureLedger? ledger = null, IDbContextFactory<AppDbContext>? factory = null) => new RetentionExecutor([new TrashExpiryHandler(factory ?? fixture, ledger ?? Ledger)]);
     [FunctionalTheory]
     [InlineData("record")]
@@ -38,7 +39,7 @@ public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFi
         Assert.True(await db.RetentionWorkItems.AnyAsync(x => x.PublicId == claim.WorkId && x.CompletedAt != null));
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == kind && x.ResourceId == root.ResourceId));
         Assert.Single(Directory.GetFiles(_directory, "*.json"));
-        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
     }
     [FunctionalTheory]
     [InlineData("record")]
@@ -55,8 +56,8 @@ public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFi
         var claim = await Claim(root);
         await Assert.ThrowsAsync<IOException>(() => Executor(new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("fixture outage"))).ExecuteAsync(claim, default));
         Assert.Equal(before.GetRawText(), (await TrashRestoreSetup.Resource(fixture, root)).GetRawText());
-        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
-        Assert.Empty((await new TrashListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default)).Data!.Items);
+        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        Assert.Empty((await new TrashListStore(fixture).ListAsync(new TrashListRequest(s.Actor, s.Verifier, 50, 0, null), default)).Data!.Items);
         await Expire(claim);
         var retry = await Claim(root);
         Assert.NotEqual(claim.Token, retry.Token);
@@ -76,5 +77,11 @@ public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFi
         await using var db = fixture.CreateContext();
         return root.Kind switch { "record" => await db.Records.AnyAsync(x => x.PublicId == root.ResourceId), "folder" => await db.Folders.AnyAsync(x => x.PublicId == root.ResourceId), "collection" => await db.Collections.AnyAsync(x => x.PublicId == root.ResourceId), _ => await db.Profiles.AnyAsync(x => x.PublicId == root.ResourceId) };
     }
-    public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+        {
+            Directory.Delete(_directory, true);
+        }
+    }
 }

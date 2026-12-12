@@ -16,13 +16,25 @@ public sealed class SoftwareGrantRevocationStore(IDbContextFactory<AppDbContext>
     {
         ct.ThrowIfCancellationRequested();
         if (request is null)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<SoftwareGrantRevocationDetails>(Error: "validation_failed");
+        }
+
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<SoftwareGrantRevocationDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+        {
+            return new VaultResult<SoftwareGrantRevocationDetails>(Error: "vault_access_required");
+        }
+
         if (request.Input?.IsValid(request.GrantId) != true)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<SoftwareGrantRevocationDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -30,31 +42,47 @@ public sealed class SoftwareGrantRevocationStore(IDbContextFactory<AppDbContext>
             var captured = await SnapshotAsync(db, request, ct);
             var error = AuthorityError(captured);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: error);
+            }
+
             async Task<string?> Recheck() => RecheckError(await SnapshotAsync(db, request, ct), captured);
 
             // UC-42 uses this same lock prefix. Re-read after every possible wait.
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={captured.OwnerId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={captured.OwnerId} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: error);
+            }
+
             if (captured.Selection is { } profile)
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={captured.OwnerId} AND id={profile} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new VaultResult<SoftwareGrantRevocationDetails>(Error: error);
+                }
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.software_grant WHERE id={captured.GrantId} AND public_id={request.GrantId} AND account_id={captured.OwnerId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: error);
+            }
+
             if (captured.Revision != request.Input.ExpectedRevision || captured.Revision == ProtocolBinary.MaxInteger)
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: "revision_conflict");
+            }
 
             var revision = request.Input.ExpectedRevision + 1;
             var stamp = Guid.NewGuid();
@@ -81,13 +109,21 @@ public sealed class SoftwareGrantRevocationStore(IDbContextFactory<AppDbContext>
             {
                 // A changed count after our own write is a storage fault, not a winner.
                 if (count != 0 || await db.SoftwareGrants.AsNoTracking().AnyAsync(x => x.Id == captured.GrantId && x.ConcurrencyStamp == stamp, ct))
-                    return new(Error: "persistence_unavailable");
-                return new(Error: RecheckError(await SnapshotAsync(db, request, ct), captured) ?? "persistence_unavailable");
+                {
+                    return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable");
+                }
+
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: RecheckError(await SnapshotAsync(db, request, ct), captured) ?? "persistence_unavailable");
             }
             if (await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.software_grant_record WHERE account_id={captured.OwnerId} AND grant_id={captured.GrantId}", ct) != captured.RecordCount)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.software_grant_collection WHERE account_id={captured.OwnerId} AND grant_id={captured.GrantId}", ct) != captured.CollectionCount)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
 
             // Bypass only natural session time expiry after the successful CAS.
             var post = await SnapshotAsync(db, request, ct, authorized: true);
@@ -99,15 +135,18 @@ public sealed class SoftwareGrantRevocationStore(IDbContextFactory<AppDbContext>
                 || saved.PublicId != request.GrantId || saved.HeimdallSoftwarePublicId != captured.Identity
                 || saved.State != SoftwareGrantState.Revoked || saved.Revision != revision || saved.ConcurrencyStamp != stamp
                 || saved.RecipientKey.Length != 0)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
-            return new(new(request.GrantId, revision));
+            return new VaultResult<SoftwareGrantRevocationDetails>(new SoftwareGrantRevocationDetails(request.GrantId, revision));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable"); }
         // A database exception alone is no evidence of a committed concurrent winner.
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<SoftwareGrantRevocationDetails>(Error: "persistence_unavailable"); }
     }
 
     private static string? AuthorityError(Snapshot snapshot) => snapshot switch
@@ -123,9 +162,15 @@ public sealed class SoftwareGrantRevocationStore(IDbContextFactory<AppDbContext>
         // Captured actor loss is a conflict; an otherwise current actor must still
         // have session authority before changed evidence can become a conflict.
         if (!current.ActorActive)
+        {
             return "revision_conflict";
+        }
+
         if (!current.SessionAllowed)
+        {
             return "vault_access_denied";
+        }
+
         return current.Stable != captured.Stable || current.Aggregate != captured.Aggregate || current.Collateral != captured.Collateral
             || current.GrantVisible != captured.GrantVisible
             ? "revision_conflict" : AuthorityError(current);

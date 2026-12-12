@@ -32,15 +32,21 @@ public sealed class AccountReadStore(IDbContextFactory<AppDbContext> factory) : 
                                   })
                 .SingleOrDefaultAsync(cancellationToken);
             if (snapshot is null || snapshot.State != AccountState.Active || snapshot.Erased)
-                return new(Error: "not_found");
+            {
+                return new AccountReadResult(Error: "not_found");
+            }
+
             if (snapshot.Details is null)
-                return new(Error: "vault_access_denied");
-            return new(new AccountSnapshot(snapshot.PublicId, snapshot.Revision, snapshot.State, snapshot.Details));
+            {
+                return new AccountReadResult(Error: "vault_access_denied");
+            }
+
+            return new AccountReadResult(new AccountSnapshot(snapshot.PublicId, snapshot.Revision, snapshot.State, snapshot.Details));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
         {
-            return new(Error: "persistence_unavailable");
+            return new AccountReadResult(Error: "persistence_unavailable");
         }
     }
 }

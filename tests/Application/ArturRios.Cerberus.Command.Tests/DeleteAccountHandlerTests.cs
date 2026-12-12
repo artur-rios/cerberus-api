@@ -23,7 +23,10 @@ public class DeleteAccountHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : s_actor, s_now.ToUnixTimeSeconds() + (kind == "old" ? -60 : kind == "future" ? 1 : 0), kind == "missing" ? null : kind == "malformed" ? "invalid" : s_access);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         var result = await new DeleteAccountHandler(new Mock<IAccountDeletionStore>(MockBehavior.Strict).Object, new Clock()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);
@@ -33,7 +36,7 @@ public class DeleteAccountHandlerTests
     [InlineData("pending", "account_deletion_pending", 202)]
     public async Task GivenAcceptedDeletion_WhenHandling_ThenReturnMinimalTrackedState(string state, string message, int status)
     {
-        var result = await Handler(new(new(s_account, s_now, state))).HandleAsync(Command());
+        var result = await Handler(new AccountDeletionResult(new AccountDeletionDetails(s_account, s_now, state))).HandleAsync(Command());
         Assert.True(result.Success);
         Assert.Contains(message, result.Messages);
         Assert.Equal(s_account, result.Data!.AccountId);
@@ -49,7 +52,7 @@ public class DeleteAccountHandlerTests
     [InlineData("fresh_authentication_required")]
     [InlineData("vault_access_denied")]
     public async Task GivenSafeDeletionFailure_WhenHandling_ThenReturnNoData(string error)
-    { var r = await Handler(new(Error: error)).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var r = await Handler(new AccountDeletionResult(Error: error)).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("missing")]
     [InlineData("id")]
@@ -61,20 +64,20 @@ public class DeleteAccountHandlerTests
     {
         var d = new AccountDeletionDetails(s_account, s_now, "completed");
         d = kind switch { "id" => d with { AccountId = Guid.Empty }, "state" => d with { State = "active" }, "time" => d with { DeletedAt = s_now.AddTicks(1) }, _ => d };
-        var result = kind == "missing" ? new AccountDeletionResult() : kind == "unknown" ? new(Error: "private-failure") : new(d, kind == "mixed" ? "not_found" : null);
+        var result = kind == "missing" ? new AccountDeletionResult() : kind == "unknown" ? new AccountDeletionResult(Error: "private-failure") : new AccountDeletionResult(d, kind == "mixed" ? "not_found" : null);
         var r = await Handler(result).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenDeleting_ThenPropagateBeforeStore()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), ct.Token)); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new AccountDeletionResult()).HandleAsync(Command(), ct.Token)); }
     private static DeleteAccountHandler Handler(AccountDeletionResult value)
     {
         OpaqueAccessHandle.TryHash(s_access, out var verifier);
         var store = new Mock<IAccountDeletionStore>(MockBehavior.Strict);
         store.Setup(x => x.DeleteAsync(It.Is<AccountDeletionRequest>(r => r.Actor == s_actor && r.AuthenticationIssuedAt == s_now.ToUnixTimeSeconds() && r.ExpectedRevision == 1 && r.AccessVerifier == verifier), It.IsAny<CancellationToken>())).ReturnsAsync(value);
-        return new(store.Object, new Clock());
+        return new DeleteAccountHandler(store.Object, new Clock());
     }
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => s_now; }
 }

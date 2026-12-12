@@ -59,6 +59,8 @@ public sealed class AccountExportContractTests
         Assert.Contains("renewalIntervalSeconds", header.Required!);
         Assert.Equal(["expectedRevision"], schemas["AccountExportInput"].Properties!.Keys);
         foreach (var status in new[] { "400", "401", "403", "404", "409", "503" })
+        {
             Assert.Equal("ProcessOutput", Assert.IsType<OpenApiSchemaReference>(op.Responses[status].Content!["application/json"].Schema!).Reference.Id);
+        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
@@ -62,26 +63,49 @@ public partial class AccountClosureCancellationHttpTests
         await using (var db = fixture.Context())
         {
             if (kind == "missing")
+            {
                 await db.Accounts.Where(x => x.Id == s.Account.Id).ExecuteDeleteAsync();
+            }
+
             if (kind == "expired")
+            {
                 await ExpireHttp(db, s.Account);
+            }
         }
         if (kind == "active")
         { using var first = CancelRequest(s.Actor, "{\"expectedRevision\":2}"); using var success = await Gateway.Client.SendAsync(first); Assert.Equal(HttpStatusCode.OK, success.StatusCode); }
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Email] = fixture.Users[s.Email] with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" };
+        }
+
         var before = await Snapshot(s.Account);
         using var request = CancelRequest(s.Actor, kind == "revision" ? "{\"expectedRevision\":1}" : "{\"expectedRevision\":2}");
         if (kind == "query")
-            request.RequestUri = new("/api/accounts/me/closure/cancel?expectedRevision=2", UriKind.Relative);
+        {
+            request.RequestUri = new Uri("/api/accounts/me/closure/cancel?expectedRevision=2", UriKind.Relative);
+        }
+
         if (kind == "duplicateHeader")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", ["one", "two"]);
+        }
+
         if (kind == "noToken")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "badToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        }
+
         if (kind == "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (kind is "empty" or "oversized" or "bom" or "utf8")
         {
             request.Content = new ByteArrayContent(kind switch
@@ -91,14 +115,18 @@ public partial class AccountClosureCancellationHttpTests
                 "bom" => [239, 187, 191, .. Encoding.UTF8.GetBytes("{\"expectedRevision\":2}")],
                 _ => [0xc3, 0x28]
             });
-            request.Content.Headers.ContentType = new("application/json");
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind is "noMedia" or "text" or "parameter" or "charset" or "duplicateCharset")
         {
             request.Content!.Headers.Remove("Content-Type");
             if (kind != "noMedia")
+            {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch
                 {
                     "text" => "text/plain",
@@ -106,6 +134,7 @@ public partial class AccountClosureCancellationHttpTests
                     "charset" => "application/json; charset=utf-16",
                     _ => "application/json; charset=utf-8; charset=utf-8"
                 });
+            }
         }
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, (int)response.StatusCode);
@@ -127,7 +156,10 @@ public partial class AccountClosureCancellationHttpTests
         if (kind == "expired")
         { await using var db = fixture.Context(); await ExpireHttp(db, s.Account); }
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Email] = fixture.Users[s.Email] with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" };
+        }
+
         var before = await Snapshot(s.Account);
         using var response = await Send("/api/auth/closure/login", JsonSerializer.Serialize(new { email = s.Email, password = kind == "password" ? "wrong" : "fixture-password" }));
         Assert.Equal(status, (int)response.StatusCode);
@@ -158,19 +190,22 @@ public partial class AccountClosureCancellationHttpTests
     {
         var actor = Guid.NewGuid();
         var email = prefix + Guid.NewGuid() + "@example.test";
-        fixture.Users[email] = new(actor, "fixture-password");
+        fixture.Users[email] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = [1, 2, 3] };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         Authorize(RegistrationApiFixture.Token(actor));
         using (var close = await Send("/api/accounts/me/closure", "{\"expectedRevision\":1}"))
+        {
             Assert.Equal(HttpStatusCode.OK, close.StatusCode);
+        }
+
         Gateway.Client.DefaultRequestHeaders.Authorization = null;
         return (actor, email, account);
     }
     private static HttpRequestMessage CancelRequest(Guid actor, string body)
-    { var request = new HttpRequestMessage(HttpMethod.Post, "/api/accounts/me/closure/cancel") { Content = new StringContent(body, Encoding.UTF8, "application/json") }; request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(actor)); return request; }
+    { var request = new HttpRequestMessage(HttpMethod.Post, "/api/accounts/me/closure/cancel") { Content = new StringContent(body, Encoding.UTF8, "application/json") }; request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(actor)); return request; }
     private async Task<string> Snapshot(Account account)
     {
         await using var db = fixture.Context();
@@ -179,7 +214,7 @@ public partial class AccountClosureCancellationHttpTests
               'work',(SELECT to_jsonb(w) FROM cerberus.retention_work_item w WHERE operation_key={"account-purge/" + account.PublicId}))::text AS "Value"
             """).SingleAsync();
     }
-    private static async Task ExpireHttp(ArturRios.Cerberus.Data.AppDbContext db, Account a)
+    private static async Task ExpireHttp(Data.AppDbContext db, Account a)
     {
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET closure_purge_at=statement_timestamp()-interval '1 second',closure_requested_at=statement_timestamp()-interval '720 hours 1 second' WHERE id={a.Id}");
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.retention_work_item SET due_at=(SELECT closure_purge_at FROM cerberus.account WHERE id={a.Id}) WHERE operation_key={"account-purge/" + a.PublicId}");

@@ -18,21 +18,33 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (applicationId == Guid.Empty || options.HeimdallScopeId == Guid.Empty)
+        {
             return HeimdallApplicationStatus.Unavailable;
+        }
+
         var credential = options.HeimdallServiceCredential ?? string.Empty;
         if (await tokens.ValidateServiceAsync(credential) is null)
+        {
             return HeimdallApplicationStatus.Unavailable;
+        }
+
         var response = await SendAsync(HttpMethod.Get,
             $"/api/scopes/{options.HeimdallScopeId:D}/applications/{applicationId:D}", null, credential, cancellationToken);
         if (response.Data is null)
+        {
             return response.HttpStatus == HttpStatusCode.NotFound
             ? HeimdallApplicationStatus.NotFound : HeimdallApplicationStatus.Unavailable;
+        }
+
         ApplicationSnapshot? application;
         try
         { application = response.Data.Value.Deserialize<ApplicationSnapshot>(s_applicationJson); }
         catch (JsonException) { return HeimdallApplicationStatus.Unavailable; }
         if (application is null || application.Id != applicationId || application.ScopeId != options.HeimdallScopeId)
+        {
             return HeimdallApplicationStatus.Unavailable;
+        }
+
         return application.IsDeleted ? HeimdallApplicationStatus.NotFound : HeimdallApplicationStatus.Active;
     }
 
@@ -57,25 +69,37 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     private async Task<HeimdallAuthentication> AuthenticateResponseAsync(DependencyResponse response, bool challengeCompletion, CancellationToken cancellationToken)
     {
         if (response.Data is null)
-            return new(Error: response.HttpStatus switch
+        {
+            return new HeimdallAuthentication(Error: response.HttpStatus switch
             {
                 HttpStatusCode.Forbidden => "authentication_forbidden",
                 HttpStatusCode.Unauthorized or HttpStatusCode.NotFound => "authentication_required",
                 _ => "identity_unavailable"
             });
+        }
+
         var login = await ParseLoginAsync(response.Data, challengeCompletion, validateToken: false);
         if (login is null)
-            return new(Error: "identity_unavailable");
+        {
+            return new HeimdallAuthentication(Error: "identity_unavailable");
+        }
+
         if (login.RequiresTwoFactor)
-            return new(Login: login);
+        {
+            return new HeimdallAuthentication(Login: login);
+        }
+
         var principal = await tokens.ValidateAsync(login.Token!);
         if (principal is null)
-            return new(Error: "authentication_required");
+        {
+            return new HeimdallAuthentication(Error: "authentication_required");
+        }
+
         return await RevalidateAsync(login.Token!, cancellationToken) switch
         {
-            HeimdallAuthorization.Authorized => new(Login: login, IdentityId: Guid.Parse(principal.FindFirst("id")!.Value)),
-            HeimdallAuthorization.Denied => new(Error: "authentication_required"),
-            _ => new(Error: "identity_unavailable")
+            HeimdallAuthorization.Authorized => new HeimdallAuthentication(Login: login, IdentityId: Guid.Parse(principal.FindFirst("id")!.Value)),
+            HeimdallAuthorization.Denied => new HeimdallAuthentication(Error: "authentication_required"),
+            _ => new HeimdallAuthentication(Error: "identity_unavailable")
         };
     }
 
@@ -83,7 +107,10 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
         HeimdallRegistration registration, string? proofToken, CancellationToken cancellationToken)
     {
         if (await tokens.ValidateServiceAsync(options.HeimdallServiceCredential ?? string.Empty) is null)
-            return new(RegistrationIdentityStatus.Forbidden);
+        {
+            return new RegistrationIdentity(RegistrationIdentityStatus.Forbidden);
+        }
+
         if (proofToken is null)
         {
             var loginResponse = await SendAsync(HttpMethod.Post, "/api/auth/login",
@@ -92,9 +119,15 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
             {
                 var login = await ParseLoginAsync(loginResponse.Data, challengeCompletion: false);
                 if (login is null)
-                    return new(RegistrationIdentityStatus.Unavailable);
+                {
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Unavailable);
+                }
+
                 if (login.RequiresTwoFactor)
-                    return new(RegistrationIdentityStatus.Denied);
+                {
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Denied);
+                }
+
                 proofToken = login.Token;
             }
             else if (loginResponse.HttpStatus == HttpStatusCode.Unauthorized)
@@ -103,8 +136,11 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
                     registration, options.HeimdallServiceCredential, cancellationToken);
                 var person = ParsePerson(creation.Data, requireDeletionState: false);
                 if (person is { Role: 3, IsDeleted: false } && person.ScopeId == options.HeimdallScopeId)
-                    return new(RegistrationIdentityStatus.Verified, person.Id);
-                return new(creation.HttpStatus switch
+                {
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Verified, person.Id);
+                }
+
+                return new RegistrationIdentity(creation.HttpStatus switch
                 {
                     HttpStatusCode.Conflict => RegistrationIdentityStatus.Denied,
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => RegistrationIdentityStatus.Forbidden,
@@ -113,19 +149,24 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
                 });
             }
             else
-                return new(loginResponse.HttpStatus == HttpStatusCode.Forbidden
+            {
+                return new RegistrationIdentity(loginResponse.HttpStatus == HttpStatusCode.Forbidden
                 ? RegistrationIdentityStatus.Forbidden : RegistrationIdentityStatus.Unavailable);
+            }
         }
 
         var principal = await tokens.ValidateAsync(proofToken ?? string.Empty);
         if (principal is null)
-            return new(RegistrationIdentityStatus.Denied);
+        {
+            return new RegistrationIdentity(RegistrationIdentityStatus.Denied);
+        }
+
         var current = await RevalidateAsync(proofToken!, cancellationToken);
         return current switch
         {
-            HeimdallAuthorization.Authorized => new(RegistrationIdentityStatus.Verified, Guid.Parse(principal.FindFirst("id")!.Value)),
-            HeimdallAuthorization.Denied => new(RegistrationIdentityStatus.Denied),
-            _ => new(RegistrationIdentityStatus.Unavailable)
+            HeimdallAuthorization.Authorized => new RegistrationIdentity(RegistrationIdentityStatus.Verified, Guid.Parse(principal.FindFirst("id")!.Value)),
+            HeimdallAuthorization.Denied => new RegistrationIdentity(RegistrationIdentityStatus.Denied),
+            _ => new RegistrationIdentity(RegistrationIdentityStatus.Unavailable)
         };
     }
     public async Task<bool> VerifyScopeAsync(CancellationToken cancellationToken)
@@ -133,17 +174,26 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
         var credential = options.HeimdallServiceCredential!;
         var principal = await tokens.ValidateServiceAsync(credential);
         if (principal is null)
+        {
             return false;
+        }
+
         var id = Guid.Parse(principal.FindFirst("id")!.Value);
         var data = (await SendAsync(HttpMethod.Get, $"/api/scopes/{options.HeimdallScopeId:D}", null, credential, cancellationToken)).Data;
         if (data is null)
+        {
             return false;
+        }
+
         ScopeSnapshot? scope;
         try
         { scope = data.Value.Deserialize<ScopeSnapshot>(s_json); }
         catch (JsonException) { return false; }
         if (scope is null || scope.Id != options.HeimdallScopeId || scope.IsDeleted || scope.OwnerIds?.Contains(id) != true)
+        {
             return false;
+        }
+
         var personData = (await SendAsync(HttpMethod.Get, $"/api/persons/{id:D}", null, credential, cancellationToken)).Data;
         var person = ParsePerson(personData, requireDeletionState: true);
         return person is { IsDeleted: false, Role: 2 } && person.Id == id && person.OwnedScopeIds?.Contains(options.HeimdallScopeId) == true;
@@ -168,7 +218,10 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     {
         var credential = options.HeimdallServiceCredential!;
         if (await tokens.ValidateServiceAsync(credential) is null)
+        {
             return null;
+        }
+
         var data = (await SendAsync(HttpMethod.Post, $"/api/scopes/{options.HeimdallScopeId:D}/persons", registration, credential, cancellationToken)).Data;
         var person = ParsePerson(data, requireDeletionState: false);
         return person is { Role: 3 } && person.ScopeId == options.HeimdallScopeId ? person : null;
@@ -178,14 +231,23 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     {
         var principal = await tokens.ValidateAsync(token);
         if (principal is null)
+        {
             return HeimdallAuthorization.Denied;
+        }
+
         var id = Guid.Parse(principal.FindFirst("id")!.Value);
         var response = await SendAsync(HttpMethod.Get, $"/api/persons/{id:D}", null, token, cancellationToken);
         if (response.Data is null)
+        {
             return response.Status;
+        }
+
         var person = ParsePerson(response.Data, requireDeletionState: true);
         if (person is null)
+        {
             return HeimdallAuthorization.Unavailable;
+        }
+
         return person is { Role: 3, IsDeleted: false } && person.Id == id && person.ScopeId == options.HeimdallScopeId
             ? HeimdallAuthorization.Authorized : HeimdallAuthorization.Denied;
     }
@@ -193,29 +255,44 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     private async Task<HeimdallLogin?> ParseLoginAsync(JsonElement? data, bool challengeCompletion, bool validateToken = true)
     {
         if (data is null)
+        {
             return null;
+        }
+
         HeimdallLogin? result;
         try
         { result = data.Value.Deserialize<HeimdallLogin>(s_json); }
         catch (JsonException) { return null; }
         if (result is null)
+        {
             return null;
+        }
+
         if (result.RequiresTwoFactor)
+        {
             return !challengeCompletion && result.Token is null && result.ExpiresAt is null && result.EmailVerified is null
                 && !string.IsNullOrWhiteSpace(result.ChallengeToken) && result.AvailableMethods is { Count: > 0 }
                 && result.AvailableMethods.All(x => x is "App" or "Email") ? result : null;
+        }
+
         if ((!challengeCompletion && !data.Value.TryGetProperty("requiresTwoFactor", out _))
             || result.ExpiresAt is null || result.ExpiresAt <= DateTimeOffset.UtcNow || result.EmailVerified is null
             || result.ChallengeToken is not null || result.Token is null
             || (validateToken && await tokens.ValidateAsync(result.Token) is null))
+        {
             return null;
+        }
+
         return result;
     }
 
     private static HeimdallPerson? ParsePerson(JsonElement? data, bool requireDeletionState)
     {
         if (data is null || (requireDeletionState && !data.Value.TryGetProperty("isDeleted", out _)))
+        {
             return null;
+        }
+
         try
         {
             var person = data.Value.Deserialize<HeimdallPerson>(s_json);
@@ -237,17 +314,29 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
         var dependencyToken = timeout.Token;
         using var request = new HttpRequestMessage(method, route);
         if (body is not null)
+        {
             request.Content = JsonContent.Create(body, options: s_json);
+        }
+
         if (bearer is not null)
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        }
+
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, dependencyToken);
-            if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound)
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+            {
                 return s_denied with { HttpStatus = response.StatusCode };
+            }
+
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/json"
                 || response.Content.Headers.ContentLength > options.MaxRequestBytes)
+            {
                 return s_unavailable with { HttpStatus = response.StatusCode };
+            }
+
             await using var stream = await response.Content.ReadAsStreamAsync(dependencyToken);
             using var buffer = new MemoryStream();
             var block = new byte[4096];
@@ -255,7 +344,10 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
             while ((read = await stream.ReadAsync(block, dependencyToken)) != 0)
             {
                 if (buffer.Length > options.MaxRequestBytes - read)
+                {
                     return s_unavailable;
+                }
+
                 await buffer.WriteAsync(block.AsMemory(0, read), dependencyToken);
             }
             using var document = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -263,7 +355,10 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True
                 || !root.TryGetProperty("errors", out var errors) || errors.ValueKind != JsonValueKind.Array || errors.GetArrayLength() != 0
                 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
                 return s_unavailable;
+            }
+
             return new DependencyResponse(data.Clone(), HeimdallAuthorization.Authorized);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return s_unavailable; }

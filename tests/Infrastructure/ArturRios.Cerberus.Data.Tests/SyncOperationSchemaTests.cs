@@ -65,7 +65,7 @@ public class SyncOperationSchemaTests(PostgresFixture fixture) : IClassFixture<P
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = Guid.NewGuid() };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
-        db.SyncOperations.Add(new()
+        db.SyncOperations.Add(new SyncOperation
         {
             AccountId = account.Id,
             OperationId = Guid.NewGuid(),

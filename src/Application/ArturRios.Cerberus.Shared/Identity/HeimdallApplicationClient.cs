@@ -20,12 +20,21 @@ public sealed class HeimdallApplicationClient(HttpClient client, CerberusOptions
         ct.ThrowIfCancellationRequested();
         var principal = await tokens.ValidateAsync(token);
         if (principal is null)
+        {
             return s_denied;
+        }
+
         if (options.MaxRequestBytes <= 0)
+        {
             return s_unavailable;
+        }
+
         var expected = Identity(principal);
         if (!expected.IsValid())
+        {
             return s_denied;
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var limit = TimeSpan.FromSeconds(10);
         timeout.CancelAfter(client.Timeout > TimeSpan.Zero && client.Timeout < limit ? client.Timeout : limit);
@@ -36,32 +45,43 @@ public sealed class HeimdallApplicationClient(HttpClient client, CerberusOptions
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, dependencyToken);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
                 return s_denied;
+            }
+
             var media = response.Content.Headers.ContentType;
             var charset = media?.CharSet;
             if (response.StatusCode != HttpStatusCode.OK || media is null || !string.Equals(media.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
                 || media.Parameters.Count > 1 || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase))
                 || charset is not null && !string.Equals(charset, "utf-8", StringComparison.OrdinalIgnoreCase) && !string.Equals(charset, "\"utf-8\"", StringComparison.OrdinalIgnoreCase)
                 || response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentLength > options.MaxRequestBytes)
+            {
                 return s_unavailable;
+            }
+
             await using var stream = await response.Content.ReadAsStreamAsync(dependencyToken);
             using var buffer = new MemoryStream();
             var block = new byte[4096];
             int read;
             while ((read = await stream.ReadAsync(block, dependencyToken)) != 0)
-            { if (buffer.Length > options.MaxRequestBytes - read) return s_unavailable; await buffer.WriteAsync(block.AsMemory(0, read), dependencyToken); }
+            { if (buffer.Length > options.MaxRequestBytes - read) { return s_unavailable; } await buffer.WriteAsync(block.AsMemory(0, read), dependencyToken); }
             using var document = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True
                 || !root.TryGetProperty("errors", out var errors) || errors.ValueKind != JsonValueKind.Array || errors.GetArrayLength() != 0
                 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
                 return s_unavailable;
+            }
+
             var live = data.Deserialize<LiveIdentity>(s_json);
             if (live is null || string.IsNullOrWhiteSpace(live.Name) || live.ExpiresAt.Offset != TimeSpan.Zero
                 || live.ApplicationId != expected.ApplicationId || live.ScopeId != expected.ScopeId || live.CredentialId != expected.CredentialId || live.ExpiresAt != expected.ExpiresAt)
+            {
                 return s_unavailable;
+            }
             // The network wait cannot turn an expired token into current authority.
-            return await tokens.ValidateAsync(token) is null ? s_denied : new(expected);
+            return await tokens.ValidateAsync(token) is null ? s_denied : new HeimdallApplicationAuthentication(expected);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return s_unavailable; }
         catch (Exception e) when (e is HttpRequestException or JsonException or IOException) { return s_unavailable; }

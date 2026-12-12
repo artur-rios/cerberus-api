@@ -31,17 +31,35 @@ public class VaultProtectionChangeHandlerTests
         using var client = new ProtectionFixture();
         var c = Command(client);
         if (invalid == "account")
+        {
             c.AccountId = Guid.Empty;
+        }
+
         if (invalid == "revision")
+        {
             c.ExpectedProtectionRevision = 0;
+        }
+
         if (invalid == "accountRevision")
+        {
             c.ExpectedAccountRevision = 9007199254740992;
+        }
+
         if (invalid == "mode")
+        {
             c.Mode = "partial";
+        }
+
         if (invalid == "material")
+        {
             c.Material = null!;
+        }
+
         if (invalid == "content")
+        {
             c.ContentReplacements = null!;
+        }
+
         c.SetContext(invalid == "actor" ? Guid.Empty : s_actor, invalid == "missingAccess" ? null : invalid == "access" ? "bad" : s_access,
             invalid == "challenge" ? Guid.Empty : s_challenge, invalid == "proof" ? "bad" : s_proof, invalid == "raw" ? [] : s_body);
         var result = await new ChangeVaultProtectionHandler(new ChangeVaultProtectionValidator(), Strict()).HandleAsync(c);
@@ -58,7 +76,7 @@ public class VaultProtectionChangeHandlerTests
         var store = new Mock<IVaultProtectionChangeStore>(MockBehavior.Strict);
         store.Setup(x => x.ChangeAsync(It.Is<ProtectionChangeRequest>(r => r.Actor == s_actor && r.AccessVerifier == hash && r.ChallengeId == s_challenge
             && r.Proof == s_proof && r.RawBody == s_body && r.Change.AccountId == s_account && r.Change.Material == c.Material && r.Change.ExpectedProtectionRevision == 1 && r.Change.ExpectedAccountRevision == 3), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<ProtectionChangeDetails>(new(s_account, 2, 2, 1, 3)));
+            .ReturnsAsync(new VaultResult<ProtectionChangeDetails>(new ProtectionChangeDetails(s_account, 2, 2, 1, 3)));
         var result = await new ChangeVaultProtectionHandler(new ChangeVaultProtectionValidator(), store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Equal(s_account, result.Data!.AccountId);
@@ -117,7 +135,9 @@ public class VaultProtectionChangeHandlerTests
         var result = await new IssueVaultChallengeHandler(new IssueVaultChallengeValidator(), store.Object).HandleAsync(command);
         Assert.Equal(success, result.Success);
         if (success)
+        {
             Assert.Equal(challenge, result.Data!.Challenge);
+        }
         else
         { Assert.Null(result.Data); Assert.Contains("persistence_unavailable", result.Errors); }
     }

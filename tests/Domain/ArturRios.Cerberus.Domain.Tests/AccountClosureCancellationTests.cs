@@ -1,3 +1,4 @@
+using System.Globalization;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Protection;
 
@@ -5,7 +6,7 @@ namespace ArturRios.Cerberus.Domain.Tests;
 
 public class AccountClosureCancellationTests
 {
-    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-14T08:00:00Z");
+    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-14T08:00:00Z", CultureInfo.InvariantCulture);
     [UnitTheory]
     [InlineData(0, false)]
     [InlineData(-1, false)]

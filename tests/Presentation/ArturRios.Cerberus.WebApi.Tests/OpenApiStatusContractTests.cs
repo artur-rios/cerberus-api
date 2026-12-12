@@ -56,9 +56,14 @@ public sealed class OpenApiStatusContractTests
                 expected.UnionWith(emitted.Select(code => map[code]).Where(status => status >= 400));
             }
             else if (key == "POST /api/accounts/me/export")
+            {
                 expected.UnionWith(AccountExportMessages.StatusCodes.Values);
+            }
             else if (key == "GET /health/ready")
+            {
                 expected.Add(503);
+            }
+
             var documented = document["paths"]![path]![method.ToLowerInvariant()]!["responses"]!.AsObject()
                 .Select(r => int.Parse(r.Key, CultureInfo.InvariantCulture)).Where(status => status >= 400).Order();
             Assert.Equal(key + ": " + string.Join(", ", expected.Order()), key + ": " + string.Join(", ", documented));
@@ -99,12 +104,15 @@ public sealed class OpenApiStatusContractTests
         var document = OpenApiBodies.Document();
         // GetVaultProtectionHandler answers through VaultProtectionQueryMessages, which holds no 409.
         foreach (var path in new[] { "/api/vault/protection", "/api/vault/recovery-material" })
+        {
             Assert.Null(document["paths"]![path]!["get"]!["responses"]!["409"]);
+        }
+
         Assert.DoesNotContain(409, VaultProtectionQueryMessagesStatuses());
     }
 
     private static IEnumerable<int> VaultProtectionQueryMessagesStatuses() =>
-        ArturRios.Cerberus.Query.Protection.VaultProtectionQueryMessages.StatusCodes.Values;
+        Query.Protection.VaultProtectionQueryMessages.StatusCodes.Values;
 
     // What the pipeline itself answers for the action, whatever its handler does.
     private static HashSet<int> Pipeline(Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action)
@@ -115,7 +123,10 @@ public sealed class OpenApiStatusContractTests
         HashSet<int> statuses = [413, 500, 400, 408, 414, 431, 505];
         var health = metadata.OfType<HealthEndpointAttribute>().Any();
         if (!health)
+        {
             statuses.Add(503); // RestoreBarrierMiddleware, which lets only the health routes through.
+        }
+
         var anonymous = metadata.OfType<IAllowAnonymous>().Any() || metadata.OfType<UtilAllowAnonymous>().Any();
         if (!anonymous)
         {
@@ -123,17 +134,30 @@ public sealed class OpenApiStatusContractTests
             // person's or an operator's token; 403 operational_access_required for an operator's.
             statuses.Add(401);
             if (!metadata.OfType<ApplicationAuthenticationAttribute>().Any())
+            {
                 statuses.Add(503);
+            }
+
             if (metadata.OfType<OperationalAuthenticationAttribute>().Any())
+            {
                 statuses.Add(403);
+            }
         }
         var body = action.Parameters.Any(p => p.BindingInfo?.BindingSource == BindingSource.Body);
         if (metadata.OfType<VaultProofBodyAttribute>().Any())
+        {
             statuses.Add(400); // VaultProofBodyMiddleware refuses an unreadable body itself.
+        }
         else if (body)
+        {
             statuses.Add(415); // MVC answers an unreadable Content-Type.
+        }
+
         if (body)
+        {
             statuses.Add(400); // InvalidModelStateResponseFactory.
+        }
+
         return statuses;
     }
 }

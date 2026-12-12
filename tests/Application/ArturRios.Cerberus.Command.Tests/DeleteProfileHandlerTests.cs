@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using ArturRios.Cerberus.Command.Profiles;
 using ArturRios.Cerberus.Domain.Profiles;
@@ -9,7 +10,7 @@ public class DeleteProfileHandlerTests
 {
     private const string Access = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private readonly Guid _actor = Guid.NewGuid(), _id = Guid.NewGuid();
-    private static readonly DateTimeOffset s_time = DateTimeOffset.Parse("2026-10-08T12:00:00Z");
+    private static readonly DateTimeOffset s_time = DateTimeOffset.Parse("2026-10-08T12:00:00Z", CultureInfo.InvariantCulture);
     [UnitTheory]
     [InlineData("actor", "authentication_required")]
     [InlineData("missing", "vault_access_required")]
@@ -24,11 +25,20 @@ public class DeleteProfileHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access, kind == "id" ? Guid.Empty : _id);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "negative")
+        {
             c.ExpectedRevision = -1;
+        }
+
         if (kind == "unsafe")
+        {
             c.ExpectedRevision = 9007199254740992;
+        }
+
         var r = await Handler(new Mock<IProfileTrashStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.False(r.Success);

@@ -40,10 +40,10 @@ public class ListProfilesHandlerTests
     {
         var row = Row(1) with { RecordIds = [Guid.NewGuid()], FolderIds = [Guid.NewGuid()], CollectionIds = [Guid.NewGuid()] };
         var store = new Mock<IProfileListStore>(MockBehavior.Strict);
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 1, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new([row], 3, true)));
-        store.Setup(x => x.ListAsync(new(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new([Row(3)], 3, false)));
+        store.Setup(x => x.ListAsync(new ProfileListRequest(s_actor, Verifier, 1, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new ProfileListPage([row], 3, true)));
+        store.Setup(x => x.ListAsync(new ProfileListRequest(s_actor, Verifier, 1, 1, 3), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new ProfileListPage([Row(3)], 3, false)));
         var handler = Handler(store);
-        var r = await handler.HandleAsync(new(s_actor, Access, 1, null));
+        var r = await handler.HandleAsync(new ListProfilesQuery(s_actor, Access, 1, null));
         Assert.True(r.Success);
         var item = Assert.Single(r.Data!.Items);
         Assert.Equal(row.ProfileId, item.ProfileId);
@@ -54,7 +54,7 @@ public class ListProfilesHandlerTests
         Assert.Equal(row.CollectionIds, item.CollectionIds);
         Assert.NotNull(r.Data.NextCursor);
         Assert.DoesNotContain(s_actor.ToString(), r.Data.NextCursor);
-        var next = await handler.HandleAsync(new(s_actor, Access, 1, r.Data.NextCursor));
+        var next = await handler.HandleAsync(new ListProfilesQuery(s_actor, Access, 1, r.Data.NextCursor));
         Assert.True(next.Success);
         Assert.Null(next.Data!.NextCursor);
         Assert.Equal(3, Assert.Single(next.Data.Items).ServerSequence);
@@ -68,14 +68,17 @@ public class ListProfilesHandlerTests
     public async Task GivenCursorSubstitution_WhenContinuing_ThenRejectBeforePersistence(string kind)
     {
         var codec = new ProfileListCursor(Options());
-        var cursor = codec.Encode(new(s_actor, Verifier, 1, 1, 3));
+        var cursor = codec.Encode(new ProfileListContinuation(s_actor, Verifier, 1, 1, 3));
         if (kind == "tamper")
         { var b = Convert.FromBase64String(cursor.Replace('-', '+').Replace('_', '/') + new string('=', (4 - cursor.Length % 4) % 4)); b[^1] ^= 1; cursor = ProtocolBinary.Encode(b); }
         var options = Options();
         if (kind == "key")
+        {
             options.RegistrationFingerprintKey = new string('z', 40);
+        }
+
         var store = new Mock<IProfileListStore>(MockBehavior.Strict);
-        var r = await new ListProfilesHandler(store.Object, options, new(options)).HandleAsync(new(kind == "actor" ? Guid.NewGuid() : s_actor, kind == "access" ? ProtocolBinary.Encode([.. new byte[32].Select(_ => (byte)1)]) : Access, kind == "size" ? 2 : 1, cursor));
+        var r = await new ListProfilesHandler(store.Object, options, new ProfileListCursor(options)).HandleAsync(new ListProfilesQuery(kind == "actor" ? Guid.NewGuid() : s_actor, kind == "access" ? ProtocolBinary.Encode([.. new byte[32].Select(_ => (byte)1)]) : Access, kind == "size" ? 2 : 1, cursor));
         Assert.Contains("validation_failed", r.Errors);
         Assert.Null(r.Data);
         store.VerifyNoOtherCalls();
@@ -93,7 +96,7 @@ public class ListProfilesHandlerTests
     [InlineData("vault_access_denied")]
     [InlineData("persistence_unavailable")]
     public async Task GivenStoreFailure_WhenListing_ThenNoPayload(string error)
-    { var store = MockStore(new(Error: error)); var r = await Handler(store).HandleAsync(new(s_actor, Access, null, null)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var store = MockStore(new VaultResult<ProfileListPage>(Error: error)); var r = await Handler(store).HandleAsync(new ListProfilesQuery(s_actor, Access, null, null)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("missing")]
     [InlineData("nullItems")]
@@ -155,20 +158,20 @@ public class ListProfilesHandlerTests
             _ => row
         };
         IReadOnlyList<ProfileListRow> rows = kind switch { "recipient" => [Row(1), row with { ServerSequence = 2 }], "nullItems" => null!, "order" => [Row(2), row], "duplicate" => [row, row with { ServerSequence = 2 }], "count" => Enumerable.Range(1, 51).Select(x => Row(x)).ToArray(), "emptyMore" => [], _ => [row] };
-        var store = MockStore(kind == "missing" ? new() : new(new(rows, kind == "boundary" ? -1 : 100, kind == "emptyMore")));
-        var r = await Handler(store).HandleAsync(new(s_actor, Access, null, null));
+        var store = MockStore(kind == "missing" ? new VaultResult<ProfileListPage>() : new VaultResult<ProfileListPage>(new ProfileListPage(rows, kind == "boundary" ? -1 : 100, kind == "emptyMore")));
+        var r = await Handler(store).HandleAsync(new ListProfilesQuery(s_actor, Access, null, null));
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
     [UnitFact]
     public async Task GivenEmptyPageAndSmallDeploymentBound_WhenListing_ThenUseBoundedDefaultAndEnd()
-    { var options = Options(); options.MaxPageSize = 2; var store = new Mock<IProfileListStore>(MockBehavior.Strict); store.Setup(x => x.ListAsync(new(s_actor, Verifier, 2, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new([], 0, false))); var r = await new ListProfilesHandler(store.Object, options, new(options)).HandleAsync(new(s_actor, Access, null, null)); Assert.True(r.Success); Assert.Empty(r.Data!.Items); Assert.Null(r.Data.NextCursor); }
+    { var options = Options(); options.MaxPageSize = 2; var store = new Mock<IProfileListStore>(MockBehavior.Strict); store.Setup(x => x.ListAsync(new ProfileListRequest(s_actor, Verifier, 2, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<ProfileListPage>(new ProfileListPage([], 0, false))); var r = await new ListProfilesHandler(store.Object, options, new ProfileListCursor(options)).HandleAsync(new ListProfilesQuery(s_actor, Access, null, null)); Assert.True(r.Success); Assert.Empty(r.Data!.Items); Assert.Null(r.Data.NextCursor); }
     [UnitFact]
     public async Task GivenCancellation_WhenListing_ThenPropagate()
-    { using var c = new CancellationTokenSource(); c.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IProfileListStore>(MockBehavior.Strict)).HandleAsync(new(s_actor, Access, null, null), c.Token)); }
+    { using var c = new CancellationTokenSource(); c.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IProfileListStore>(MockBehavior.Strict)).HandleAsync(new ListProfilesQuery(s_actor, Access, null, null), c.Token)); }
     private static Mock<IProfileListStore> MockStore(VaultResult<ProfileListPage> result)
-    { var s = new Mock<IProfileListStore>(MockBehavior.Strict); s.Setup(x => x.ListAsync(new(s_actor, Verifier, 50, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(result); return s; }
-    private static ListProfilesHandler Handler(Mock<IProfileListStore> store) => new(store.Object, Options(), new(Options()));
+    { var s = new Mock<IProfileListStore>(MockBehavior.Strict); s.Setup(x => x.ListAsync(new ProfileListRequest(s_actor, Verifier, 50, 0, null), It.IsAny<CancellationToken>())).ReturnsAsync(result); return s; }
+    private static ListProfilesHandler Handler(Mock<IProfileListStore> store) => new(store.Object, Options(), new ProfileListCursor(Options()));
     private static ProfileListRow Row(long seq)
-    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var id = Guid.NewGuid(); var env = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"); return new(id, 1, seq, DateTimeOffset.FromUnixTimeSeconds(1780000000), JsonSerializer.SerializeToUtf8Bytes(env, ProtectionFixture.Json), JsonSerializer.SerializeToUtf8Bytes(new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, f.Wrap(Guid.NewGuid(), "profile", id, s_actor), null), ProtectionFixture.Json)); }
+    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var id = Guid.NewGuid(); var env = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"); return new ProfileListRow(id, 1, seq, DateTimeOffset.FromUnixTimeSeconds(1780000000), JsonSerializer.SerializeToUtf8Bytes(env, ProtectionFixture.Json), JsonSerializer.SerializeToUtf8Bytes(new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, f.Wrap(Guid.NewGuid(), "profile", id, s_actor), null), ProtectionFixture.Json)); }
 }

@@ -18,7 +18,10 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, CerberusOptions
     {
         using var scope = scopes.CreateScope();
         if (options.RestoreRequired == true && !scope.ServiceProvider.GetRequiredService<RestoreTrafficGate>().IsReady)
+        {
             return;
+        }
+
         try
         {
             var result = await scope.ServiceProvider.GetRequiredService<RetentionRunner>()
@@ -27,8 +30,11 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, CerberusOptions
             s_scheduled.Add(result.ScheduledJobs);
             s_expiredStreams.Add(result.ExpiredStreams);
             if (result.Completed > 0 || result.ScheduledJobs > 0 || result.ExpiredStreams > 0)
+            {
                 logger.LogInformation("Retention progress. Code={Code}; Completed={Completed}; Scheduled={Scheduled}; ExpiredStreams={ExpiredStreams}",
                     "retention_progress", result.Completed, result.ScheduledJobs, result.ExpiredStreams);
+            }
+
             if (result.Failed > 0)
             {
                 s_failures.Add(result.Failed);
@@ -51,6 +57,8 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, CerberusOptions
     {
         using var timer = new PeriodicTimer(TimeSpan.ParseExact(options.RetentionInterval!, "c", CultureInfo.InvariantCulture), clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
             await PollOnceAsync(stoppingToken);
+        }
     }
 }

@@ -1,8 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -14,7 +15,7 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
     public async Task GivenFreshOwner_WhenClosingAndRetrying_ThenReturnSameDeadlineWithoutPayloadOrNewAccess()
     {
         var actor = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = [1, 2, 3] };
         db.Accounts.Add(account);
@@ -43,9 +44,14 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
             Assert.Equal(n == 1, data.GetProperty("alreadyPending").GetBoolean());
             var value = data.GetProperty("closureDeadline").GetString();
             if (deadline is null)
+            {
                 deadline = value;
+            }
             else
+            {
                 Assert.Equal(deadline, value);
+            }
+
             Assert.Equal(TimeSpan.FromDays(30), data.GetProperty("closureDeadline").GetDateTimeOffset() - data.GetProperty("closureRequestedAt").GetDateTimeOffset());
         }
         Assert.Equal(AccountState.ClosurePending, await db.Accounts.Where(x => x.Id == account.Id).Select(x => x.State).SingleAsync());
@@ -100,15 +106,30 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
         var (actor, account) = await Owner(kind);
         using var request = ClosureRequest(actor, kind == "revision" ? "{\"expectedRevision\":2}" : "{\"expectedRevision\":1}");
         if (kind == "query")
-            request.RequestUri = new("/api/accounts/me/closure?expectedRevision=1", UriKind.Relative);
+        {
+            request.RequestUri = new Uri("/api/accounts/me/closure?expectedRevision=1", UriKind.Relative);
+        }
+
         if (kind == "duplicateHeader")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", ["one", "two"]);
+        }
+
         if (kind == "noToken")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "badToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        }
+
         if (kind == "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(actor, Guid.NewGuid()));
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(actor, Guid.NewGuid()));
+        }
+
         if (kind is "empty" or "oversized" or "bom" or "utf8")
         {
             request.Content = new ByteArrayContent(kind switch
@@ -118,14 +139,18 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
                 "bom" => [239, 187, 191, .. Encoding.UTF8.GetBytes("{\"expectedRevision\":1}")],
                 _ => [0xc3, 0x28]
             });
-            request.Content.Headers.ContentType = new("application/json");
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind is "noMedia" or "text" or "parameter" or "charset" or "duplicateCharset")
         {
             request.Content!.Headers.Remove("Content-Type");
             if (kind != "noMedia")
+            {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch
                 {
                     "text" => "text/plain",
@@ -133,6 +158,7 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
                     "charset" => "application/json; charset=utf-16",
                     _ => "application/json; charset=utf-8; charset=utf-8"
                 });
+            }
         }
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, (int)response.StatusCode);
@@ -149,20 +175,26 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
     public async Task GivenNonFreshSignedIdentity_WhenClosing_ThenRejectBeforeMutation(string kind)
     {
         var (actor, account) = await Owner();
-        var claims = new List<System.Security.Claims.Claim> {
+        var claims = new List<Claim> {
             new("id",actor.ToString()),new("roleId","3"),new("scopeId",RegistrationApiFixture.Scope.ToString()) };
         if (kind != "missing")
-            claims.Add(new("iat", kind == "malformed" ? "malformed" :
+        {
+            claims.Add(new Claim("iat", kind == "malformed" ? "malformed" :
             (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (kind == "old" ? -120 : kind == "future" ? 120 : 0)).ToString(),
-            kind == "malformed" ? System.Security.Claims.ClaimValueTypes.String : System.Security.Claims.ClaimValueTypes.Integer64));
+            kind == "malformed" ? ClaimValueTypes.String : ClaimValueTypes.Integer64));
+        }
+
         if (kind == "duplicate")
-            claims.Add(new("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), System.Security.Claims.ClaimValueTypes.Integer64));
+        {
+            claims.Add(new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64));
+        }
+
         var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
             "fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5),
             new Microsoft.IdentityModel.Tokens.SigningCredentials(new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(
                 Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256)));
         using var request = ClosureRequest(actor, "{\"expectedRevision\":1}");
-        request.Headers.Authorization = new("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await Unchanged(account);
@@ -170,7 +202,7 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
     private async Task<(Guid Actor, Account Account)> Owner(string kind = "")
     {
         var actor = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(actor, "fixture-password",
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password",
             Deleted: kind == "deletedIdentity", IdentityUnavailable: kind == "identityUnavailable");
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = [1, 2, 3] };
         await using var db = fixture.Context();
@@ -184,7 +216,7 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(actor));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(actor));
         return request;
     }
     private async Task Unchanged(Account a)

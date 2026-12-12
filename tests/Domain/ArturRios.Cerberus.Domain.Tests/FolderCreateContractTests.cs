@@ -76,7 +76,7 @@ public class FolderCreateContractTests
             "zeroFolder" => input with { ParentFolderId = Guid.Empty },
             "selfParent" => input with { ParentFolderId = input.FolderId },
             "defaultTime" => input with { EditedAt = default },
-            "roundsToDefault" => input with { EditedAt = new(9, TimeSpan.Zero) },
+            "roundsToDefault" => input with { EditedAt = new DateTimeOffset(9, TimeSpan.Zero) },
             _ => input with { EditedAt = DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromHours(1)) }
         };
         Assert.False(input.IsValid());
@@ -136,7 +136,10 @@ public class FolderCreateContractTests
         var input = Input();
         var body = JsonSerializer.Serialize(input, s_json);
         if (absent)
+        {
             body = body.Replace(",\"parentFolderId\":null", "");
+        }
+
         var parsed = JsonSerializer.Deserialize<FolderCreateInput>(body, s_json)!;
         Assert.True(parsed.IsValid());
         Assert.Null(parsed.ParentFolderId);

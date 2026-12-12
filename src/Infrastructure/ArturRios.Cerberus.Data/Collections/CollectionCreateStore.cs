@@ -18,9 +18,15 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<CollectionCreateDetails>(Error: "authentication_required");
+        }
+
         if (request.Input?.IsValid() != true)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -31,31 +37,51 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
             var owner = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (owner is null || owner.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == owner.PublicId, ct))
-                return new(Error: "not_found");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "not_found");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={owner.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var initial = await SnapshotAsync(db, request, ct);
             var error = StateError(initial);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={owner.Id} AND id=ANY({initial.ProfileIds}) ORDER BY public_id FOR NO KEY UPDATE", ct);
             error = StateError(await SnapshotAsync(db, request, ct));
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={owner.Id} AND id=ANY({initial.CollectionIds}) ORDER BY public_id FOR NO KEY UPDATE", ct);
             error = StateError(await SnapshotAsync(db, request, ct));
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.folder WHERE account_id={owner.Id} AND id=ANY({initial.FolderIds}) ORDER BY public_id FOR UPDATE", ct);
             error = StateError(await SnapshotAsync(db, request, ct));
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE account_id={owner.Id} AND id=ANY({initial.RecordIds}) ORDER BY public_id FOR UPDATE", ct);
             var current = await SnapshotAsync(db, request, ct);
             error = StateError(current);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             if (current.Frozen != initial.Frozen || current.CollectionIds.Except(initial.CollectionIds).Any())
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+            }
 
             var profiles = await db.Profiles.AsNoTracking().Where(x => initial.ProfileIds.Contains(x.Id)).ToListAsync(ct);
             var folders = await db.Folders.AsNoTracking().Where(x => initial.FolderIds.Contains(x.Id)).ToListAsync(ct);
@@ -65,12 +91,20 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
                 .Concat(records.Select(x => new Structural("record", x.Id, x.PublicId, x.Revision, x.ServerSequence, x.EditedAt, x.PurgeAt))).ToArray();
             if (changed.Any(x => !Safe(x.Revision) || !Safe(x.Sequence) || x.EditedAt.Offset != TimeSpan.Zero
                 || x.EditedAt.Ticks < 10 || x.EditedAt.Ticks % 10 != 0 || x.PurgeAt is not null))
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             if (changed.Any(x => x.Revision == ProtocolBinary.MaxInteger) || current.Reserved)
-                return new(Error: "revision_conflict");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+            }
+
             var stable = new Dictionary<(string, long), string>();
             foreach (var item in changed)
+            {
                 stable[(item.Kind, item.Id)] = await StableAsync(db, item, ct);
+            }
 
             var input = request.Input;
             var envelope = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
@@ -98,21 +132,32 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
             if (inserted != 1)
             {
                 var after = await SnapshotAsync(db, request, ct);
-                return new(Error: StateError(after) ?? "revision_conflict");
+                return new VaultResult<CollectionCreateDetails>(Error: StateError(after) ?? "revision_conflict");
             }
             var created = await db.Collections.AsNoTracking().SingleAsync(x => x.PublicId == input.CollectionId, ct);
             if (created.AccountId != owner.Id || created.Revision != 1 || !Safe(created.ServerSequence) || created.KeyEpoch != 1
                 || created.EditedAt != time || created.DeletedAt is not null || created.PurgeAt is not null
                 || created.ConcurrencyStamp != stamp || !created.Envelope.AsSpan().SequenceEqual(envelope))
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
 
             // Separate counted batches expose genuine post-mutation rollback boundaries.
             if (await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.profile_collection(profile_id,collection_id) SELECT id,{created.Id} FROM cerberus.profile WHERE account_id={owner.Id} AND id=ANY({initial.ProfileIds})", ct) != initial.ProfileIds.Length)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_folder(account_id,collection_id,folder_id) SELECT {owner.Id},{created.Id},id FROM cerberus.folder WHERE account_id={owner.Id} AND id=ANY({initial.FolderIds})", ct) != initial.FolderIds.Length)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_record(account_id,collection_id,record_id) SELECT {owner.Id},{created.Id},id FROM cerberus.record WHERE account_id={owner.Id} AND id=ANY({initial.RecordIds})", ct) != initial.RecordIds.Length)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             foreach (var item in changed.OrderBy(x => x.Kind == "profile" ? 0 : x.Kind == "folder" ? 1 : 2).ThenBy(x => x.PublicId))
             {
                 var bumpStamp = Guid.NewGuid();
@@ -124,7 +169,10 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
                     _ => "UPDATE cerberus.record SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={0} WHERE id={1} AND account_id={2} AND revision={3} AND server_sequence={4} AND deleted_at IS NULL AND purge_at IS NULL"
                 };
                 if (await db.Database.ExecuteSqlRawAsync(updateSql, [bumpStamp, item.Id, owner.Id, item.Revision, item.Sequence], ct) != 1)
-                    return new(Error: "revision_conflict");
+                {
+                    return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+                }
+
                 var readSql = item.Kind switch
                 {
                     "profile" => "SELECT revision,server_sequence,concurrency_stamp FROM cerberus.profile WHERE id={0}",
@@ -134,16 +182,18 @@ public sealed class CollectionCreateStore(IDbContextFactory<AppDbContext> factor
                 var metadata = (await db.Database.SqlQueryRaw<Written>(readSql, item.Id).ToListAsync(ct)).Single();
                 if (metadata.Revision != item.Revision + 1 || !Safe(metadata.ServerSequence) || metadata.ServerSequence <= item.Sequence
                     || metadata.ConcurrencyStamp != bumpStamp || await StableAsync(db, item, ct) != stable[(item.Kind, item.Id)])
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+                }
             }
             await tx.CommitAsync(ct);
-            return new(new(created.PublicId, created.Revision, created.ServerSequence, created.EditedAt));
+            return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(created.PublicId, created.Revision, created.ServerSequence, created.EditedAt));
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable"); }
     }
 
     private static bool Safe(long n) => n is > 0 and <= ProtocolBinary.MaxInteger;

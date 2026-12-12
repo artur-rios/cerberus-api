@@ -1,6 +1,7 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -32,7 +33,10 @@ public partial class AccountClosureStoreTests
         var hook = new ClosureBefore(c => c.CommandText.Contains("FROM cerberus.account") && c.CommandText.Contains("FOR UPDATE"), async _ =>
         {
             if (Interlocked.Increment(ref count) == 2)
+            {
                 ready.TrySetResult();
+            }
+
             await release.Task.WaitAsync(ct.Token);
         });
         var store = new AccountClosureStore(new ProfileSetup.Factory(fixture, hook));
@@ -66,24 +70,40 @@ public partial class AccountClosureStoreTests
         var request = Request(s);
         var fresh = RealTime.StaleSoon(60);
         if (change == "freshness")
+        {
             request = request with { AuthenticationIssuedAt = fresh.IssuedAt };
+        }
+
         var pending = new AccountClosureStore(new ProfileSetup.Factory(fixture, hook)).RequestAsync(request, ct.Token);
         try
         {
             await ready.Task.WaitAsync(ct.Token);
             Assert.False(pending.IsCompleted);
             if (change == "revision")
+            {
                 await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET revision=2 WHERE id={s.InternalId}");
+            }
+
             if (change == "freshness")
+            {
                 await RealTime.Past(fresh.StaleAt, ct.Token);
+            }
+
             if (change == "cancel")
+            {
                 ct.Cancel();
+            }
         }
         finally { await tx.CommitAsync(); }
         if (change == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
         else
+        {
             Assert.Equal(change == "revision" ? "revision_conflict" : "fresh_authentication_required", (await pending).Error);
+        }
+
         await using var db = fixture.CreateContext();
         Assert.Equal(AccountState.Active, await db.Accounts.Where(x => x.Id == s.InternalId).Select(x => x.State).SingleAsync());
         Assert.False(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "account-purge/" + s.AccountId));
@@ -100,20 +120,23 @@ public partial class AccountClosureStoreTests
         var grant = await AssociationSetup.Grant(fixture, s, key, recipient, recipientKey, items.Collection);
         await using (var db = fixture.CreateContext())
         {
-            await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, ArturRios.Cerberus.Domain.Resources.CollectionGrantAccess.ReadWrite));
+            await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, Domain.Resources.CollectionGrantAccess.ReadWrite));
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_record(account_id,collection_id,record_id) VALUES({s.InternalId},{items.Collection.Id},{items.Record.Id})");
         }
         // The native recipient wrapper binds access; regenerate it for writable authority.
         var wrapper = key.WrapGrant(s.AccountId, items.Collection.PublicId, grant.PublicId, recipient.Actor, recipientKey.Material.RecipientKey, 1, 1);
         await using (var db = fixture.CreateContext())
+        {
             await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(wrapper, ProtectionFixture.Json)));
+        }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var hook = new ClosureBefore(c => c.CommandText.Contains("SELECT FROM cerberus.record") && c.CommandText.Contains("FOR NO KEY UPDATE"), async _ => { ready.TrySetResult(); await release.Task.WaitAsync(ct.Token); });
         var envelope = ProfileSetup.Envelope();
-        var writer = new ArturRios.Cerberus.Data.Records.RecordUpdateStore(new ProfileSetup.Factory(fixture, hook))
-            .UpdateAsync(new(recipient.Actor, recipient.Verifier, items.Record.PublicId, new(1, envelope, DateTimeOffset.UtcNow)), ct.Token);
+        var writer = new Records.RecordUpdateStore(new ProfileSetup.Factory(fixture, hook))
+            .UpdateAsync(new RecordUpdateRequest(recipient.Actor, recipient.Verifier, items.Record.PublicId, new RecordUpdateInput(1, envelope, DateTimeOffset.UtcNow)), ct.Token);
         await ready.Task.WaitAsync(ct.Token);
         var closing = new AccountClosureStore(fixture).RequestAsync(Request(s), ct.Token);
         try
@@ -128,6 +151,6 @@ public partial class AccountClosureStoreTests
     private sealed class ClosureBefore(Func<DbCommand, bool> match, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (match(c)) await action(c); return result; }
+        { if (match(c)) { await action(c); } return result; }
     }
 }

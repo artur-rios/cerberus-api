@@ -28,11 +28,19 @@ public class GrantSoftwareAccessHandlerTests
     public static IEnumerable<object[]> RequiredMembers()
     {
         foreach (var member in new[] { "grantId", "softwareIdentityId", "expectedRevision", "recipientKey", "targets" })
+        {
             yield return ["body", member];
+        }
+
         foreach (var member in new[] { "crv", "kty", "x", "y" })
+        {
             yield return ["key", member];
+        }
+
         foreach (var member in new[] { "kind", "id", "keyEnvelope" })
+        {
             yield return ["target", member];
+        }
     }
 
     [UnitTheory]
@@ -46,9 +54,15 @@ public class GrantSoftwareAccessHandlerTests
             var value = node[member]?.DeepClone();
             node.Remove(member);
             if (mutation == "case")
+            {
                 node[char.ToUpperInvariant(member[0]) + member[1..]] = value;
+            }
+
             if (mutation == "duplicate")
+            {
                 node[member] = value;
+            }
+
             var json = body.ToJsonString();
             if (mutation == "duplicate")
             {
@@ -80,7 +94,7 @@ public class GrantSoftwareAccessHandlerTests
     [InlineData("grantRevision", "envelope")]
     public void GivenStringOrFractionalNumber_WhenParsing_ThenRejectJson(string member, string path)
     {
-        foreach (var value in new JsonNode[] { JsonValue.Create("1")!, JsonValue.Create(1.5)! })
+        foreach (var value in new JsonNode[] { JsonValue.Create("1"), JsonValue.Create(1.5) })
         {
             var body = Body();
             Node(body, path)[member] = value;
@@ -303,7 +317,10 @@ public class GrantSoftwareAccessHandlerTests
     {
         var command = Command();
         if (mutation is "actor" or "missingAccess" or "input")
+        {
             command.Targets = null!;
+        }
+
         command.SetContext(mutation == "actor" ? Guid.Empty : s_actor, mutation switch
         {
             "actor" or "missingAccess" => null,
@@ -374,7 +391,7 @@ public class GrantSoftwareAccessHandlerTests
             {
                 Assert.True(lookedUp);
                 received = request;
-                return Task.FromResult(new VaultResult<SoftwareGrantDetails>(new(s_grant, revision)));
+                return Task.FromResult(new VaultResult<SoftwareGrantDetails>(new SoftwareGrantDetails(s_grant, revision)));
             });
         var result = await Handler(store.Object, heimdall.Object).HandleAsync(command, cancellation.Token);
         Assert.True(result.Success);
@@ -407,7 +424,7 @@ public class GrantSoftwareAccessHandlerTests
     [InlineData("", "persistence_unavailable", 503)]
     public async Task GivenStoreError_WhenHandling_ThenAllowlistSafeErrorOnly(string error, string expected, int code)
     {
-        var result = await Handler(Store(new(Error: error)).Object).HandleAsync(Command());
+        var result = await Handler(Store(new VaultResult<SoftwareGrantDetails>(Error: error)).Object).HandleAsync(Command());
         Assert.False(result.Success);
         Assert.Null(result.Data);
         Assert.Equal(new[] { expected }, result.Errors);
@@ -429,15 +446,15 @@ public class GrantSoftwareAccessHandlerTests
         SoftwareGrantDetails? details = mutation switch
         {
             "nullData" => null,
-            "wrongGrant" => new(s_target, 1),
-            "zeroGrant" => new(Guid.Empty, 1),
-            "wrongRevision" => new(s_grant, 2),
-            "zeroRevision" => new(s_grant, 0),
-            "negativeRevision" => new(s_grant, -1),
-            "unsafeRevision" => new(s_grant, 9007199254740992),
-            _ => new(s_grant, 1)
+            "wrongGrant" => new SoftwareGrantDetails(s_target, 1),
+            "zeroGrant" => new SoftwareGrantDetails(Guid.Empty, 1),
+            "wrongRevision" => new SoftwareGrantDetails(s_grant, 2),
+            "zeroRevision" => new SoftwareGrantDetails(s_grant, 0),
+            "negativeRevision" => new SoftwareGrantDetails(s_grant, -1),
+            "unsafeRevision" => new SoftwareGrantDetails(s_grant, 9007199254740992),
+            _ => new SoftwareGrantDetails(s_grant, 1)
         };
-        var store = Store(mutation == "nullResult" ? null! : new(details,
+        var store = Store(mutation == "nullResult" ? null! : new VaultResult<SoftwareGrantDetails>(details,
             mutation == "errorWithData" ? "not_found" : null));
         var result = await Handler(store.Object).HandleAsync(Command());
         Assert.False(result.Success);
@@ -461,8 +478,10 @@ public class GrantSoftwareAccessHandlerTests
             command.SetContext(Guid.Empty, null);
         }
         else if (origin == "heimdall")
+        {
             heimdall.Setup(x => x.VerifyApplicationAsync(s_identity, cancellation.Token))
                 .ThrowsAsync(new OperationCanceledException(cancellation.Token));
+        }
         else
         {
             heimdall.Setup(x => x.VerifyApplicationAsync(s_identity, cancellation.Token)).ReturnsAsync(HeimdallApplicationStatus.Active);
@@ -500,8 +519,8 @@ public class GrantSoftwareAccessHandlerTests
             GrantId = s_grant,
             SoftwareIdentityId = s_identity,
             ExpectedRevision = expected,
-            RecipientKey = new(key.Crv, key.Kty, key.X, key.Y),
-            Targets = [new("record", s_target, fixture.Wrap(s_actor, "record", s_target, s_identity, revision: revision) with { GrantId = s_grant })]
+            RecipientKey = new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y),
+            Targets = [new SoftwareGrantTargetInput("record", s_target, fixture.Wrap(s_actor, "record", s_target, s_identity, revision: revision) with { GrantId = s_grant })]
         };
         command.SetContext(s_actor, Handle);
         return command;

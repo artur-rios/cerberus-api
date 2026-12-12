@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Accounts.Export;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +32,7 @@ public partial class AccountExportStoreTests
         // Then:59seconds and current second pass;60seconds/future fail. No native changes.
         Assert.True(clock.Used);
         if (allowed)
-        { Assert.Null(result.Error); await using var lease = Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); var count = 0; await foreach (var entry in lease.ReadAsync(default)) count++; Assert.True(count >= 6); }
+        { Assert.Null(result.Error); await using var lease = Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); var count = 0; await foreach (var _ in lease.ReadAsync(default)) { count++; } Assert.True(count >= 6); }
         else
         { Assert.Equal("fresh_authentication_required", result.Error); Assert.Null(result.Lease); }
         Assert.Equal(before, await Snapshot(w));
@@ -47,10 +48,16 @@ public partial class AccountExportStoreTests
         Assert.True(await first.MoveNextAsync());
         // When/Then: a second consumer cannot duplicate bytes or dispose the active owner's stream.
         await using (var second = lease.ReadAsync(default).GetAsyncEnumerator())
+        {
             await Assert.ThrowsAsync<AccountExportException>(() => second.MoveNextAsync().AsTask());
+        }
+
         var count = 1;
         while (await first.MoveNextAsync())
+        {
             count++;
+        }
+
         Assert.True(count >= 6);
         await using var afterEof = lease.ReadAsync(default).GetAsyncEnumerator();
         await Assert.ThrowsAsync<AccountExportException>(() => afterEof.MoveNextAsync().AsTask());
@@ -77,7 +84,15 @@ public partial class AccountExportStoreTests
             Assert.Null(result.Lease);
             Assert.Equal(winner, await Snapshot(w));
         }
-        finally { gate.Release.TrySetResult(); var result = await pending; if (result.Lease is not null) await result.Lease.DisposeAsync(); }
+        finally
+        {
+            gate.Release.TrySetResult();
+            var result = await pending;
+            if (result.Lease is not null)
+            {
+                await result.Lease.DisposeAsync();
+            }
+        }
     }
 
     [FunctionalTheory]
@@ -95,11 +110,14 @@ public partial class AccountExportStoreTests
         await using var lease = await Open(w);
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         for (var i = 0; i < 32; i++)
+        {
             Assert.True(await reader.MoveNextAsync());
+        }
+
         await ChangeAuthority(w, change);
         var winner = await Snapshot(w);
         // When/Then: a separate READ COMMITTED fence sees the change despite the old cursor snapshot.
-        var failure = await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { }; });
+        var failure = await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { } });
         Assert.Equal(error, failure.Error);
         Assert.Equal(winner, await Snapshot(w));
     }
@@ -113,14 +131,20 @@ public partial class AccountExportStoreTests
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         var seen = new HashSet<Guid>();
         for (var i = 0; i < 32; i++)
-        { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRecord r) seen.Add(r.ResourceId); }
+        {
+            Assert.True(await reader.MoveNextAsync());
+            if (reader.Current is AccountExportRecord r)
+            {
+                seen.Add(r.ResourceId);
+            }
+        }
         await using var db = fixture.CreateContext();
         var target = await db.Records.Where(x => x.AccountId == w.Owner.InternalId && !seen.Contains(x.PublicId)).Select(x => x.PublicId).FirstAsync();
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = target, DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = target, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         var winner = await Snapshot(w);
         // When/Then: old cursor contents cannot bypass fresh permanent intent.
-        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportRecord r) Assert.NotEqual(target, r.ResourceId); } });
+        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportRecord r) { Assert.NotEqual(target, r.ResourceId); } } });
         Assert.Equal(winner, await Snapshot(w));
     }
 
@@ -133,7 +157,13 @@ public partial class AccountExportStoreTests
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         var seen = new HashSet<Guid>();
         for (var i = 0; i < 32; i++)
-        { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRecord r) seen.Add(r.ResourceId); }
+        {
+            Assert.True(await reader.MoveNextAsync());
+            if (reader.Current is AccountExportRecord r)
+            {
+                seen.Add(r.ResourceId);
+            }
+        }
         await using var db = fixture.CreateContext();
         var target = await db.Records.AsNoTracking().FirstAsync(x => x.AccountId == w.Owner.InternalId && !seen.Contains(x.PublicId));
         byte[] replacement = [17, 19, 23];
@@ -144,8 +174,12 @@ public partial class AccountExportStoreTests
         var winner = await Snapshot(w);
         AccountExportRecord? archived = null;
         while (await reader.MoveNextAsync())
+        {
             if (reader.Current is AccountExportRecord r && r.ResourceId == target.PublicId)
+            {
                 archived = r;
+            }
+        }
         // Then: no writer lock was retained, and newer ciphertext is never mixed into the package.
         Assert.NotNull(archived);
         Assert.Equal(1, archived.Revision);
@@ -186,11 +220,32 @@ public partial class AccountExportStoreTests
         var total = 0;
         var operationsRead = 0;
         for (var i = 0; i < 32; i++)
-        { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRecord) total++; if (reader.Current is AccountExportTrashOperation) operationsRead++; }
+        {
+            Assert.True(await reader.MoveNextAsync());
+            if (reader.Current is AccountExportRecord)
+            {
+                total++;
+            }
+
+            if (reader.Current is AccountExportTrashOperation)
+            {
+                operationsRead++;
+            }
+        }
         // When: later FETCH statements run strictly after the original deadline.
         await RealTime.Past(deadline);
         while (await reader.MoveNextAsync())
-        { if (reader.Current is AccountExportRecord) total++; if (reader.Current is AccountExportTrashOperation) operationsRead++; }
+        {
+            if (reader.Current is AccountExportRecord)
+            {
+                total++;
+            }
+
+            if (reader.Current is AccountExportTrashOperation)
+            {
+                operationsRead++;
+            }
+        }
         // Then: this package has all97 records; a newly captured package omits them.
         Assert.Equal(97, total);
         Assert.Equal(97, operationsRead);
@@ -211,7 +266,7 @@ public partial class AccountExportStoreTests
         var lease = await Open(w, Factory(tag: tag));
         Assert.Equal(1, await ActiveTransactions(tag));
         if (enumerate)
-        { await using (var reader = lease.ReadAsync(default).GetAsyncEnumerator()) Assert.True(await reader.MoveNextAsync()); Assert.Equal(0, await ActiveTransactions(tag)); }
+        { await using (var reader = lease.ReadAsync(default).GetAsyncEnumerator()) { Assert.True(await reader.MoveNextAsync()); } Assert.Equal(0, await ActiveTransactions(tag)); }
         await lease.DisposeAsync();
         // Then: backend resources are gone and vault/auth state is unchanged.
         Assert.Equal(0, await ActiveTransactions(tag));
@@ -230,7 +285,10 @@ public partial class AccountExportStoreTests
         using var ct = new CancellationTokenSource();
         await using var reader = lease.ReadAsync(ct.Token).GetAsyncEnumerator();
         for (var i = 0; i < 32; i++)
+        {
             Assert.True(await reader.MoveNextAsync());
+        }
+
         var pending = reader.MoveNextAsync().AsTask();
         await RequireBoundary(gate.Reached.Task, pending);
         // When/Then: cancellation tears down transaction/connection without a success EOF.
@@ -266,7 +324,7 @@ public partial class AccountExportStoreTests
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(s => s.Revoked, true));
                 break;
             case "terminal":
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
                 await db.SaveChangesAsync();
                 break;
         }

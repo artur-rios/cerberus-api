@@ -13,7 +13,7 @@ public sealed class TransactionContextFactory : IDbContextFactory<AppDbContext>
     private readonly DbTransaction _transaction;
     public TransactionContextFactory(IDbContextFactory<AppDbContext> contexts, AppDbContext db)
     {
-        this._contexts = contexts;
+        _contexts = contexts;
         _connection = db.Database.GetDbConnection();
         _transaction = (db.Database.CurrentTransaction ?? throw new InvalidOperationException("An external transaction is required.")).GetDbTransaction();
     }

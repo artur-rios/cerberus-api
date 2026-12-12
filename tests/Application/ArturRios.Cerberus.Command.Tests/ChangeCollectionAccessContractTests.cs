@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using ArturRios.Cerberus.Command.Collections;
 using ArturRios.Cerberus.Domain.Collections;
-using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi;
 

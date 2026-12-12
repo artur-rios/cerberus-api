@@ -70,7 +70,7 @@ public class RevokeSoftwareAccessHandlerTests
         {
             received = request;
             receivedToken = token;
-            return Task.FromResult(new VaultResult<SoftwareGrantRevocationDetails>(new(s_grant, revision)));
+            return Task.FromResult(new VaultResult<SoftwareGrantRevocationDetails>(new SoftwareGrantRevocationDetails(s_grant, revision)));
         });
         var result = await Handler(store).HandleAsync(Command(expected), cancellation.Token);
         Assert.True(result.Success);
@@ -102,7 +102,7 @@ public class RevokeSoftwareAccessHandlerTests
     [InlineData("software_access_revoked", "persistence_unavailable", 503)]
     [InlineData("", "persistence_unavailable", 503)]
     public async Task GivenStoreError_WhenHandling_ThenExposeOnlyAllowlistedFailures(string error, string expected, int status) =>
-        AssertFailure(await Handler(ReturningStore(new(Error: error))).HandleAsync(Command()), expected, status);
+        AssertFailure(await Handler(ReturningStore(new VaultResult<SoftwareGrantRevocationDetails>(Error: error))).HandleAsync(Command()), expected, status);
 
     [UnitTheory]
     [InlineData("not_found")]
@@ -115,7 +115,7 @@ public class RevokeSoftwareAccessHandlerTests
     [InlineData("vault_access_required")]
     [InlineData("")]
     public async Task GivenStoreErrorWithData_WhenHandling_ThenFailClosed(string error) =>
-        AssertFailure(await Handler(ReturningStore(new(new(s_grant, 2), error))).HandleAsync(Command()), "persistence_unavailable", 503);
+        AssertFailure(await Handler(ReturningStore(new VaultResult<SoftwareGrantRevocationDetails>(new SoftwareGrantRevocationDetails(s_grant, 2), error))).HandleAsync(Command()), "persistence_unavailable", 503);
 
     // Acknowledging malformed or unadvanced store evidence would falsely report revocation.
     [UnitTheory]
@@ -145,7 +145,7 @@ public class RevokeSoftwareAccessHandlerTests
             "overflowRevision" => details with { Revision = long.MaxValue },
             _ => details
         };
-        AssertFailure(await Handler(ReturningStore(kind == "nullResult" ? null! : new(details))).HandleAsync(Command()), "persistence_unavailable", 503);
+        AssertFailure(await Handler(ReturningStore(kind == "nullResult" ? null! : new VaultResult<SoftwareGrantRevocationDetails>(details))).HandleAsync(Command()), "persistence_unavailable", 503);
     }
 
     [UnitFact]
@@ -180,7 +180,7 @@ public class RevokeSoftwareAccessHandlerTests
     private static RevokeSoftwareAccessHandler Handler(ISoftwareGrantRevocationStore store) => new(new RevokeSoftwareAccessValidator(), store);
     private static Store ReturningStore(VaultResult<SoftwareGrantRevocationDetails> result) => new((_, _) => Task.FromResult(result));
     private static Store RejectingStore() => new((_, _) => throw new InvalidOperationException("Rejected input reached persistence"));
-    private static void AssertFailure(ArturRios.Output.DataOutput<RevokeSoftwareAccessOutput?> result, string error, int status)
+    private static void AssertFailure(Output.DataOutput<RevokeSoftwareAccessOutput?> result, string error, int status)
     {
         Assert.False(result.Success);
         Assert.Null(result.Data);

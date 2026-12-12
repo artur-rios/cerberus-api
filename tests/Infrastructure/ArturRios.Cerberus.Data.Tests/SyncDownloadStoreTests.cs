@@ -7,6 +7,7 @@ using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Sync;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Folders;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Records;
@@ -57,27 +58,39 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         Assert.Equal(2, first.Page!.Items.Count);
         await using var db = fixture.CreateContext();
         if (change == "updated")
+        {
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.record SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence') WHERE id={s.Record}");
+        }
+
         if (change == "trashed")
+        {
             await db.Records.Where(x => x.Id == s.Record).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (change is "deleted" or "typedCollision")
         {
             db.TerminalErasures.Add(new TerminalErasure { ResourceKind = change == "deleted" ? "record" : "folder", ResourceId = s.RecordPublicId, DeletedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
             if (change == "deleted")
+            {
                 await db.Records.Where(x => x.Id == s.Record).ExecuteDeleteAsync();
+            }
         }
         var result = await store.DownloadAsync(s.Request with { Checkpoint = first.Page.Checkpoint }, default);
         Assert.Null(result.Error);
         if (change == "typedCollision")
+        {
             Assert.Empty(result.Page!.Items);
+        }
         else
         {
             var item = Assert.Single(result.Page!.Items, x => x.ResourceKind == "record");
             Assert.Equal(s.RecordPublicId, item.ResourceId);
             Assert.Equal(change == "updated" ? "upsert" : change == "trashed" ? "removed" : "permanently-deleted", item.EventType);
             if (change == "updated")
+            {
                 Assert.Equal(2, Assert.IsType<SyncRecordData>(item.Data).Revision);
+            }
             else
             { Assert.Null(item.Data); Assert.Equal(change == "deleted", item.DeletedAt is not null); Assert.Equal(item, result.Page.Items[0]); }
         }
@@ -203,21 +216,42 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         await using var db = fixture.CreateContext();
         var request = s.Request;
         if (state == "identity")
+        {
             request = request with { Actor = Guid.NewGuid() };
+        }
+
         if (state == "closing")
+        {
             await db.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+        }
+
         if (state == "erased")
         { db.TerminalErasures.Add(new TerminalErasure { ResourceId = await db.Accounts.Where(x => x.Id == s.Owner).Select(x => x.PublicId).SingleAsync(), ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (state == "accountwide")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == request.AccessVerifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, (long?)null));
+        }
+
         if (state == "expired")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == request.AccessVerifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+        }
+
         if (state == "revoked")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == request.AccessVerifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (state == "policy")
+        {
             await db.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, 2));
+        }
+
         if (state == "profile")
+        {
             await db.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         var result = await new SyncDownloadStore(fixture, s_options).DownloadAsync(request, default);
         Assert.Equal(error, result.Error);
         Assert.Null(result.Page);
@@ -243,7 +277,10 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var resources = await AssociationSetup.Items(fixture, owner);
         var writeCollection = route == "alternate" ? (await AssociationSetup.Items(fixture, owner)).Collection : resources.Collection;
         if (route != "direct")
+        {
             await AssociationSetup.Grant(fixture, owner, ownerKeys, reader, readerKeys, resources.Collection);
+        }
+
         await AssociationSetup.Grant(fixture, owner, ownerKeys, writer, writerKeys, writeCollection, CollectionGrantAccess.ReadWrite);
         await using var db = fixture.CreateContext();
         var records = Enumerable.Range(0, 101).Select(_ => new VaultRecord
@@ -255,16 +292,25 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         }).ToArray();
         var folders = records.Select(r => new VaultFolder { PublicId = r.PublicId, AccountId = r.AccountId, Envelope = r.Envelope, EditedAt = r.EditedAt }).ToArray();
         if (kind == "record")
+        {
             db.Records.AddRange(records);
+        }
         else
+        {
             db.Folders.AddRange(folders);
+        }
+
         await db.SaveChangesAsync();
         foreach (var collection in new[] { resources.Collection, writeCollection }.DistinctBy(x => x.Id))
         {
             if (kind == "record")
+            {
                 db.CollectionRecords.AddRange(records.Select(r => new CollectionRecord { AccountId = owner.InternalId, CollectionId = collection.Id, RecordId = r.Id }));
+            }
             else
+            {
                 db.CollectionFolders.AddRange(folders.Select(f => new CollectionFolder { AccountId = owner.InternalId, CollectionId = collection.Id, FolderId = f.Id }));
+            }
         }
         await db.SaveChangesAsync();
         var input = ProfileSetup.Input(reader, route == "direct" ? ownerKeys : readerKeys, scopedKeys) with
@@ -273,10 +319,10 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             RecordIds = route == "direct" && kind == "record" ? [.. records.Select(r => r.PublicId)] : [],
             FolderIds = route == "direct" && kind == "folder" ? [.. folders.Select(f => f.PublicId)] : []
         };
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(reader.Actor, reader.Verifier, input), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(reader.Actor, reader.Verifier, input), default)).Error);
         var profile = await db.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = reader.InternalId,
             ProfileId = profile.Id,
@@ -303,9 +349,9 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         {
             var contexts = new ProfileSetup.Factory(fixture, writerBarrier);
             if (kind == "record")
-            { var r = await new RecordUpdateStore(contexts).UpdateAsync(new(writer.Actor, writer.Verifier, target.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default); Assert.Null(r.Error); Assert.Equal(2, r.Data!.Revision); }
+            { var r = await new RecordUpdateStore(contexts).UpdateAsync(new RecordUpdateRequest(writer.Actor, writer.Verifier, target.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default); Assert.Null(r.Error); Assert.Equal(2, r.Data!.Revision); }
             else
-            { var f = await new FolderUpdateStore(contexts).UpdateAsync(new(writer.Actor, writer.Verifier, target.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default); Assert.Null(f.Error); Assert.Equal(2, f.Data!.Revision); }
+            { var f = await new FolderUpdateStore(contexts).UpdateAsync(new FolderUpdateRequest(writer.Actor, writer.Verifier, target.PublicId, new FolderUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default); Assert.Null(f.Error); Assert.Equal(2, f.Data!.Revision); }
         }
         var barrier = new BeforeSecondInventoryPage(kind, async () =>
         {
@@ -317,7 +363,10 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             while (!editing.IsCompleted)
             {
                 if (await db.Database.SqlQuery<bool>($"SELECT cardinality(pg_blocking_pids({writerBarrier.Pid}))>0 AS \"Value\"").SingleAsync(timeout.Token))
+                {
                     break;
+                }
+
                 await Task.Delay(10, timeout.Token);
             }
         });
@@ -413,17 +462,35 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         {
             await signal.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (kind == "policy")
+            {
                 await writer.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, 2));
+            }
+
             if (kind == "generation")
+            {
                 await writer.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.RevocationGeneration, 2));
+            }
+
             if (kind == "closing")
+            {
                 await writer.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "session")
+            {
                 await writer.VaultAccessSessions.Where(x => x.HandleVerifier == s.Request.AccessVerifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+            }
+
             if (kind == "profile")
+            {
                 await writer.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "revision")
+            {
                 await writer.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.Revision, 2));
+            }
+
             await tx.CommitAsync();
             var result = await downloading.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(error, result.Error);
@@ -482,7 +549,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         };
         db.Collections.Add(c);
         await db.SaveChangesAsync();
-        db.ProfileCollections.Add(new() { ProfileId = s.Profile, CollectionId = c.Id });
+        db.ProfileCollections.Add(new ProfileCollection { ProfileId = s.Profile, CollectionId = c.Id });
         await db.SaveChangesAsync();
     }
     private sealed class BothBeforeCollections : DbCommandInterceptor
@@ -494,7 +561,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             if (command.CommandText.Contains("FROM cerberus.collection c JOIN cerberus.account owner", StringComparison.Ordinal))
-            { if (Interlocked.Increment(ref _arrivals) == 2) _both.TrySetResult(); await _both.Task.WaitAsync(cancellationToken); }
+            { if (Interlocked.Increment(ref _arrivals) == 2) { _both.TrySetResult(); } await _both.Task.WaitAsync(cancellationToken); }
             return result;
         }
     }
@@ -507,7 +574,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var first = await store.DownloadAsync(s.Request, default);
         Assert.Null(first.Error);
         await using var db = fixture.CreateContext();
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = Guid.NewGuid(), DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = Guid.NewGuid(), DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         var result = await store.DownloadAsync(s.Request with { Checkpoint = first.Page!.Checkpoint }, default);
         Assert.Null(result.Error);
@@ -531,11 +598,20 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         if (kind == "future")
         { stream.CreatedAt = DateTimeOffset.UtcNow.AddDays(1); stream.ExpiresAt = stream.CreatedAt.AddDays(2); }
         if (kind == "stamp")
+        {
             stream.VisibilityStamp = [1];
+        }
+
         if (kind == "complete")
+        {
             stream.WindowComplete = false;
+        }
+
         if (kind == "terminalVisible")
+        {
             await db.SyncInventories.Where(x => x.StreamId == stream.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Terminal, true));
+        }
+
         await db.SaveChangesAsync();
         var before = await SyncState(s.Owner);
         var result = await store.DownloadAsync(s.Request with { Checkpoint = cp }, default);
@@ -553,7 +629,9 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         using var ct = new CancellationTokenSource();
         var store = new SyncDownloadStore(new ProfileSetup.Factory(fixture, new AfterDescriptors(ct, cancelled)), s_options);
         if (cancelled)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.DownloadAsync(s.Request, ct.Token));
+        }
         else
         { var failed = await store.DownloadAsync(s.Request, ct.Token); Assert.Equal("persistence_unavailable", failed.Error); Assert.Null(failed.Page); }
         await using var db = fixture.CreateContext();
@@ -594,14 +672,14 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var items = await AssociationSetup.Items(fixture, owner);
         var grant = await AssociationSetup.Grant(fixture, owner, ownerKeys, reader, readerKeys, items.Collection);
         await using var db = fixture.CreateContext();
-        db.CollectionRecords.Add(new() { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
-        db.CollectionFolders.Add(new() { AccountId = owner.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+        db.CollectionFolders.Add(new CollectionFolder { AccountId = owner.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
         await db.SaveChangesAsync();
         var input = ProfileSetup.Input(reader, readerKeys, scoped) with { CollectionIds = [items.Collection.PublicId] };
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(reader.Actor, reader.Verifier, input), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(reader.Actor, reader.Verifier, input), default)).Error);
         var profile = await db.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = reader.InternalId,
             ProfileId = profile.Id,
@@ -620,17 +698,32 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         Assert.IsType<SyncGrantData>(Assert.Single(first.Page.Items, x => x.ResourceKind == "grant").Data);
         Assert.IsType<SyncFolderData>(Assert.Single(first.Page.Items, x => x.ResourceKind == "folder").Data);
         if (change == "grant")
+        {
             await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+        }
+
         if (change == "member")
+        {
             await db.CollectionRecords.Where(x => x.CollectionId == items.Collection.Id).ExecuteDeleteAsync();
+        }
+
         if (change == "collection")
+        {
             await db.Collections.Where(x => x.Id == items.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (change == "owner")
+        {
             await db.Accounts.Where(x => x.Id == owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+        }
+
         if (change == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = items.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = items.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (change == "corruptGrant")
+        {
             await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "invalid"u8.ToArray()));
+        }
+
         var before = await SyncState(reader.InternalId);
         var result = await store.DownloadAsync(request with { Checkpoint = first.Page.Checkpoint }, default);
         if (change == "corruptGrant")
@@ -667,7 +760,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var previous = await db.Database.SqlQuery<long>($"SELECT nextval('cerberus.server_sequence') AS \"Value\"").SingleAsync();
         try
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{ArturRios.Cerberus.Domain.Protection.ProtocolBinary.MaxInteger},true)");
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{Domain.Protection.ProtocolBinary.MaxInteger},true)");
             var result = await new SyncDownloadStore(fixture, s_options).DownloadAsync(s.Request, default);
             Assert.Equal("revision_conflict", result.Error);
             Assert.Null(result.Page);
@@ -700,7 +793,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        { if (command.CommandText.Contains("ORDER BY public_id FOR SHARE", StringComparison.Ordinal)) Reached.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("ORDER BY public_id FOR SHARE", StringComparison.Ordinal)) { Reached.TrySetResult(); } return ValueTask.FromResult(result); }
     }
     private sealed class AfterDescriptors(CancellationTokenSource source, bool cancel) : DbCommandInterceptor
     {
@@ -721,8 +814,13 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         {
             if (command.CommandText.Contains("relevant_grants AS", StringComparison.Ordinal)
                 && command.CommandText.Contains("jsonb_build_object('" + kind + "Id'", StringComparison.Ordinal))
+            {
                 if (++Pages == 2)
+                {
                     await edit();
+                }
+            }
+
             return result;
         }
     }
@@ -781,7 +879,7 @@ public class SyncDownloadStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             RevocationGeneration = 1
         });
         await db.SaveChangesAsync();
-        return new(a.Id, p.Id, id, r?.Id ?? 0, r?.PublicId ?? Guid.Empty, new(actor, verifier, 10));
+        return new State(a.Id, p.Id, id, r?.Id ?? 0, r?.PublicId ?? Guid.Empty, new SyncDownloadRequest(actor, verifier, 10));
     }
     private sealed record State(long Owner, long Profile, Guid ProfilePublicId, long Record, Guid RecordPublicId, SyncDownloadRequest Request);
 }

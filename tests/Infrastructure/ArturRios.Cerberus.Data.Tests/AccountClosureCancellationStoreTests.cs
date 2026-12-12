@@ -1,5 +1,6 @@
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
@@ -54,9 +55,12 @@ public partial class AccountClosureCancellationStoreTests(PostgresFixture fixtur
         await Close(s);
         await using var db = fixture.CreateContext();
         if (kind == "expired")
+        {
             await Expire(db, s);
+        }
+
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(db, s);
         var request = Request(s);
         request = kind switch
@@ -82,24 +86,33 @@ public partial class AccountClosureCancellationStoreTests(PostgresFixture fixtur
         using var key = new ProtectionFixture();
         var s = await Setup(key);
         if (kind != "active")
+        {
             await Close(s);
+        }
+
         await using var db = fixture.CreateContext();
         if (kind == "expired")
+        {
             await Expire(db, s);
+        }
+
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(db, s);
-        var result = await new AccountClosureRecoveryStore(fixture).ReadAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default);
+        var result = await new AccountClosureRecoveryStore(fixture).ReadAsync(new AccountClosureRecoveryRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default);
         Assert.Equal(error, result.Error);
         if (error is null)
         { Assert.True(result.Details!.IsValid()); Assert.Equal(s.AccountId, result.Details.AccountId); Assert.Equal(2, result.Details.Revision); }
         else
+        {
             Assert.Null(result.Details);
+        }
+
         Assert.Equal(before, await Snapshot(db, s));
     }
     private Task<ProfileSetup.State> Setup(ProtectionFixture key) => ProfileSetup.Create(fixture, key);
     private async Task<AccountClosureDetails> Close(ProfileSetup.State s)
-    { var r = await new AccountClosureStore(fixture).RequestAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default); Assert.Null(r.Error); return r.Details!; }
+    { var r = await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default); Assert.Null(r.Error); return r.Details!; }
     private static AccountClosureCancellationRequest Request(ProfileSetup.State s) => new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2);
     private static async Task Expire(AppDbContext db, ProfileSetup.State s)
     {

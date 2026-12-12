@@ -37,7 +37,10 @@ public class HeimdallTokenValidatorTests
             ["scopeId"] = mutation == "scope" ? Guid.NewGuid().ToString() : options.HeimdallScopeId.ToString()
         };
         if (mutation == "challenge")
+        {
             claims["mfaPending"] = "true";
+        }
+
         var token = new JwtHandler().CreateToken(new JwtConfiguration(60,
             mutation == "issuer" ? "wrong-issuer" : options.AuthIssuer!,
             mutation == "audience" ? "wrong-audience" : options.AuthAudience!,

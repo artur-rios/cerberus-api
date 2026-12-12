@@ -115,35 +115,77 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var key = g.KeyEnvelope;
         var old = JsonSerializer.Deserialize<RecipientEnvelope>(s.Grants[0].RecipientKeyEnvelope, ProtectionFixture.Json)!;
         if (kind.StartsWith("missing") && kind != "missingGrant")
+        {
             replacements.RemoveAt(replacements.FindIndex(x => x.ResourceKind == kind[7..].ToLowerInvariant()));
+        }
+
         if (kind == "extraResource")
+        {
             replacements.Add(item with { ResourceId = Guid.NewGuid() });
+        }
+
         if (kind == "duplicateResource")
+        {
             replacements.Add(item);
+        }
+
         if (kind == "foreignResource")
+        {
             replacements[index] = item with { ResourceId = s.Foreign.Record.PublicId };
+        }
+
         if (kind == "staleResource")
+        {
             replacements[index] = item with { ExpectedRevision = 2 };
+        }
+
         if (kind is "accountSalt" or "accountNonce")
         { var previous = JsonSerializer.Deserialize<EncryptedEnvelope>(s.Owner.AccountEnvelope, ProtectionFixture.Json)!; replacements[0] = replacements[0] with { Envelope = kind == "accountSalt" ? replacements[0].Envelope with { KeySalt = previous.KeySalt } : replacements[0].Envelope with { Nonce = previous.Nonce } }; }
         if (kind == "epoch")
+        {
             replacements[index] = item with { Envelope = item.Envelope with { KeyEpoch = 3 } };
+        }
+
         if (kind == "salt")
+        {
             replacements[index] = item with { Envelope = item.Envelope with { KeySalt = JsonSerializer.Deserialize<EncryptedEnvelope>(first.Record.Envelope, ProtectionFixture.Json)!.KeySalt } };
+        }
+
         if (kind == "nonce")
+        {
             replacements[index] = item with { Envelope = item.Envelope with { Nonce = JsonSerializer.Deserialize<EncryptedEnvelope>(first.Record.Envelope, ProtectionFixture.Json)!.Nonce } };
+        }
+
         if (kind == "missingGrant")
+        {
             grants.RemoveAt(0);
+        }
+
         if (kind == "extraGrant")
+        {
             grants.Add(g with { GrantId = Guid.NewGuid() });
+        }
+
         if (kind == "duplicateGrant")
+        {
             grants.Add(g);
+        }
+
         if (kind == "receivedGrant")
+        {
             grants[0] = g with { GrantId = s.Received.PublicId };
+        }
+
         if (kind == "revokedGrant")
+        {
             grants[0] = g with { GrantId = s.Revoked.PublicId };
+        }
+
         if (kind == "staleGrant")
+        {
             grants[0] = g with { ExpectedRevision = 2 };
+        }
+
         key = kind switch
         {
             "grantEpoch" => key with { KeyEpoch = 3 },
@@ -158,33 +200,71 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
             _ => key
         };
         if (kind is "grantCiphertextReuse" or "grantEncReuse")
+        {
             key = owner.SignGrant(key, s.Owner.AccountId, first.Collection.PublicId);
+        }
+
         if (kind.StartsWith("grant"))
+        {
             grants[0] = g with { KeyEnvelope = key };
+        }
+
         await using (var db = fixture.CreateContext())
         {
             if (kind == "corruptRecord")
+            {
                 await db.Records.Where(x => x.Id == first.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, [1]));
+            }
+
             if (kind == "corruptFolder")
+            {
                 await db.Folders.Where(x => x.Id == first.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, [1]));
+            }
+
             if (kind == "corruptCollection")
+            {
                 await db.Collections.Where(x => x.Id == first.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, [1]));
+            }
+
             if (kind == "collectionEpoch")
+            {
                 await db.Collections.Where(x => x.Id == first.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyEpoch, 2));
+            }
+
             if (kind == "corruptGrant")
+            {
                 await db.CollectionGrants.Where(x => x.Id == s.Grants[0].Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, [1]));
+            }
+
             if (kind == "corruptRecipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.Recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
+            }
+
             if (kind is "zeroResourceRevision" or "exhaustedResource")
+            {
                 await db.Records.Where(x => x.Id == first.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, kind == "zeroResourceRevision" ? 0 : ProtocolBinary.MaxInteger));
+            }
+
             if (kind == "resourceAheadSequence")
+            {
                 await db.Records.Where(x => x.Id == first.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, ProtocolBinary.MaxInteger - 1));
+            }
+
             if (kind == "profileAheadSequence")
+            {
                 await db.Profiles.Where(x => x.PublicId == s.Profile.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, ProtocolBinary.MaxInteger - 1));
+            }
+
             if (kind == "zeroResourceSequence")
+            {
                 await db.Records.Where(x => x.Id == first.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, 0));
+            }
+
             if (kind == "exhaustedGrant")
+            {
                 await db.CollectionGrants.Where(x => x.Id == s.Grants[0].Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, ProtocolBinary.MaxInteger));
+            }
         }
         c = c with { ContentReplacements = [.. replacements], GrantReplacements = [.. grants] };
         var request = await Request(s, owner, c);
@@ -204,7 +284,7 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var others = await ForeignAndRevoked(s);
         await using var db = fixture.CreateContext();
         var grants = JsonSerializer.Serialize(await db.CollectionGrants.AsNoTracking().Where(x => s.Grants.Select(g => g.Id).Contains(x.Id)).OrderBy(x => x.Id).ToArrayAsync());
-        var request = await Request(s, owner, new(s.Owner.AccountId, 1, 1, "rewrap", owner.Rewrap(), []));
+        var request = await Request(s, owner, new ProtectionChange(s.Owner.AccountId, 1, 1, "rewrap", owner.Rewrap(), []));
         Assert.Null((await Store().ChangeAsync(request, default)).Error);
         Assert.Equal(rows, JsonSerializer.Serialize(await ResourceRows(s)));
         Assert.Equal(others, await ForeignAndRevoked(s));
@@ -252,13 +332,21 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var request = await Request(s, owner, Change(s, owner, recipient, scoped));
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (kind == "collection")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection WHERE id={s.Items[0].Collection.Id} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection_grant WHERE id={s.Grants[0].Id} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var before = await Snapshot(s);
         var pending = new VaultProtectionChangeStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).ChangeAsync(request, default);
@@ -301,7 +389,7 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var items = new[] { await AssociationSetup.Items(fixture, state, Guid.NewGuid()), await AssociationSetup.Items(fixture, state, Guid.NewGuid()) };
         var foreign = await AssociationSetup.Items(fixture, other);
         var profile = ProfileSetup.Input(state, owner, scoped, "PerProfile");
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(state.Actor, state.Verifier, profile), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, profile), default)).Error);
         var grants = new[] { await AssociationSetup.Grant(fixture, state, owner, other, recipient, items[0].Collection), await AssociationSetup.Grant(fixture, state, owner, other, recipient, items[1].Collection, CollectionGrantAccess.ReadWrite) };
         var revoked = await AssociationSetup.Grant(fixture, state, owner, removed, recipient, items[0].Collection);
         var received = await AssociationSetup.Grant(fixture, other, recipient, state, owner, foreign.Collection);
@@ -311,17 +399,17 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         await db.Folders.Where(x => x.Id == items[1].Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, deleted).SetProperty(v => v.PurgeAt, deleted.AddDays(30)));
         await db.Collections.Where(x => x.Id == items[1].Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, deleted).SetProperty(v => v.PurgeAt, deleted.AddDays(30)));
         await db.CollectionGrants.Where(x => x.Id == revoked.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked));
-        return new(state, other, items, foreign, profile, grants, revoked, received);
+        return new Scenario(state, other, items, foreign, profile, grants, revoked, received);
     }
     private static ProtectionChange Change(Scenario s, ProtectionFixture owner, ProtectionFixture recipient, ProtectionFixture scoped)
     {
         var content = new List<ContentReplacement> { new("account", s.Owner.AccountId, 1, ProfileSetup.Envelope(2)), new("profile", s.Profile.ProfileId, 1, ProfileSetup.Envelope(2), s.Profile.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.Owner.AccountId, "profile", s.Profile.ProfileId, s.Owner.Actor, 2, 2), PasswordWrapper = scoped.Rewrap().PasswordWrapper }) };
         foreach (var item in s.Items)
-        { content.Add(new("record", item.Record.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new("folder", item.Folder.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new("collection", item.Collection.PublicId, 1, ProfileSetup.Envelope(2))); }
-        return new(s.Owner.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [.. content]) { GrantReplacements = [.. s.Grants.Select(g => new CollectionGrantReplacement(g.PublicId, 1, owner.WrapGrant(s.Owner.AccountId, s.Items.Single(i => i.Collection.Id == g.CollectionId).Collection.PublicId, g.PublicId, s.Recipient.Actor, recipient.Material.RecipientKey, 2, 2)))] };
+        { content.Add(new ContentReplacement("record", item.Record.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new ContentReplacement("folder", item.Folder.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new ContentReplacement("collection", item.Collection.PublicId, 1, ProfileSetup.Envelope(2))); }
+        return new ProtectionChange(s.Owner.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [.. content]) { GrantReplacements = [.. s.Grants.Select(g => new CollectionGrantReplacement(g.PublicId, 1, owner.WrapGrant(s.Owner.AccountId, s.Items.Single(i => i.Collection.Id == g.CollectionId).Collection.PublicId, g.PublicId, s.Recipient.Actor, recipient.Material.RecipientKey, 2, 2)))] };
     }
     private async Task<ProtectionChangeRequest> Request(Scenario s, ProtectionFixture owner, ProtectionChange c)
-    { var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json); var result = await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(result.Error); return new(s.Owner.Actor, s.Owner.Verifier, result.Data!.ChallengeId, owner.Sign(result.Data), raw, c); }
+    { var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json); var result = await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(result.Error); return new ProtectionChangeRequest(s.Owner.Actor, s.Owner.Verifier, result.Data!.ChallengeId, owner.Sign(result.Data), raw, c); }
     private VaultProtectionChangeStore Store() => new(fixture);
     private async Task Unconsumed(ProtectionChangeRequest r) { await using var db = fixture.CreateContext(); Assert.False((await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == r.ChallengeId)).Consumed); }
     private sealed record Row(string Kind, Guid Id, long Account, long Revision, long Sequence, DateTimeOffset EditedAt, DateTimeOffset? DeletedAt, DateTimeOffset? PurgeAt, byte[] Envelope);
@@ -330,7 +418,7 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
     private async Task<string> ForeignAndRevoked(Scenario s) { await using var db = fixture.CreateContext(); return JsonSerializer.Serialize(new { Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.Recipient.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.Recipient.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.Recipient.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => x.Id == s.Received.Id || x.Id == s.Revoked.Id).OrderBy(x => x.Id).ToArrayAsync() }); }
     private async Task<string> Snapshot(Scenario s) { await using var db = fixture.CreateContext(); return JsonSerializer.Serialize(new { Account = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.Owner.InternalId), Protection = await db.VaultProtections.AsNoTracking().SingleAsync(x => x.AccountId == s.Owner.InternalId), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.Owner.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Rows = await ResourceRows(s), Grants = await db.CollectionGrants.AsNoTracking().Where(x => s.Grants.Select(g => g.Id).Contains(x.Id)).OrderBy(x => x.Id).ToArrayAsync(), Others = await ForeignAndRevoked(s) }); }
     private sealed class Signal(TaskCompletionSource reached, string kind) : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE") && c.CommandText.Contains(kind == "grant" ? "cerberus.collection_grant" : "cerberus.collection ")) reached.TrySetResult(); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE") && c.CommandText.Contains(kind == "grant" ? "cerberus.collection_grant" : "cerberus.collection ")) { reached.TrySetResult(); } return ValueTask.FromResult(r); } }
     private sealed class RejectWrite : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.vault_protection")) throw new TimeoutException("synthetic final write failure"); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.vault_protection")) { throw new TimeoutException("synthetic final write failure"); } return ValueTask.FromResult(r); } }
 }

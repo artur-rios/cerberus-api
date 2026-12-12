@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -89,7 +90,10 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         using var client = new ProtectionFixture();
         var input = await Setup(state);
         if (state != "anonymous")
+        {
             Authorize(RegistrationApiFixture.Token(input.Actor, state == "scope" ? Guid.NewGuid() : null));
+        }
+
         using var response = await Initialize(state == "foreignAccount" ? (await Setup()).Id : input.Id, client.Material, state == "stale" ? 2 : 3);
         await Failure(response, status);
         Assert.Equal(input.Before, await Snapshot(input.Actor));
@@ -119,15 +123,30 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         Authorize(RegistrationApiFixture.Token(input.Actor));
         var m = client.Material;
         if (invalid == "kdf")
+        {
             m = m with { PasswordWrapper = m.PasswordWrapper with { Kdf = m.PasswordWrapper.Kdf with { MemoryKiB = 1 } } };
+        }
+
         if (invalid == "fingerprint")
+        {
             m = m with { RecoveryWrapper = m.RecoveryWrapper with { ProofKeyFingerprint = ProtocolBinary.Encode(new byte[32]) } };
+        }
+
         if (invalid == "offCurve")
+        {
             m = m with { AuthorKey = m.AuthorKey with { X = ProtocolBinary.Encode(new byte[32]), Y = ProtocolBinary.Encode(new byte[32]) } };
+        }
+
         if (invalid == "reusedKey")
+        {
             m = m with { AuthorKey = m.RecipientKey };
+        }
+
         if (invalid == "epoch")
+        {
             m = m with { PasswordWrapper = m.PasswordWrapper with { KeyEpoch = 2 }, RecoveryWrapper = m.RecoveryWrapper with { KeyEpoch = 2 } };
+        }
+
         var body = JsonSerializer.Serialize(new { accountId = input.Id, expectedAccountRevision = 3, material = m }, ProtectionFixture.Json);
         body = invalid switch
         {
@@ -231,11 +250,17 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/unlock" + (invalid == "query" ? "?owner=untrusted" : ""))
         { Content = new ByteArrayContent(body) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid == "compressed")
+        {
             request.Content.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid != "missingHeader")
+        {
             request.Headers.TryAddWithoutValidation(ChallengeHeader, invalid == "duplicateHeader" ? new[] { c.ChallengeId.ToString(), c.ChallengeId.ToString() } : [invalid == "malformedHeader" ? "BAD" : c.ChallengeId.ToString()]);
+        }
+
         request.Headers.Add(ProofHeader, invalid == "signature" ? ProtocolBinary.Encode(new byte[64]) : client.Sign(c));
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
@@ -288,7 +313,10 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/vault/protection" + (invalid == "readQuery" ? "?owner=untrusted" : ""));
             if (invalid == "readBody")
+            {
                 request.Content = JsonContent.Create(new { owner = "untrusted" });
+            }
+
             response = await Gateway.Client.SendAsync(request);
         }
         else
@@ -299,11 +327,17 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
                 requestHash = invalid == "invalidHash" ? "bad" : ProtocolBinary.Encode(SHA256.HashData(s_unlockBody))
             });
             if (invalid == "unknownField")
+            {
                 body = body.Insert(1, "\"owner\":\"untrusted\",");
+            }
+
             response = await Gateway.Client.PostAsync("/api/vault/challenges" + (invalid == "challengeQuery" ? "?owner=untrusted" : ""), new StringContent(body, Encoding.UTF8, "application/json"));
         }
         using (response)
+        {
             await Failure(response, status);
+        }
+
         Assert.Equal(before, await Snapshot(input.Actor));
         await AssertSessions(input.Actor, 0);
     }
@@ -344,7 +378,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
     {
         var actor = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
         if (state != "missing")
         {
             await using var db = fixture.Context();
@@ -379,7 +413,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
     private async Task<HttpResponseMessage> Unlock(VaultProofChallenge c, string proof, byte[]? raw = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/unlock") { Content = new ByteArrayContent(raw ?? s_unlockBody) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add(ChallengeHeader, c.ChallengeId.ToString());
         request.Headers.Add(ProofHeader, proof);
         return await Gateway.Client.SendAsync(request);
@@ -391,13 +425,18 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         using var output = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.False(output.RootElement.GetProperty("success").GetBoolean());
         if (output.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
     }
     private static string TokenWithIssuedAt(Guid actor, string freshness)
     {
         var claims = new List<Claim> { new("id", actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (freshness != "missing")
-            claims.Add(new("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
+        {
+            claims.Add(new Claim("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
+        }
+
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims,
             DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
     }

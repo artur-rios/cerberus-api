@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Software;
+using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Software;
@@ -75,16 +77,25 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await using (var db = fixture.CreateContext())
         {
             if (mode != "unselectedCollection")
-                db.ProfileCollections.Add(new() { ProfileId = profile, CollectionId = s.Items.Collection.Id });
+            {
+                db.ProfileCollections.Add(new ProfileCollection { ProfileId = profile, CollectionId = s.Items.Collection.Id });
+            }
+
             if (mode is "direct" or "unselectedCollection" or "PerProfile")
-                db.ProfileRecords.Add(new() { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
+            {
+                db.ProfileRecords.Add(new ProfileRecord { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
+            }
+
             if (mode == "folder")
             {
                 await db.Records.Where(x => x.Id == s.Items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, s.Items.Folder.Id));
-                db.ProfileFolders.Add(new() { AccountId = s.Owner.InternalId, ProfileId = profile, FolderId = s.Items.Folder.Id });
+                db.ProfileFolders.Add(new ProfileFolder { AccountId = s.Owner.InternalId, ProfileId = profile, FolderId = s.Items.Folder.Id });
             }
             if (mode == "collection")
-                db.CollectionRecords.Add(new() { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
+            {
+                db.CollectionRecords.Add(new CollectionRecord { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
+            }
+
             await db.SaveChangesAsync();
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, profile));
         }
@@ -114,9 +125,13 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var request = s.Request();
         var id = kind == "record" ? s.Items.Record.Id : s.Items.Collection.Id;
         if (mode == "missing")
+        {
             request = request with { Input = request.Input with { Targets = [.. request.Input.Targets.Select(t => t.Kind == kind ? s.Target(kind, Guid.NewGuid()) : t)] } };
+        }
         else if (mode == "terminal")
+        {
             await Terminal(kind, kind == "record" ? s.Items.Record.PublicId : s.Items.Collection.PublicId);
+        }
         else if (mode is "ancestorTrash" or "cycle")
         {
             await Sql("UPDATE cerberus.record SET folder_id={0} WHERE id={1}", s.Items.Folder.Id, s.Items.Record.Id);
@@ -149,10 +164,15 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         using var s = await SoftwareGrantSetup.Create(fixture);
         var request = s.Request();
         if (mode == "ownerMissing")
+        {
             request = request with { Actor = Guid.NewGuid() };
+        }
         else if (mode == "ownerTerminal")
+        {
             await Terminal("account", s.Owner.AccountId);
+        }
         else
+        {
             await Sql(mode switch
             {
                 "ownerInactive" => "UPDATE cerberus.account SET state=1 WHERE id={0}",
@@ -166,6 +186,8 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
                 "pinsEpoch" => "UPDATE cerberus.vault_protection SET key_epoch=2 WHERE account_id={0}",
                 _ => "UPDATE cerberus.vault_protection SET material='bad'::bytea WHERE account_id={0}"
             }, s.Owner.InternalId);
+        }
+
         await Outcome(s, request, error);
     }
 
@@ -191,11 +213,20 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var native = await AssociationSetup.Grant(fixture, foreign, foreignPins, s.Owner, s.Protection, items.Collection);
         await Sql("INSERT INTO cerberus.collection_record(account_id,collection_id,record_id) VALUES({0},{1},{2})", foreign.InternalId, items.Collection.Id, items.Record.Id);
         if (mode is "hidden" or "revoked")
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", native.Id);
+        }
+
         if (mode == "badNative")
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", native.Id);
+        }
+
         if (mode == "badPins")
+        {
             await Sql("UPDATE cerberus.vault_protection SET material='bad'::bytea WHERE account_id={0}", foreign.InternalId);
+        }
+
         if (mode == "unselected")
         {
             var profile = await s.Profile(fixture);
@@ -246,15 +277,30 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         };
         request = request with { Input = request.Input with { Targets = [target, request.Input.Targets[1]] } };
         if (mode == "duplicate")
+        {
             request = request with { Input = request.Input with { Targets = [target, target] } };
+        }
+
         if (mode == "empty")
+        {
             request = request with { Input = request.Input with { Targets = [] } };
+        }
+
         if (mode == "inputMax")
+        {
             request = request with { Input = request.Input with { ExpectedRevision = ProtocolBinary.MaxInteger } };
+        }
+
         if (mode == "actor")
+        {
             request = request with { Actor = Guid.Empty };
+        }
+
         if (mode == "access")
+        {
             request = request with { AccessVerifier = "" };
+        }
+
         await Outcome(s, request, mode == "actor" ? "authentication_required" : mode == "access" ? "vault_access_required" : "validation_failed");
     }
 
@@ -314,14 +360,22 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         {
             Assert.Null((await Store().GrantAsync(s.Request(), default)).Error);
             if (mode is not ("active" or "activeForeign"))
+            {
                 await Sql("UPDATE cerberus.software_grant SET state=1 WHERE public_id={0}", s.Grant);
+            }
         }
         if (mode == "terminal")
+        {
             await Terminal("grant", s.Grant);
+        }
+
         if (mode is "exhausted" or "unsafe" or "invalidState")
+        {
             await Sql(mode == "invalidState"
             ? "UPDATE cerberus.software_grant SET state=7 WHERE public_id={0}"
             : "UPDATE cerberus.software_grant SET revision={1} WHERE public_id={0}", s.Grant, mode == "unsafe" ? ProtocolBinary.MaxInteger + 1 : ProtocolBinary.MaxInteger);
+        }
+
         var request = mode is "owner" or "collision" or "activeForeign" ? other.Request(mode == "owner" ? 1 : null, grant: s.Grant, identity: s.Identity)
             : s.Request(mode is "active" or "missingExpected" or "terminal" ? null : mode == "stale" ? 2 : 1, identity: mode == "identity" ? Guid.NewGuid() : null);
         var before = await SoftwareGrantSetup.Aggregate(fixture, s.Grant);
@@ -403,14 +457,17 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
     }
     private async Task Sql(string statement, params object[] values) { await using var db = fixture.CreateContext(); await db.Database.ExecuteSqlRawAsync(statement, values); }
     private async Task Terminal(string kind, Guid id)
-    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
     private sealed class Fault(string stage) : DbCommandInterceptor
     {
         private bool _written;
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int result, CancellationToken ct = default)
         {
             if (c.CommandText.Contains("INSERT INTO cerberus.software_grant(") || c.CommandText.Contains("UPDATE cerberus.software_grant AS"))
+            {
                 _written = true;
+            }
+
             if (stage == "mismatchKey" && c.CommandText.Contains("INSERT INTO cerberus.software_grant_collection"))
             {
                 await using var cmd = c.Connection!.CreateCommand();
@@ -433,11 +490,14 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         {
             if (stage == "grant" && c.CommandText.Contains("INSERT INTO cerberus.software_grant(")
                 || stage is "record" or "collection" && c.CommandText.Contains("INSERT INTO cerberus.software_grant_" + stage))
+            {
                 throw new TimeoutException("Injected aggregate write failure");
+            }
+
             return ValueTask.FromResult(result);
         }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (stage == "post" && _written) throw new TimeoutException("Injected post-write read failure"); return ValueTask.FromResult(result); }
+        { if (stage == "post" && _written) { throw new TimeoutException("Injected post-write read failure"); } return ValueTask.FromResult(result); }
     }
     private sealed class Failure(Exception exception) : DbCommandInterceptor
     {
@@ -470,8 +530,8 @@ internal sealed class SoftwareGrantSetup : IDisposable
     {
         var key = ProtectionFixture.Public(recipient ?? Recipient);
         var targets = items ?? Items;
-        return new(Owner.Actor, Owner.Verifier, new(grant ?? Grant, identity ?? Identity, expected,
-            new(key.Crv, key.Kty, key.X, key.Y),
+        return new SoftwareGrantRequest(Owner.Actor, Owner.Verifier, new SoftwareGrantInput(grant ?? Grant, identity ?? Identity, expected,
+            new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y),
             [Target("record", targets.Record.PublicId, expected, grant, identity, key),
              Target("collection", targets.Collection.PublicId, expected, grant, identity, key)]));
     }
@@ -482,7 +542,7 @@ internal sealed class SoftwareGrantSetup : IDisposable
         var wrapper = Target("profile", input.ProfileId, grant: input.ProfileId, identity: Owner.Actor,
             recipient: Protection.Material.RecipientKey).KeyEnvelope;
         input = input with { KeyWrappers = input.KeyWrappers with { MasterKeyWrapper = wrapper } };
-        Assert.Null((await new ArturRios.Cerberus.Data.Profiles.ProfileCreateStore(fixture).CreateAsync(new(Owner.Actor, Owner.Verifier, input), default)).Error);
+        Assert.Null((await new Profiles.ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(Owner.Actor, Owner.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         return await db.Profiles.Where(x => x.PublicId == input.ProfileId).Select(x => x.Id).SingleAsync();
     }
@@ -500,7 +560,7 @@ internal sealed class SoftwareGrantSetup : IDisposable
             Signature = ProtectionFixture.Encode(signer.SignData(envelope.SigningBytes(owner ?? Owner.AccountId,
             signedKind ?? kind, signedId ?? id), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
         };
-        return new(kind, id, envelope);
+        return new SoftwareGrantTargetInput(kind, id, envelope);
     }
     internal static async Task<string> Vault(PostgresFixture fixture, long owner)
     {

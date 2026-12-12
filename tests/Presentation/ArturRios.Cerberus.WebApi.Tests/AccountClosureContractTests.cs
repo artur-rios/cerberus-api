@@ -18,6 +18,8 @@ public class AccountClosureContractTests
         Assert.True(operation.RequestBody.Required);
         Assert.Empty(operation.Responses!["413"].Content!);
         foreach (var status in new[] { "200", "400", "401", "404", "409", "503" })
+        {
             Assert.True(operation.Responses.ContainsKey(status));
+        }
     }
 }

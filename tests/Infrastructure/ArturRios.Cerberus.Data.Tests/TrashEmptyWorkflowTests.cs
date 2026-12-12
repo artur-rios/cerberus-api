@@ -1,9 +1,8 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Accounts;
-using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
-using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -56,7 +55,10 @@ public partial class TrashEmptyStoreTests
         var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () =>
         {
             if (injected)
+            {
                 return;
+            }
+
             injected = true;
             await using (var db = fixture.CreateContext())
             { oldToken = (await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId)).ClaimToken!.Value; }
@@ -86,7 +88,7 @@ public partial class TrashEmptyStoreTests
         var first = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         TrashRestoreSetup.Root? later = null;
         var injected = false;
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { if (injected) return; injected = true; later = await TrashRestoreSetup.RootAsync(fixture, s, keys, "collection"); });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { if (injected) { return; } injected = true; later = await TrashRestoreSetup.RootAsync(fixture, s, keys, "collection"); });
         var result = await Store(ledger).EmptyAsync(Request(s), default);
         Assert.Null(result.Error);
         Assert.Equal(1, result.Data!.TotalPurged);
@@ -107,7 +109,7 @@ public partial class TrashEmptyStoreTests
         var first = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         var second = await TrashRestoreSetup.RootAsync(fixture, s, keys, "folder");
         var calls = 0;
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == 2) throw new IOException("fixture partial ledger outage"); return Task.CompletedTask; });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == 2) { throw new IOException("fixture partial ledger outage"); } return Task.CompletedTask; });
         Assert.Equal("persistence_unavailable", (await Store(ledger).EmptyAsync(Request(s), default)).Error);
         Assert.True(await Exists(first));
         Assert.True(await Exists(second));
@@ -143,9 +145,14 @@ public partial class TrashEmptyStoreTests
         var hook = new AfterPurge(table, () => { if (cancel) { ct.Cancel(); throw new OperationCanceledException(ct.Token); } throw new TimeoutException("fixture physical purge failure"); });
         var store = Store(factory: new ProfileSetup.Factory(fixture, hook));
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.EmptyAsync(Request(s), ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await store.EmptyAsync(Request(s), default)).Error);
+        }
+
         Assert.True(hook.Reached);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
         Assert.True(await Exists(root));
@@ -163,7 +170,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var restore = new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), ct.Token);
+        var restore = new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), ct.Token);
         var empty = Store().EmptyAsync(Request(s), ct.Token);
         var restored = await restore;
         var purged = await empty;
@@ -180,7 +187,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         Assert.Equal("persistence_unavailable", (await Store(new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("fixture pending trash"))).EmptyAsync(Request(s), default)).Error);
-        var deleted = await new AccountDeletionStore(fixture, Ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).DeleteAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), s.Verifier, 1), default);
+        var deleted = await new AccountDeletionStore(fixture, Ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).DeleteAsync(new AccountDeletionRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), s.Verifier, 1), default);
         Assert.Null(deleted.Error);
         Assert.Equal("completed", deleted.Details!.State);
         await using var db = fixture.CreateContext();

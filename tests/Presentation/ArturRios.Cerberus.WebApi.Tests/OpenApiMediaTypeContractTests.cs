@@ -86,7 +86,10 @@ public sealed class OpenApiMediaTypeContractTests
         var responses = OpenApiBodies.Responses(document).ToArray();
         foreach (var (_, _, _, response) in responses.Where(r => r.Status == "500" || r.Status == "408" && r.Response["content"] is not null
             || r.Path == "/health/details" && r.Status is "401" or "403"))
+        {
             Assert.Equal(["application/json"], response["content"]!.AsObject().Select(media => media.Key));
+        }
+
         Assert.All(responses.Where(r => r.Status == "413"), r => Assert.Null(r.Response["content"]));
         // An ObjectResult negotiates its JSON media type, so an envelope action's errors keep text/json.
         Assert.Equal(["application/json", "text/json"],

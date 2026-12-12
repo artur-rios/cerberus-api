@@ -67,11 +67,18 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
         var identityCalls = fixture.IdentityCalls;
         var node = JsonSerializer.SerializeToNode(command, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
         if (invalid == "badEnvelope")
+        {
             node["details"]!["nonce"] = "bad";
+        }
         else if (invalid == "missingGuid")
+        {
             node["accountId"] = Guid.Empty.ToString();
+        }
         else
+        {
             node[invalid] = "untrusted";
+        }
+
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", node);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.False(fixture.Users.ContainsKey(command.Identity.Email));
@@ -103,7 +110,7 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
     public async Task GivenExistingIdentityWithoutOwnershipProof_WhenPosting_ThenNeverLinkByEmail()
     {
         var command = Request();
-        fixture.Users[command.Identity.Email] = new(Guid.NewGuid(), "other-fixture-password");
+        fixture.Users[command.Identity.Email] = new RegistrationApiFixture.User(Guid.NewGuid(), "other-fixture-password");
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", command);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await using var context = fixture.Context();
@@ -114,7 +121,7 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
     public async Task GivenPendingMfa_WhenPosting_ThenRequireCompletionBeforeBinding()
     {
         var command = Request();
-        fixture.Users[command.Identity.Email] = new(Guid.NewGuid(), command.Identity.Password, Mfa: true);
+        fixture.Users[command.Identity.Email] = new RegistrationApiFixture.User(Guid.NewGuid(), command.Identity.Password, Mfa: true);
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", command);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await using var context = fixture.Context();
@@ -171,7 +178,13 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
             await using var context = fixture.Context();
             Assert.Equal(1, await context.Accounts.CountAsync(x => x.PublicId == command.AccountId));
         }
-        finally { foreach (var response in responses) response.Dispose(); }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
     }
 
     private static RegisterAccountCommand Request(string prefix = "owner") => new()

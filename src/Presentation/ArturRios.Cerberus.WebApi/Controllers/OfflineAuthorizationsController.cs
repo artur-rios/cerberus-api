@@ -29,9 +29,15 @@ public sealed class OfflineAuthorizationsController(CommandMediator commands) : 
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identity) || identity == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var access) ? access.ToString() : null;
         command.SetContext(identity, vaultAccess);
         return (await commands.ExecuteCommandAsync<RenewOfflineAuthorizationCommand, OfflineAuthorizationOutput>(command, cancellationToken))

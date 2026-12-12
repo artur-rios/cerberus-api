@@ -36,25 +36,54 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             await ready.Task.WaitAsync(ct.Token);
             Assert.False(pending.IsCompleted);
             if (change == "closure")
+            {
                 await held.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (change == "revision")
+            {
                 await held.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.Revision, 8));
+            }
+
             if (change == "profile")
+            {
                 await held.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (change == "profileRevision")
+            {
                 await held.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.Revision, 4));
+            }
+
             if (change == "policy")
+            {
                 await held.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, 2));
+            }
+
             if (change == "generation")
+            {
                 await held.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.RevocationGeneration, 2));
+            }
+
             if (change == "session")
+            {
                 await held.VaultAccessSessions.Where(x => x.Id == s.Session).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+            }
+
             if (change == "grant")
+            {
                 await held.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.collection_grant SET state=1 WHERE id={s.Grant}");
+            }
+
             if (change == "grantRevision")
+            {
                 await held.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, 5));
+            }
+
             if (change == "foreignClosure")
+            {
                 await held.Accounts.Where(x => x.Id == s.ForeignOwner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
         }
         finally { await tx.CommitAsync(); }
         var result = await pending.WaitAsync(ct.Token);
@@ -76,11 +105,18 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
         if (table == "profile")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={s.Profile} FOR UPDATE");
+        }
         else if (table == "collection_grant")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id={s.Grant} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={s.Session} FOR UPDATE");
+        }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var signer = new OfflineAuthorizationTestData.Signer();
@@ -90,11 +126,17 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             await ready.Task.WaitAsync(ct.Token);
             Assert.False(pending.IsCompleted);
             if (table == "profile")
+            {
                 await held.Profiles.Where(x => x.Id == s.Profile).ExecuteUpdateAsync(x => x.SetProperty(p => p.Revision, 4));
+            }
             else if (table == "collection_grant")
+            {
                 await held.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, 5));
+            }
             else
+            {
                 await held.VaultAccessSessions.Where(x => x.Id == s.Session).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+            }
         }
         finally { await tx.CommitAsync(); }
         var result = await pending.WaitAsync(ct.Token);
@@ -118,7 +160,7 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var signer = new OfflineAuthorizationTestData.Signer();
             var pending = Store(signer, new Before("account", () => { ready.TrySetResult(); return Task.CompletedTask; })).RenewAsync(s.Request, ct.Token);
-            var observed = false;
+            bool observed;
             try
             {
                 await Task.WhenAny(ready.Task, pending).WaitAsync(ct.Token);
@@ -136,7 +178,9 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             Assert.Equal(0, signer.Calls);
             Assert.Equal(1, await held.Accounts.Where(x => x.Id == s.Owner).Select(x => x.PolicyRevision).SingleAsync());
             if (observed)
+            {
                 return;
+            }
         }
         Assert.Fail("Scheduling consumed every setup window before the account lock wait was observed.");
     }
@@ -162,7 +206,9 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             Assert.Null(result.Details);
             Assert.Equal(1, await db.Accounts.Where(x => x.Id == s.Owner).Select(x => x.PolicyRevision).SingleAsync());
             if (signer.Calls == 1)
+            {
                 return;
+            }
         }
         Assert.Fail("Scheduling consumed every setup window before signing was observed.");
     }
@@ -172,7 +218,7 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
         public AppDbContext CreateDbContext()
         {
             using var db = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
         }
     }
     private sealed class Before(string table, Func<Task> action) : DbCommandInterceptor
@@ -181,7 +227,10 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             InterceptionResult<int> result, CancellationToken ct = default)
         {
             if (command.CommandText.StartsWith("SELECT FROM cerberus." + table + " WHERE", StringComparison.Ordinal))
+            {
                 await action();
+            }
+
             return result;
         }
     }

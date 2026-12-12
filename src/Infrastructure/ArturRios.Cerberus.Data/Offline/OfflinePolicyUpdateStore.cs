@@ -13,13 +13,25 @@ public sealed class OfflinePolicyUpdateStore(IDbContextFactory<AppDbContext> fac
     {
         ct.ThrowIfCancellationRequested();
         if (request is null)
-            return new(Error: "validation_failed");
+        {
+            return new OfflinePolicyReadResult(Error: "validation_failed");
+        }
+
         if (request.IdentityId == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new OfflinePolicyReadResult(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Verifier))
-            return new(Error: "vault_access_required");
+        {
+            return new OfflinePolicyReadResult(Error: "vault_access_required");
+        }
+
         if (!request.IsValid(DateTimeOffset.UtcNow))
-            return new(Error: "validation_failed");
+        {
+            return new OfflinePolicyReadResult(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -27,7 +39,10 @@ public sealed class OfflinePolicyUpdateStore(IDbContextFactory<AppDbContext> fac
             var captured = await Read(db, request, ct);
             var error = AuthorityError(captured);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new OfflinePolicyReadResult(Error: error);
+            }
+
             var original = captured!;
             async Task<string?> Recheck() => RecheckError(await Read(db, request, ct), original);
 
@@ -35,33 +50,49 @@ public sealed class OfflinePolicyUpdateStore(IDbContextFactory<AppDbContext> fac
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={original.OwnerId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new OfflinePolicyReadResult(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={original.SessionId} AND account_id={original.OwnerId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+            {
+                return new OfflinePolicyReadResult(Error: error);
+            }
+
             if (original.Selection is { } profile)
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={profile} AND account_id={original.OwnerId} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                {
+                    return new OfflinePolicyReadResult(Error: error);
+                }
             }
             if (original.PolicyRevision != request.ExpectedPolicyRevision || original.PolicyRevision == ProtocolBinary.MaxInteger)
-                return new(Error: "revision_conflict");
+            {
+                return new OfflinePolicyReadResult(Error: "revision_conflict");
+            }
+
             var before = await Read(db, request, ct);
             error = RecheckError(before, original);
             if (error is not null)
-                return new(Error: error);
+            {
+                return new OfflinePolicyReadResult(Error: error);
+            }
+
             if (!request.IsValid(before!.DatabaseNow))
-                return new(Error: "validation_failed");
+            {
+                return new OfflinePolicyReadResult(Error: "validation_failed");
+            }
 
             var parameters = Parameters(request).Concat(
             [
                 new NpgsqlParameter("owner", original.OwnerId), new NpgsqlParameter("account_revision", original.AccountRevision),
                 new NpgsqlParameter("generation", original.RevocationGeneration), new NpgsqlParameter("previous", request.ExpectedPolicyRevision),
                 new NpgsqlParameter("enabled", request.RenewalEnabled),
-                new NpgsqlParameter("interval", NpgsqlDbType.Interval) { Value = request.RenewalInterval is { } interval ? interval : DBNull.Value }
+                new NpgsqlParameter("interval", NpgsqlDbType.Interval) { Value = (object?)request.RenewalInterval ?? DBNull.Value }
             ]).ToArray();
             // No lock wait remains at this point. Statement time is the authorization
             // linearization point; transaction-start now() would reuse an older instant.
@@ -82,10 +113,13 @@ public sealed class OfflinePolicyUpdateStore(IDbContextFactory<AppDbContext> fac
             if (changed != 1)
             {
                 if (changed != 0)
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new OfflinePolicyReadResult(Error: "persistence_unavailable");
+                }
+
                 var current = await Read(db, request, ct);
-                return new(Error: RecheckError(current, original)
-                    ?? (current is not null && !request.IsValid(current.DatabaseNow) ? "validation_failed" : "persistence_unavailable"));
+                return new OfflinePolicyReadResult(Error: RecheckError(current, original)
+                                                          ?? (current is not null && !request.IsValid(current.DatabaseNow) ? "validation_failed" : "persistence_unavailable"));
             }
 
             // The policy change deliberately makes this session's version stale.
@@ -95,39 +129,60 @@ public sealed class OfflinePolicyUpdateStore(IDbContextFactory<AppDbContext> fac
                 || post.AccountRevision != original.AccountRevision || post.RevocationGeneration != original.RevocationGeneration
                 || post.PolicyRevision != request.ExpectedPolicyRevision + 1 || post.RenewalEnabled != request.RenewalEnabled
                 || post.RenewalInterval != request.RenewalInterval || !SameSessionAndSelection(post, original))
-                return new(Error: "persistence_unavailable");
+            {
+                return new OfflinePolicyReadResult(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
-            return new(new(post.RenewalEnabled, post.RenewalInterval, post.PolicyRevision, post.RevocationGeneration));
+            return new OfflinePolicyReadResult(new OfflinePolicySnapshot(post.RenewalEnabled, post.RenewalInterval, post.PolicyRevision, post.RevocationGeneration));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new OfflinePolicyReadResult(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new OfflinePolicyReadResult(Error: "persistence_unavailable"); }
     }
 
     private static string? AuthorityError(Snapshot? s)
     {
         if (s is null || !s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.SessionAllowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.PublicId == Guid.Empty || s.AccountRevision is <= 0 or > ProtocolBinary.MaxInteger
             || s.PolicyRevision is <= 0 or > ProtocolBinary.MaxInteger || s.RevocationGeneration is <= 0 or > ProtocolBinary.MaxInteger
             || (s.RenewalEnabled ? s.RenewalInterval is null || s.RenewalInterval <= TimeSpan.Zero : s.RenewalInterval is not null))
+        {
             return "persistence_unavailable";
+        }
+
         return null;
     }
     private static string? RecheckError(Snapshot? current, Snapshot captured)
     {
         if (current is null || !current.ActorActive)
+        {
             return "revision_conflict";
+        }
+
         if (!current.SessionAllowed)
+        {
             return "vault_access_denied";
+        }
+
         if (current.OwnerId != captured.OwnerId || current.PublicId != captured.PublicId
             || current.AccountRevision != captured.AccountRevision || current.PolicyRevision != captured.PolicyRevision
             || current.RevocationGeneration != captured.RevocationGeneration || current.RenewalEnabled != captured.RenewalEnabled
             || current.RenewalInterval != captured.RenewalInterval || !SameSessionAndSelection(current, captured))
+        {
             return "revision_conflict";
+        }
+
         return AuthorityError(current);
     }
     private static bool SameSessionAndSelection(Snapshot a, Snapshot b) => a.SessionId == b.SessionId

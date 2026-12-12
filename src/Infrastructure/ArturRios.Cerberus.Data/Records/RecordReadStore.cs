@@ -18,9 +18,15 @@ public sealed class RecordReadStore(IDbContextFactory<AppDbContext> factory) : I
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+        {
+            return new VaultResult<RecordReadDetails>(Error: "authentication_required");
+        }
+
         if (request.RecordId == Guid.Empty)
-            return new(Error: "validation_failed");
+        {
+            return new VaultResult<RecordReadDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -126,13 +132,25 @@ public sealed class RecordReadStore(IDbContextFactory<AppDbContext> factory) : I
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<RecordReadDetails>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
-                return new(Error: "vault_access_denied");
+            {
+                return new VaultResult<RecordReadDetails>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
-                return new(Error: "persistence_unavailable");
+            {
+                return new VaultResult<RecordReadDetails>(Error: "persistence_unavailable");
+            }
+
             if (snapshot.Item is null)
-                return new(Error: "not_found");
+            {
+                return new VaultResult<RecordReadDetails>(Error: "not_found");
+            }
+
             var grants = JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!;
             if (grants.Length > 0)
             {
@@ -141,26 +159,33 @@ public sealed class RecordReadStore(IDbContextFactory<AppDbContext> factory) : I
                 var pins = snapshot.Protection is null ? null : JsonSerializer.Deserialize<ProtectionEvidence>(snapshot.Protection, s_json);
                 if (pins is null || !CollectionGrantBinding.TryReadPins(Pins(pins.OwnerMaterial, pins.OwnerRevision, pins.OwnerEpoch, pins.OwnerGeneration), out var owner)
                     || !CollectionGrantBinding.TryReadPins(Pins(pins.RecipientMaterial, pins.RecipientRevision, pins.RecipientEpoch, pins.RecipientGeneration), out var recipient))
-                    return new(Error: "persistence_unavailable");
+                {
+                    return new VaultResult<RecordReadDetails>(Error: "persistence_unavailable");
+                }
+
                 foreach (var evidence in grants)
+                {
                     if (!CollectionGrantBinding.IsBound(
-                        new() { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
-                        new() { PublicId = evidence.CollectionId, KeyEpoch = evidence.CollectionEpoch, Envelope = Convert.FromHexString(evidence.CollectionEnvelope) },
+                        new CollectionGrant { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
+                        new VaultCollection { PublicId = evidence.CollectionId, KeyEpoch = evidence.CollectionEpoch, Envelope = Convert.FromHexString(evidence.CollectionEnvelope) },
                         pins.OwnerId, pins.RecipientIdentity, owner!, recipient!))
-                        return new(Error: "persistence_unavailable");
+                    {
+                        return new VaultResult<RecordReadDetails>(Error: "persistence_unavailable");
+                    }
+                }
             }
             var item = JsonSerializer.Deserialize<Item>(snapshot.Item, s_json)!;
-            return new(new(new(item.RecordId, item.Revision, item.ServerSequence, item.EditedAt, Convert.FromHexString(item.Envelope)),
+            return new VaultResult<RecordReadDetails>(new RecordReadDetails(new RecordListRow(item.RecordId, item.Revision, item.ServerSequence, item.EditedAt, Convert.FromHexString(item.Envelope)),
                 item.ProfileIds, item.FolderId, item.CollectionIds));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<RecordReadDetails>(Error: "persistence_unavailable"); }
         catch (Exception exception) when (exception is DbException or TimeoutException or JsonException or FormatException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<RecordReadDetails>(Error: "persistence_unavailable"); }
     }
 
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
 
     private sealed record Item(Guid RecordId, long Revision, long ServerSequence, DateTimeOffset EditedAt, string Envelope,

@@ -45,7 +45,7 @@ public sealed class ExportAccountHandlerTests
     {
         // Given/When: unsafe wire integers must not reach a reader.
         var result = await new ExportAccountHandler(new Mock<IAccountExportStore>(MockBehavior.Strict).Object)
-            .HandleAsync(new(s_actor, s_now.ToUnixTimeSeconds(), Handle, revision));
+            .HandleAsync(new ExportAccountQuery(s_actor, s_now.ToUnixTimeSeconds(), Handle, revision));
         // Then: no archive is disclosed.
         Assert.Equal(["validation_failed"], result.Errors);
         Assert.Null(result.Data);
@@ -64,7 +64,7 @@ public sealed class ExportAccountHandlerTests
             && r.AuthenticationIssuedAt == s_now.ToUnixTimeSeconds() && r.ExpectedRevision == revision), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountExportOpenResult(lease));
         // When/Then: preserve ownership for the streaming consumer, without disposal.
-        var result = await new ExportAccountHandler(store.Object).HandleAsync(new(s_actor, s_now.ToUnixTimeSeconds(), Handle, revision));
+        var result = await new ExportAccountHandler(store.Object).HandleAsync(new ExportAccountQuery(s_actor, s_now.ToUnixTimeSeconds(), Handle, revision));
         Assert.True(result.Success);
         Assert.Same(lease, result.Data!.Lease);
         Assert.False(lease.Disposed);
@@ -82,7 +82,7 @@ public sealed class ExportAccountHandlerTests
     public async Task GivenExpectedStoreRefusal_WhenExporting_ThenReturnOnlyTheSafeError(string error)
     {
         // Given/When: the store has not transferred a lease.
-        var result = await Handler(new(Error: error)).HandleAsync(Query);
+        var result = await Handler(new AccountExportOpenResult(Error: error)).HandleAsync(Query);
         // Then: no ciphertext or internal stream object accompanies the refusal.
         Assert.Equal([error], result.Errors);
         Assert.Null(result.Data);
@@ -102,7 +102,9 @@ public sealed class ExportAccountHandlerTests
         Assert.Equal(["persistence_unavailable"], result.Errors);
         Assert.Null(result.Data);
         if (lease is not null)
+        {
             Assert.True(lease.Disposed);
+        }
     }
 
     [UnitTheory]
@@ -142,7 +144,7 @@ public sealed class ExportAccountHandlerTests
         };
         var lease = new Lease(header!);
         // When/Then: fail without exposing even the foreign header and close the reader.
-        var result = await Handler(new(lease)).HandleAsync(Query);
+        var result = await Handler(new AccountExportOpenResult(lease)).HandleAsync(Query);
         Assert.Equal(["persistence_unavailable"], result.Errors);
         Assert.Null(result.Data);
         Assert.True(lease.Disposed);
@@ -153,7 +155,7 @@ public sealed class ExportAccountHandlerTests
     {
         // Given/When: disabled policy is a supported distinct state.
         var lease = new Lease(Header with { RenewalEnabled = false, RenewalIntervalSeconds = null });
-        var result = await Handler(new(lease)).HandleAsync(Query);
+        var result = await Handler(new AccountExportOpenResult(lease)).HandleAsync(Query);
         // Then: the original captured policy/reader is preserved.
         Assert.True(result.Success);
         Assert.Same(lease, result.Data!.Lease);
@@ -165,7 +167,7 @@ public sealed class ExportAccountHandlerTests
     {
         // Given/When: cleanup failure cannot publish a foreign lease or dependency text.
         var lease = new Lease(Header with { IdentityId = s_foreign }) { ThrowOnDispose = true };
-        var result = await Handler(new(lease)).HandleAsync(Query);
+        var result = await Handler(new AccountExportOpenResult(lease)).HandleAsync(Query);
         // Then: stable failure and attempted resource release.
         Assert.Equal(["persistence_unavailable"], result.Errors);
         Assert.Null(result.Data);
@@ -209,7 +211,7 @@ public sealed class ExportAccountHandlerTests
     {
         var store = new Mock<IAccountExportStore>(MockBehavior.Strict);
         store.Setup(x => x.OpenAsync(It.Is<AccountExportRequest>(r => r.Actor == s_actor && r.AccessVerifier == Verifier && r.ExpectedRevision == 3), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object);
+        return new ExportAccountHandler(store.Object);
     }
     private sealed class Lease(AccountExportHeader header) : IAccountExportLease
     {
@@ -218,6 +220,6 @@ public sealed class ExportAccountHandlerTests
         public bool ThrowOnDispose { get; init; }
         public async IAsyncEnumerable<AccountExportEntry> ReadAsync([EnumeratorCancellation] CancellationToken ct)
         { await Task.CompletedTask; ct.ThrowIfCancellationRequested(); yield break; }
-        public ValueTask DisposeAsync() { Disposed = true; if (ThrowOnDispose) throw new IOException("private-sql-credential"); return ValueTask.CompletedTask; }
+        public ValueTask DisposeAsync() { Disposed = true; if (ThrowOnDispose) { throw new IOException("private-sql-credential"); } return ValueTask.CompletedTask; }
     }
 }

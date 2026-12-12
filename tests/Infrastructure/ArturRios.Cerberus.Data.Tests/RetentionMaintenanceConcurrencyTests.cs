@@ -3,6 +3,7 @@ using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -18,7 +19,7 @@ public partial class RetentionMaintenanceTests
         var s = await Owner(keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var db = fixture.CreateContext();
         var due = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp()-interval '1 second' AS \"Value\"").SingleAsync();
         await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.ClosureRequestedAt, due.AddDays(-30)).SetProperty(a => a.ClosurePurgeAt, due));
@@ -38,13 +39,16 @@ public partial class RetentionMaintenanceTests
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await TrashRestoreSetup.Deadline(fixture, root, deadline);
         await using (var db = fixture.CreateContext())
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteDeleteAsync();
+        }
+
         var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new AfterMaintenanceRestore(async () => { admitted.TrySetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(25)); });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-        var restoring = new TrashRestoreStore(new ProfileSetup.Factory(fixture, gate)).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), timeout.Token);
-        Task<ArturRios.Cerberus.Shared.Operations.RetentionRunResult>? pending = null;
+        var restoring = new TrashRestoreStore(new ProfileSetup.Factory(fixture, gate)).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), timeout.Token);
+        Task<ArturRios.Cerberus.Shared.Operations.RetentionRunResult>? pending;
         try
         { await admitted.Task.WaitAsync(TimeSpan.FromSeconds(15)); await MaintenanceWaitPast(deadline); var signal = new PermanentDeleteSetup.LockSignal("account"); pending = Run(new ProfileSetup.Factory(fixture, signal)); await signal.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(pending.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -60,7 +64,7 @@ public partial class RetentionMaintenanceTests
     {
         using var keys = new ProtectionFixture();
         var s = await Owner(keys);
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var held = fixture.CreateContext();
         var due = await held.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp()-interval '1 second' AS \"Value\"").SingleAsync();
         await held.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.ClosureRequestedAt, due.AddDays(-30)).SetProperty(a => a.ClosurePurgeAt, due));

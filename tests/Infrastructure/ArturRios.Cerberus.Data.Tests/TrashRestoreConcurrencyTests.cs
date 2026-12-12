@@ -1,8 +1,8 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
@@ -39,9 +39,14 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using var db = fixture.CreateContext();
         if (session)
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
         else
+        {
             await TrashRestoreSetup.Deadline(fixture, w.Root, deadline);
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, w.State);
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
@@ -68,7 +73,10 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         if (session)
         { await using var db = fixture.CreateContext(); await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline)); }
         else
+        {
             await TrashRestoreSetup.Deadline(fixture, w.Root, deadline);
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, w.State);
         var hook = new Boundary("root", false, () => Past(deadline));
         var r = await new TrashRestoreStore(new ProfileSetup.Factory(fixture, hook)).RestoreAsync(Request(w), default);
@@ -87,7 +95,9 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         await using (var db = fixture.CreateContext())
         {
             if (session)
+            {
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+            }
             else
             { await TrashRestoreSetup.Deadline(fixture, w.Root, deadline); await db.Records.Where(x => x.Id == w.Items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.FromUnixTimeMilliseconds(deadline.ToUnixTimeMilliseconds()).AddDays(-30)).SetProperty(r => r.PurgeAt, DateTimeOffset.FromUnixTimeMilliseconds(deadline.ToUnixTimeMilliseconds()))); }
         }
@@ -121,7 +131,7 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         else
         { var row = await db.Records.SingleAsync(x => x.Id == w.Root.InternalId); Assert.Null(row.DeletedAt); Assert.Equal(w.Root.Revision + 1, row.Revision); }
         async Task<string?> Purge()
-        { var path = Directory.CreateTempSubdirectory("cerberus-uc51-race-").FullName; try { return (await new ArturRios.Cerberus.Data.Records.RecordPermanentDeleteStore(fixture, new FileErasureLedger(path), new ArturRios.Cerberus.Shared.Configuration.CerberusOptions { RetentionInterval = "00:00:30" }, TimeProvider.System).DeleteAsync(new(w.State.Actor, w.State.Verifier, w.Root.ResourceId, w.Root.Revision), ct.Token)).Error; } finally { Directory.Delete(path, true); } }
+        { var path = Directory.CreateTempSubdirectory("cerberus-uc51-race-").FullName; try { return (await new Records.RecordPermanentDeleteStore(fixture, new FileErasureLedger(path), new ArturRios.Cerberus.Shared.Configuration.CerberusOptions { RetentionInterval = "00:00:30" }, TimeProvider.System).DeleteAsync(new RecordPermanentDeleteRequest(w.State.Actor, w.State.Verifier, w.Root.ResourceId, w.Root.Revision), ct.Token)).Error; } finally { Directory.Delete(path, true); } }
     }
     [FunctionalFact]
     public async Task GivenPreviouslyClaimedTrashJob_WhenRestoreCommits_ThenOldWorkerCannotCompleteIt()
@@ -136,7 +146,7 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         var claim = await jobs.TryClaimAsync(job.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5), default);
         Assert.NotNull(claim);
         Assert.Null((await new TrashRestoreStore(fixture).RestoreAsync(Request(w), default)).Error);
-        Assert.False(await jobs.TryCompleteAsync(claim!, DateTimeOffset.UtcNow, default));
+        Assert.False(await jobs.TryCompleteAsync(claim, DateTimeOffset.UtcNow, default));
         await TrashRestoreSetup.NoOperation(fixture, w.Root.OperationId);
     }
     [FunctionalTheory]
@@ -161,7 +171,9 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         var hook = new Boundary(phase, true, () => { if (cancel) { ct.Cancel(); throw new OperationCanceledException(ct.Token); } throw new NpgsqlException("fixture mutation failure"); });
         var store = new TrashRestoreStore(new ProfileSetup.Factory(fixture, hook));
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.RestoreAsync(Request(w), ct.Token));
+        }
         else
         { var r = await store.RestoreAsync(Request(w), default); Assert.Equal("persistence_unavailable", r.Error); Assert.Null(r.Data); }
         Assert.True(hook.Reached, phase);
@@ -176,13 +188,13 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         await using (var db = fixture.CreateContext())
         {
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
-            db.ProfileRecords.Add(new() { AccountId = s.InternalId, ProfileId = profile, RecordId = items.Record.Id });
-            db.ProfileFolders.Add(new() { AccountId = s.InternalId, ProfileId = profile, FolderId = items.Folder.Id });
-            db.CollectionRecords.Add(new() { AccountId = s.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+            db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = profile, RecordId = items.Record.Id });
+            db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = profile, FolderId = items.Folder.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
             await db.SaveChangesAsync();
         }
         var root = await TrashRestoreSetup.TrashAsync(fixture, s, cascade ? "folder" : "record", cascade ? items.Folder.PublicId : items.Record.PublicId, 1, cascade ? items.Folder.Id : items.Record.Id, items.Record.EditedAt);
-        return new(s, items, profile, root);
+        return new World(s, items, profile, root);
     }
     private sealed record World(ProfileSetup.State State, AssociationSetup.ResourceSet Items, long Profile, TrashRestoreSetup.Root Root);
     private static TrashRestoreRequest Request(World w) => new(w.State.Actor, w.State.Verifier, w.Root.OperationId, w.Root.Revision);

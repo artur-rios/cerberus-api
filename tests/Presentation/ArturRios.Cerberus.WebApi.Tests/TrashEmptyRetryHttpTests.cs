@@ -1,10 +1,7 @@
 using System.Net;
-using System.Text.Json;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.TestSupport;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,14 +25,26 @@ public partial class TrashRestoreHttpTests
         var work = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId);
         Assert.Null(work.CompletedAt);
         using (var list = await Send(s))
+        {
             Assert.Empty((await Success(list)).GetProperty("items").EnumerateArray());
+        }
+
         using (var restore = await Send(s, "/api/trash/" + op.PublicId + "/restore", HttpMethod.Post, Bytes(new { expectedRevision = 2 })))
+        {
             await Failure(restore, 404, "not_found");
+        }
+
         using (var busy = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = 1 })))
+        {
             await Failure(busy, 503, "persistence_unavailable");
+        }
+
         await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         using (var retry = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = 1 })))
+        {
             CheckEmptyResult(await Success(retry), s.AccountId, 1, "record");
+        }
+
         Assert.False(await db.Records.AnyAsync(x => x.PublicId == id));
         Assert.NotNull((await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.Id == work.Id)).CompletedAt);
     }
@@ -47,10 +56,16 @@ public partial class TrashRestoreHttpTests
         var s = await Setup(keys);
         var active = Guid.NewGuid();
         using (var r = await Send(s, "/api/records", HttpMethod.Post, Bytes(new { recordId = active, envelope = Envelope(), editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), folderId = (Guid?)null })))
+        {
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
+        }
+
         string before;
         using (var read = await Send(s, "/api/records/" + active))
+        {
             before = (await Success(read)).GetRawText();
+        }
+
         await CreateTrashRecord(s, []);
         foreach (var kind in new[] { "folder", "collection", "profile" })
         {
@@ -60,13 +75,18 @@ public partial class TrashRestoreHttpTests
             {
                 "folder" => new { folderId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), parentFolderId = (Guid?)null },
                 "collection" => new { collectionId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), recordIds = Array.Empty<Guid>(), folderIds = Array.Empty<Guid>() },
-                _ => new ProfileCreateInput(id, env, new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
+                _ => new ProfileCreateInput(id, env, new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
             };
             var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : "folders");
             using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))
+            {
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            }
+
             using (var trashed = await Send(s, route + "/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 })))
+            {
                 await Success(trashed);
+            }
         }
         using var response = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = 1 }));
         var data = await Success(response);
@@ -75,7 +95,10 @@ public partial class TrashRestoreHttpTests
         Assert.Equal(4, data.GetProperty("counts").GetArrayLength());
         Assert.All(data.GetProperty("counts").EnumerateArray(), c => Assert.Equal(1, c.GetProperty("count").GetInt64()));
         using (var read = await Send(s, "/api/records/" + active))
+        {
             Assert.Equal(before, (await Success(read)).GetRawText());
+        }
+
         await using var db = fixture.Context();
         Assert.Equal(1, await db.Records.CountAsync(x => x.AccountId == s.Id));
         Assert.False(await db.TrashOperations.AnyAsync(x => x.AccountId == s.Id));
@@ -83,7 +106,9 @@ public partial class TrashRestoreHttpTests
         Assert.False(await db.Collections.AnyAsync(x => x.AccountId == s.Id));
         Assert.False(await db.Profiles.AnyAsync(x => x.AccountId == s.Id));
         if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC52_JSON") == "1")
+        {
             await File.WriteAllTextAsync("/tmp/cerberus-uc52-http-mixed.json", data.GetRawText());
+        }
     }
     [FunctionalFact]
     public async Task GivenPresentEmptyRawVaultHeader_WhenEmptyingTrash_Then400WithoutIntent()

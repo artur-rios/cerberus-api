@@ -1,11 +1,12 @@
 using System.Data.Common;
 using System.Security.Cryptography;
-using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
 using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Software;
+using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Software;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -86,15 +87,22 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
         await Sql("UPDATE cerberus.software_grant SET state=1 WHERE public_id={0}", s.Grant);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         if (change == "expiry")
+        {
             await Sql("UPDATE cerberus.vault_access_session SET expires_at={0} WHERE handle_verifier={1}", deadline, s.Owner.Verifier);
+        }
+
         var before = await SoftwareGrantSetup.Aggregate(fixture, s.Grant);
         await using var blocker = fixture.CreateContext();
         await using var tx = await blocker.Database.BeginTransactionAsync();
         var targetId = phase switch { "account" => s.Owner.InternalId, "profile" => profile, "collection" => s.Items.Collection.Id, "record" => s.Items.Record.Id, _ => 0 };
         if (phase == "vault_access_session")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE handle_verifier={s.Owner.Verifier} FOR UPDATE");
+        }
         else if (phase == "software_grant")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.software_grant WHERE public_id={s.Grant} FOR UPDATE");
+        }
         else
         { var statement = "SELECT FROM cerberus." + phase + " WHERE id={0} FOR UPDATE"; await blocker.Database.ExecuteSqlRawAsync(statement, targetId); }
         var holder = await blocker.Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"").SingleAsync();
@@ -108,17 +116,25 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
             await Blocked(holder, waiter, ct.Token);
             Assert.False(pending.IsCompleted);
             if (change == "expiry")
+            {
                 await RealTime.Past(deadline, ct.Token);
+            }
             else if (change == "selection")
+            {
                 await blocker.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.profile_record WHERE profile_id={profile} AND record_id={s.Items.Record.Id}", ct.Token);
+            }
             else if (phase == "record")
+            {
                 await blocker.Database.ExecuteSqlRawAsync(change == "trash"
                 ? "UPDATE cerberus.record SET deleted_at=statement_timestamp() WHERE id={0}"
                 : "UPDATE cerberus.record SET revision=revision+1 WHERE id={0}", [s.Items.Record.Id], ct.Token);
+            }
             else
+            {
                 await blocker.Database.ExecuteSqlRawAsync(change == "trash"
                 ? "UPDATE cerberus.collection SET deleted_at=statement_timestamp() WHERE id={0}"
                 : "UPDATE cerberus.collection SET revision=revision+1 WHERE id={0}", [s.Items.Collection.Id], ct.Token);
+            }
         }
         finally { await tx.CommitAsync(); }
         Assert.Equal(error, (await pending).Error);
@@ -162,7 +178,10 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
             await observer.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE id={s.Items.Record.Id} OR id={other.Record.Id} FOR UPDATE NOWAIT");
         }
         else
+        {
             await observer.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE id={records[1].Id} FOR UPDATE NOWAIT");
+        }
+
         ct.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
         await held.RollbackAsync();
@@ -226,18 +245,18 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
             var input = new ProtectionChange(s.Owner.AccountId, 1, 1, "rewrap", s.Protection.Rewrap() with { AuthorKey = ProtectionFixture.Public(s.Author) }, []);
             var raw = SoftwareGrantSetup.Bytes(input);
             var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-            protection = new(s.Owner.Actor, s.Owner.Verifier, challenge.ChallengeId, s.Protection.Sign(challenge), raw, input);
+            protection = new ProtectionChangeRequest(s.Owner.Actor, s.Owner.Verifier, challenge.ChallengeId, s.Protection.Sign(challenge), raw, input);
         }
         async Task<string?> Write(IDbContextFactory<AppDbContext> factory, CancellationToken ct)
         {
             var time = DateTimeOffset.UtcNow;
             return writer switch
             {
-                "recordUpdate" => (await new RecordUpdateStore(factory).UpdateAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, new(1, ProfileSetup.Envelope(), time)), ct)).Error,
-                "collectionUpdate" => (await new CollectionUpdateStore(factory).UpdateAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new(1, ProfileSetup.Envelope(), time)), ct)).Error,
-                "membership" => (await new CollectionMembershipStore(factory).SetAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new(1, ProfileSetup.Envelope(), time, [s.Items.Record.PublicId], [])), ct)).Error,
-                "recordTrash" => (await new RecordTrashStore(factory).TrashAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, 1), ct)).Error,
-                "collectionTrash" => (await new CollectionTrashStore(factory).TrashAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, 1), ct)).Error,
+                "recordUpdate" => (await new RecordUpdateStore(factory).UpdateAsync(new RecordUpdateRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), time)), ct)).Error,
+                "collectionUpdate" => (await new CollectionUpdateStore(factory).UpdateAsync(new CollectionUpdateRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new CollectionUpdateInput(1, ProfileSetup.Envelope(), time)), ct)).Error,
+                "membership" => (await new CollectionMembershipStore(factory).SetAsync(new CollectionMembershipRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new CollectionMembershipInput(1, ProfileSetup.Envelope(), time, [s.Items.Record.PublicId], [])), ct)).Error,
+                "recordTrash" => (await new RecordTrashStore(factory).TrashAsync(new RecordTrashRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, 1), ct)).Error,
+                "collectionTrash" => (await new CollectionTrashStore(factory).TrashAsync(new CollectionTrashRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, 1), ct)).Error,
                 _ => (await new VaultProtectionChangeStore(factory).ChangeAsync(protection!, ct)).Error
             };
         }
@@ -375,22 +394,25 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
     {
         await using var observer = fixture.CreateContext();
         while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct))
+        {
             await Task.Delay(20, ct);
+        }
+
         Assert.True(await observer.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT FROM pg_locks WHERE pid={waiter} AND NOT granted) AS \"Value\"").SingleAsync(ct));
     }
     private sealed class Before(Func<DbCommand, bool> matches, Func<DbCommand, Task> act) : DbCommandInterceptor
     {
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (matches(c)) await act(c); return result; }
+        { if (matches(c)) { await act(c); } return result; }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (matches(c)) await act(c); return result; }
+        { if (matches(c)) { await act(c); } return result; }
     }
     private sealed class After(Func<DbCommand, bool> matches, Func<DbCommand, Task> act) : DbCommandInterceptor
     {
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int result, CancellationToken ct = default)
-        { if (matches(c)) await act(c); return result; }
+        { if (matches(c)) { await act(c); } return result; }
         public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData d, DbDataReader result, CancellationToken ct = default)
-        { if (matches(c)) await act(c); return result; }
+        { if (matches(c)) { await act(c); } return result; }
     }
     private sealed class Capture : DbCommandInterceptor
     {
@@ -399,8 +421,17 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> result, CancellationToken ct = default)
         {
             foreach (var table in new[] { "account", "vault_access_session", "profile", "collection", "record", "software_grant" })
+            {
                 if (Lock(c, table))
-                { Tables.Add(table); if (table is "collection" or "record") TargetLocks.Add(c.CommandText); }
+                {
+                    Tables.Add(table);
+                    if (table is "collection" or "record")
+                    {
+                        TargetLocks.Add(c.CommandText);
+                    }
+                }
+            }
+
             return ValueTask.FromResult(result);
         }
     }

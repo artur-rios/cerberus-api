@@ -69,13 +69,25 @@ public class SyncCursorTests
         var c = new SyncCursor(Options());
         var token = c.Encode(State());
         if (invalid == "empty")
+        {
             token = "";
+        }
+
         if (invalid == "format")
+        {
             token = "invalid!";
+        }
+
         if (invalid == "padding")
+        {
             token += "=";
+        }
+
         if (invalid == "oversized")
+        {
             token = new string('A', 2049);
+        }
+
         if (invalid is "nonce" or "tag" or "payload")
         {
             var raw = Convert.FromBase64String(token.Replace('-', '+').Replace('_', '/') + new string('=', (4 - token.Length % 4) % 4));
@@ -83,7 +95,10 @@ public class SyncCursorTests
             token = Convert.ToBase64String(raw).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
         if (invalid == "wrongKey")
+        {
             c = new SyncCursor(Options("different-durable-sync-fixture-key-32-bytes"));
+        }
+
         Assert.False(c.TryDecode(token, out var result));
         Assert.Null(result);
     }

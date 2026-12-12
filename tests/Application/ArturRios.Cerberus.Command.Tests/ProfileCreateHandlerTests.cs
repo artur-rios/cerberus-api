@@ -28,13 +28,25 @@ public class ProfileCreateHandlerTests
         var c = Command(client, scoped);
         c.SetContext(invalid == "actor" ? Guid.Empty : _actor, invalid == "missing" ? null : invalid == "empty" ? "" : invalid == "bad" ? "bad" : Access);
         if (invalid == "id")
+        {
             c.ProfileId = Guid.Empty;
+        }
+
         if (invalid == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (invalid == "wrapper")
+        {
             c.KeyWrappers = null!;
+        }
+
         if (invalid == "relationships")
+        {
             c.RecordIds = null!;
+        }
+
         var result = await Handler(new Mock<IProfileCreateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.False(result.Success);

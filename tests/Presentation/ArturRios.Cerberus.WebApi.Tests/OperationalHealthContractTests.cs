@@ -14,7 +14,10 @@ public sealed class OperationalHealthContractTests
         using var host = b.Build();
         var doc = host.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
         foreach (var path in new[] { "/health/live", "/health/ready", "/health/details" })
+        {
             Assert.Contains(path, doc.Paths.Keys);
+        }
+
         var schemas = doc.Components!.Schemas!;
         Assert.Equal(["status"], schemas["HealthStatus"].Required);
         Assert.False(schemas["HealthStatus"].AdditionalPropertiesAllowed);
@@ -25,7 +28,10 @@ public sealed class OperationalHealthContractTests
         // 413 is the request limit's and 500 SafeFailureMiddleware's, both before routing; 400, 408, 414, 431 and 505 Kestrel's.
         Assert.Equal(["200", "400", "401", "403", "408", "413", "414", "431", "500", "503", "505"], details.Responses!.Keys.Order());
         foreach (var code in new[] { "401", "403" })
+        {
             Assert.Equal("ProcessOutput", Assert.IsType<OpenApiSchemaReference>(details.Responses[code].Content!["application/json"].Schema!).Reference.Id);
+        }
+
         Assert.NotEmpty(details.Responses["503"].Content!["application/json"].Schema!.OneOf!);
     }
 }

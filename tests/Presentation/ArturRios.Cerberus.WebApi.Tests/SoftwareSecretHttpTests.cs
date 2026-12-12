@@ -65,7 +65,9 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
             Assert.DoesNotContain("vaultAccess", raw);
             Assert.DoesNotContain("email", raw);
             if (i == 0)
+            {
                 await File.WriteAllTextAsync($"/tmp/cerberus-uc43-http-{kind}-{member}.json", raw);
+            }
         }
         Assert.Equal(2, identity.Calls);
         Assert.Equal(token, identity.LastBearer);
@@ -94,7 +96,10 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         var token = mode == "person" ? RegistrationApiFixture.Token(c.Identity.ApplicationId) : Token(c.Identity, mode);
         using var request = Request(c, token);
         if (mode == "duplicateBearer")
+        {
             request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        }
+
         using var response = await client.SendAsync(request);
         await Failure(response, 401, "authentication_required");
         Assert.Equal(0, identity.Calls);
@@ -121,9 +126,15 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         var uri = request.RequestUri!.OriginalString;
         request.RequestUri = new Uri(mode switch { "missing" => $"/api/software-secrets?kind=record&id={c.Input.Id:D}", "extra" => uri + "&ownerId=" + Guid.NewGuid(), "duplicate" => uri + "&id=" + c.Input.Id, "upper" => uri.Replace(c.Input.Id.ToString(), c.Input.Id.ToString().ToUpperInvariant()), "empty" => uri.Replace(c.Input.GrantId.ToString(), Guid.Empty.ToString()), "folder" => uri.Replace("kind=record", "kind=folder"), "wrongCollection" => uri + "&collectionId=not-a-guid", "emptyCollection" => uri + "&collectionId=", _ => uri }, UriKind.Relative);
         if (mode == "body")
+        {
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        }
+
         if (mode is "vault" or "proof")
+        {
             request.Headers.Add(mode == "vault" ? "X-Cerberus-Vault-Access" : "X-Cerberus-Proof", "private-human-authority");
+        }
+
         using var response = await client.SendAsync(request);
         await Failure(response, 400, "validation_failed");
         Assert.Equal(0, identity.Calls);
@@ -164,15 +175,30 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         using var client = host.CreateClient();
         await using var db = fixture.Context();
         if (mode == "revoked")
+        {
             await db.SoftwareGrants.Where(x => x.PublicId == c.Input.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, SoftwareGrantState.Revoked));
+        }
+
         if (mode == "trash")
+        {
             await db.Records.Where(x => x.PublicId == c.Input.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (mode == "account")
+        {
             await db.Accounts.Where(x => x.PublicId == c.Details.OwnerAccountId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+        }
+
         if (mode == "binding")
+        {
             await db.SoftwareGrantRecords.Where(x => x.GrantId == db.SoftwareGrants.Where(g => g.PublicId == c.Input.GrantId).Select(g => g.Id).Single()).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1]));
+        }
+
         if (mode == "target")
+        {
             c = c with { Input = c.Input with { Id = Guid.NewGuid() } };
+        }
+
         using var request = Request(c, Token(c.Identity));
         using var response = await client.SendAsync(request);
         await Failure(response, status, status == 404 ? "not_found" : "persistence_unavailable");
@@ -192,7 +218,10 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(c.Identity));
         if (method != "GET")
+        {
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        }
+
         using var response = await client.SendAsync(request);
         await Failure(response, 401, "authentication_required");
         Assert.Equal(0, identity.Calls);
@@ -230,11 +259,19 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         db.SoftwareGrants.Add(grant);
         await db.SaveChangesAsync();
         if (member || kind == "collection")
+        {
             db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = account.Id, GrantId = grant.Id, CollectionId = collection!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
+        }
         else
+        {
             db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = account.Id, GrantId = grant.Id, RecordId = record!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
+        }
+
         if (member)
+        {
             db.CollectionRecords.Add(new CollectionRecord { AccountId = account.Id, CollectionId = collection!.Id, RecordId = record!.Id });
+        }
+
         await db.SaveChangesAsync();
         return c;
     }
@@ -273,7 +310,10 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
     {
         var payload = new Dictionary<string, object> { { "iss", "fixture-issuer" }, { "aud", mode == "audience" ? "fixture-audience" : "fixture-applications" }, { "tokenKind", mode == "kind" ? "person" : "application" }, { "id", identity.ApplicationId.ToString("D") }, { "scopeId", (mode == "scope" ? Guid.NewGuid() : identity.ScopeId).ToString("D") }, { "credentialId", mode == "credential" ? "invalid" : identity.CredentialId.ToString("D") }, { "iat", DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds() }, { "nbf", DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds() }, { "exp", mode == "expired" ? DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds() : identity.ExpiresAt.ToUnixTimeSeconds() } };
         if (mode == "role")
+        {
             payload["roleId"] = 3;
+        }
+
         var signed = ProtectionFixture.Encode(Bytes(new { alg = "HS256", typ = "JWT" })) + "." + ProtectionFixture.Encode(Bytes(payload));
         return signed + "." + ProtectionFixture.Encode(HMACSHA256.HashData(Encoding.UTF8.GetBytes(mode == "signature" ? "wrong-fixture-only-signing-key-32-characters" : "fixture-only-signing-key-32-characters"), Encoding.ASCII.GetBytes(signed)));
     }
@@ -288,7 +328,10 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal([code], doc.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
         if (doc.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
         Assert.DoesNotContain("private", raw);
         Assert.DoesNotContain("ciphertext", raw);
     }

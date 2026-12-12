@@ -19,10 +19,16 @@ public sealed class RegistrationStore(IDbContextFactory<AppDbContext> factory) :
             {
                 await LockAsync(context, request.IdentityLock, cancellationToken);
                 if (await ErasedAsync(context, request.AccountId, cancellationToken))
+                {
                     return new RegistrationResult(Error: "not_found");
+                }
+
                 var existing = await context.RegistrationOperations.SingleOrDefaultAsync(x => x.OperationId == request.OperationId, cancellationToken);
                 if (existing is not null && (existing.RequestFingerprint != request.RequestFingerprint || existing.AccountPublicId != request.AccountId))
+                {
                     return new RegistrationResult(Error: "registration_conflict");
+                }
+
                 if (existing is null)
                 {
                     context.RegistrationOperations.Add(new RegistrationOperation
@@ -62,9 +68,13 @@ public sealed class RegistrationStore(IDbContextFactory<AppDbContext> factory) :
             $"SELECT * FROM cerberus.registration_operation WHERE operation_id = {request.OperationId} FOR UPDATE").ToListAsync(cancellationToken);
         var operation = operations.Single();
         if (await ErasedAsync(context, request.AccountId, cancellationToken))
+        {
             return new RegistrationResult(Error: "not_found");
+        }
+
         var identity = await establishIdentity(cancellationToken);
         if (identity.Status != RegistrationIdentityStatus.Verified)
+        {
             return new RegistrationResult(Error: identity.Status switch
             {
                 RegistrationIdentityStatus.Denied => "identity_proof_required",
@@ -72,24 +82,44 @@ public sealed class RegistrationStore(IDbContextFactory<AppDbContext> factory) :
                 RegistrationIdentityStatus.NotFound => "not_found",
                 _ => "identity_unavailable"
             });
+        }
+
         if (identity.IdentityId is null || identity.IdentityId == Guid.Empty)
+        {
             return new RegistrationResult(Error: "identity_unavailable");
+        }
+
         if (operation.CompletedIdentityId is not null && operation.CompletedIdentityId != identity.IdentityId)
+        {
             return new RegistrationResult(Error: "not_found");
+        }
+
         if (await ErasedAsync(context, request.AccountId, cancellationToken))
+        {
             return new RegistrationResult(Error: "not_found");
+        }
+
         var account = await context.Accounts.SingleOrDefaultAsync(x => x.HeimdallPublicId == identity.IdentityId, cancellationToken);
         if (account is not null)
         {
             if (operation.CompletedIdentityId is null || account.PublicId != request.AccountId)
+            {
                 return new RegistrationResult(Error: "registration_conflict");
+            }
+
             if (account.State != AccountState.Active)
+            {
                 return new RegistrationResult(Error: "authentication_required");
+            }
+
             return new RegistrationResult(account.PublicId, 1, Replayed: true);
         }
         // A completed operation whose account has disappeared must never recreate it.
         if (operation.CompletedIdentityId is not null || await context.Accounts.AnyAsync(x => x.PublicId == request.AccountId, cancellationToken))
+        {
             return new RegistrationResult(Error: "not_found");
+        }
+
         context.Accounts.Add(new Account { PublicId = request.AccountId, HeimdallPublicId = identity.IdentityId.Value, DetailsEnvelope = request.DetailsEnvelope });
         operation.CompletedIdentityId = identity.IdentityId;
         await context.SaveChangesAsync(cancellationToken);

@@ -40,9 +40,14 @@ public class ProfileAssociationSchemaTests(PostgresFixture fixture) : IClassFixt
         var items = await AssociationSetup.Items(fixture, foreign);
         await using var db = fixture.CreateContext();
         if (kind == "record")
+        {
             db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p, RecordId = items.Record.Id });
+        }
         else
+        {
             db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = p, FolderId = items.Folder.Id });
+        }
+
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
     [FunctionalTheory]
@@ -59,7 +64,24 @@ public class ProfileAssociationSchemaTests(PostgresFixture fixture) : IClassFixt
         var items = await AssociationSetup.Items(fixture, s);
         await using var db = fixture.CreateContext();
         void Add()
-        { if (kind == "record") db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p, RecordId = items.Record.Id }); else if (kind == "folder") db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = p, FolderId = items.Folder.Id }); else if (kind == "collection") db.ProfileCollections.Add(new ProfileCollection { ProfileId = p, CollectionId = items.Collection.Id }); else db.CollectionGrants.Add(new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = items.Collection.Id, RecipientAccountId = recipient.InternalId, RecipientKeyEnvelope = [1] }); }
+        {
+            if (kind == "record")
+            {
+                db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p, RecordId = items.Record.Id });
+            }
+            else if (kind == "folder")
+            {
+                db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = p, FolderId = items.Folder.Id });
+            }
+            else if (kind == "collection")
+            {
+                db.ProfileCollections.Add(new ProfileCollection { ProfileId = p, CollectionId = items.Collection.Id });
+            }
+            else
+            {
+                db.CollectionGrants.Add(new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = items.Collection.Id, RecipientAccountId = recipient.InternalId, RecipientKeyEnvelope = [1] });
+            }
+        }
         Add();
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
@@ -78,9 +100,13 @@ public class ProfileAssociationSchemaTests(PostgresFixture fixture) : IClassFixt
         var other = await AssociationSetup.Items(fixture, foreign);
         await using var db = fixture.CreateContext();
         if (kind == "record")
+        {
             await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.record SET folder_id={other.Folder.Id} WHERE id={items.Record.Id}"));
+        }
         else
+        {
             await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.folder SET parent_folder_id={other.Folder.Id} WHERE id={items.Folder.Id}"));
+        }
     }
     [FunctionalTheory]
     [InlineData("record")]
@@ -93,11 +119,18 @@ public class ProfileAssociationSchemaTests(PostgresFixture fixture) : IClassFixt
         var items = await AssociationSetup.Items(fixture, s);
         await using var db = fixture.CreateContext();
         if (kind == "record")
+        {
             db.Records.Add(new VaultRecord { AccountId = s.InternalId, PublicId = items.Record.PublicId, Envelope = [1], EditedAt = DateTimeOffset.UtcNow });
+        }
         else if (kind == "folder")
+        {
             db.Folders.Add(new VaultFolder { AccountId = s.InternalId, PublicId = items.Folder.PublicId, Envelope = [1], EditedAt = DateTimeOffset.UtcNow });
+        }
         else
+        {
             db.Collections.Add(new VaultCollection { AccountId = s.InternalId, PublicId = items.Collection.PublicId, Envelope = [1], EditedAt = DateTimeOffset.UtcNow });
+        }
+
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
 }

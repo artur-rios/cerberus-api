@@ -28,9 +28,15 @@ public class UploadSyncEditsHandlerTests
         var command = Command();
         command.SetContext(kind == "identity" ? Guid.Empty : s_actor, kind == "missing" ? null : kind == "handle" ? "invalid" : Access);
         if (kind == "empty")
+        {
             command.Edits = [];
+        }
+
         if (kind == "duplicate")
+        {
             command.Edits = [Edit(), Edit()];
+        }
+
         var output = await new UploadSyncEditsHandler(new Mock<ISyncEditsStore>(MockBehavior.Strict).Object, s_options).HandleAsync(command);
         Assert.Contains(error, output.Errors);
         Assert.Null(output.Data);

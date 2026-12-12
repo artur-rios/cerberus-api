@@ -80,25 +80,55 @@ public class RecoveryReplacementTests
         var old = current.Material;
         PublicJwk? key = invalid switch { "oldRecovery" => old.RecoveryVerifier, "unlock" => old.UnlockVerifier, "recipient" => old.RecipientKey, "author" => old.AuthorKey, _ => null };
         if (key is not null)
+        {
             r = r with { NewRecoveryVerifier = key, RecoveryWrapper = r.RecoveryWrapper with { ProofKeyFingerprint = key.Fingerprint() } };
+        }
+
         if (invalid == "slot")
+        {
             r = r with { PasswordWrapper = r.PasswordWrapper with { KeyEpoch = 3 }, RecoveryWrapper = r.RecoveryWrapper with { KeyEpoch = 3 } };
+        }
+
         if (invalid == "generation")
+        {
             r = r with { RecoveryWrapper = r.RecoveryWrapper with { Generation = 3 } };
+        }
+
         if (invalid == "slotOverflow")
+        {
             old = old with { PasswordWrapper = old.PasswordWrapper with { KeyEpoch = 9007199254740991 }, RecoveryWrapper = old.RecoveryWrapper with { KeyEpoch = 9007199254740991 } };
+        }
+
         if (invalid == "generationOverflow")
+        {
             old = old with { RecoveryWrapper = old.RecoveryWrapper with { Generation = 9007199254740991 } };
+        }
+
         if (invalid == "passwordSalt")
+        {
             r = r with { PasswordWrapper = r.PasswordWrapper with { KeySalt = old.PasswordWrapper.KeySalt } };
+        }
+
         if (invalid == "passwordNonce")
+        {
             r = r with { PasswordWrapper = r.PasswordWrapper with { Nonce = old.PasswordWrapper.Nonce } };
+        }
+
         if (invalid == "kdfSalt")
+        {
             r = r with { PasswordWrapper = r.PasswordWrapper with { Kdf = r.PasswordWrapper.Kdf with { Salt = old.PasswordWrapper.Kdf.Salt } } };
+        }
+
         if (invalid == "recoverySalt")
+        {
             r = r with { RecoveryWrapper = r.RecoveryWrapper with { KeySalt = old.RecoveryWrapper.KeySalt } };
+        }
+
         if (invalid == "recoveryNonce")
+        {
             r = r with { RecoveryWrapper = r.RecoveryWrapper with { Nonce = old.RecoveryWrapper.Nonce } };
+        }
+
         Assert.False(r.IsValidTransition(old));
     }
 

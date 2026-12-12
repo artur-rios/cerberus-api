@@ -18,9 +18,15 @@ public sealed class FolderReadStore(IDbContextFactory<AppDbContext> factory) : I
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<FolderReadDetails>(Error: "authentication_required");
+        }
+
         if (request.FolderId == Guid.Empty)
+        {
             return new VaultResult<FolderReadDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -124,13 +130,25 @@ public sealed class FolderReadStore(IDbContextFactory<AppDbContext> factory) : I
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
+            {
                 return new VaultResult<FolderReadDetails>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
+            {
                 return new VaultResult<FolderReadDetails>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
+            {
                 return new VaultResult<FolderReadDetails>(Error: "persistence_unavailable");
+            }
+
             if (snapshot.Item is null)
+            {
                 return new VaultResult<FolderReadDetails>(Error: "not_found");
+            }
+
             var grants = JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!;
             if (grants.Length > 0)
             {
@@ -139,13 +157,20 @@ public sealed class FolderReadStore(IDbContextFactory<AppDbContext> factory) : I
                 var pins = snapshot.Protection is null ? null : JsonSerializer.Deserialize<ProtectionEvidence>(snapshot.Protection, s_json);
                 if (pins is null || !CollectionGrantBinding.TryReadPins(Pins(pins.OwnerMaterial, pins.OwnerRevision, pins.OwnerEpoch, pins.OwnerGeneration), out var owner)
                     || !CollectionGrantBinding.TryReadPins(Pins(pins.RecipientMaterial, pins.RecipientRevision, pins.RecipientEpoch, pins.RecipientGeneration), out var recipient))
+                {
                     return new VaultResult<FolderReadDetails>(Error: "persistence_unavailable");
+                }
+
                 foreach (var evidence in grants)
+                {
                     if (!CollectionGrantBinding.IsBound(
                         new CollectionGrant { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
                         new VaultCollection { PublicId = evidence.CollectionId, KeyEpoch = evidence.CollectionEpoch, Envelope = Convert.FromHexString(evidence.CollectionEnvelope) },
                         pins.OwnerId, pins.RecipientIdentity, owner!, recipient!))
+                    {
                         return new VaultResult<FolderReadDetails>(Error: "persistence_unavailable");
+                    }
+                }
             }
             var item = JsonSerializer.Deserialize<Item>(snapshot.Item, s_json)!;
             return new VaultResult<FolderReadDetails>(new FolderReadDetails(new FolderListRow(item.FolderId, item.Revision, item.ServerSequence, item.EditedAt, Convert.FromHexString(item.Envelope)),

@@ -31,7 +31,7 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         var owner = kind == "foreign" ? await Setup(f) : s;
         var input = await Add(owner, f, scoped);
         await using (var db = fixture.Context())
-        { if (kind == "trash") await db.Profiles.Where(x => x.PublicId == input.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = input.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") { await db.Profiles.Where(x => x.PublicId == input.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = input.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         Authorize(RegistrationApiFixture.Token(s.Actor));
         var before = await Snapshot(owner);
         using var response = await Send((kind == "missing" ? Guid.NewGuid() : input.ProfileId).ToString(), s.Access);
@@ -55,7 +55,9 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         var before = await Snapshot(s);
         using var response = await Send((otherTarget ? two.ProfileId : one.ProfileId).ToString(), s.Access);
         if (otherTarget)
+        {
             await Failure(response, 404, "not_found");
+        }
         else
         { Assert.Equal(one.ProfileId, (await Profile(response)).ProfileId); return; }
         Assert.Equal(before, await Snapshot(s));
@@ -75,7 +77,7 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
     [InlineData("malformed", 400)]
     [InlineData("missing", 401)]
     public async Task GivenInvalidQueryOrAccess_WhenDeleting_ThenRejectWithoutChanges(string kind, int status)
-    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(f); var p = await Add(s, f, scoped); Authorize(RegistrationApiFixture.Token(s.Actor)); var before = await Snapshot(s); using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/profiles/" + p.ProfileId + (kind == "query" ? "?pageSize=1" : "")) { Content = JsonContent.Create(Input()) }; if (kind != "missing") request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", kind == "malformed" ? "bad" : s.Access); if (kind == "duplicate") request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); await Failure(response, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(f); var p = await Add(s, f, scoped); Authorize(RegistrationApiFixture.Token(s.Actor)); var before = await Snapshot(s); using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/profiles/" + p.ProfileId + (kind == "query" ? "?pageSize=1" : "")) { Content = JsonContent.Create(Input()) }; if (kind != "missing") { request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", kind == "malformed" ? "bad" : s.Access); } if (kind == "duplicate") { request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access); } using var response = await Gateway.Client.SendAsync(request); await Failure(response, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalFact]
     public async Task GivenRawEmptyAccess_WhenDeleting_Then400()
     { using var f = new ProtectionFixture(); var s = await Setup(f); using var host = new WebApplicationFactory<Program>(); var raw = JsonSerializer.SerializeToUtf8Bytes(Input(), ProtectionFixture.Json); var context = await host.Server.SendAsync(c => { c.Request.Method = "DELETE"; c.Request.Path = "/api/profiles/" + Guid.NewGuid(); c.Request.Headers.Authorization = "Bearer " + RegistrationApiFixture.Token(s.Actor); c.Request.Headers["X-Cerberus-Vault-Access"] = ""; c.Request.ContentType = "application/json"; c.Request.ContentLength = raw.Length; c.Request.Body = new MemoryStream(raw); }); Assert.Equal(400, context.Response.StatusCode); Assert.Contains("no-store", context.Response.Headers.CacheControl.ToString()); }
@@ -85,7 +87,7 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
     [InlineData("deleted", 401)]
     [InlineData("unavailable", 503)]
     public async Task GivenInvalidOrUnavailableIdentity_WhenDeleting_ThenFailClosed(string kind, int status)
-    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(f); var p = await Add(s, f, scoped); if (kind != "missing") Authorize(RegistrationApiFixture.Token(s.Actor, kind == "wrongscope" ? Guid.NewGuid() : null)); if (kind is "deleted" or "unavailable") { var pair = fixture.Users.Single(x => x.Value.Id == s.Actor); fixture.Users[pair.Key] = pair.Value with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" }; } var before = await Snapshot(s); using var response = await Send(p.ProfileId.ToString(), s.Access); await Failure(response, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(f); var p = await Add(s, f, scoped); if (kind != "missing") { Authorize(RegistrationApiFixture.Token(s.Actor, kind == "wrongscope" ? Guid.NewGuid() : null)); } if (kind is "deleted" or "unavailable") { var pair = fixture.Users.Single(x => x.Value.Id == s.Actor); fixture.Users[pair.Key] = pair.Value with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" }; } var before = await Snapshot(s); using var response = await Send(p.ProfileId.ToString(), s.Access); await Failure(response, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("missing", 404)]
     [InlineData("closing", 404)]
@@ -103,7 +105,7 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         var p = await Add(s, f, scoped);
         var actor = s.Actor;
         await using (var db = fixture.Context())
-        { if (kind == "missing") { actor = Guid.NewGuid(); fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password"); } if (kind == "closing") await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "selection") v.ProfileId = long.MaxValue; await db.SaveChangesAsync(); }
+        { if (kind == "missing") { actor = Guid.NewGuid(); fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password"); } if (kind == "closing") { await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "selection") { v.ProfileId = long.MaxValue; } await db.SaveChangesAsync(); }
         Authorize(RegistrationApiFixture.Token(actor));
         var before = await Snapshot(s);
         using var response = await Send(p.ProfileId.ToString(), s.Access);
@@ -125,7 +127,10 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         Authorize(RegistrationApiFixture.Token(s.Actor));
         Profile before;
         await using (var db = fixture.Context())
+        {
             before = await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == i.ProfileId);
+        }
+
         using var response = await Send(i.ProfileId.ToString(), s.Access);
         var data = await Profile(response);
         Assert.Equal(i.ProfileId, data.ProfileId);
@@ -162,7 +167,7 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         OpaqueAccessHandle.TryHash(selected, out var hash);
         OpaqueAccessHandle.TryHash(unrelated, out var otherHash);
         await using (var db = fixture.Context())
-        { var p = await db.Profiles.SingleAsync(x => x.PublicId == one.ProfileId); var p2 = await db.Profiles.SingleAsync(x => x.PublicId == two.ProfileId); foreach (var pair in new[] { (hash, p.Id), (otherHash, p2.Id) }) db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, HandleVerifier = pair.Item1, ProfileId = pair.Item2, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); }
+        { var p = await db.Profiles.SingleAsync(x => x.PublicId == one.ProfileId); var p2 = await db.Profiles.SingleAsync(x => x.PublicId == two.ProfileId); foreach (var pair in new[] { (hash, p.Id), (otherHash, p2.Id) }) { db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, HandleVerifier = pair.Item1, ProfileId = pair.Item2, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); } await db.SaveChangesAsync(); }
         Authorize(RegistrationApiFixture.Token(s.Actor));
         using var deleted = await Send(one.ProfileId.ToString(), selected);
         await Profile(deleted);
@@ -240,7 +245,10 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
         Assert.Single(results, x => x.StatusCode == HttpStatusCode.OK);
         await Failure(Assert.Single(results, x => x.StatusCode != HttpStatusCode.OK), 404, "not_found");
         foreach (var r in results)
+        {
             r.Dispose();
+        }
+
         await using var db = fixture.Context();
         Assert.Single(await db.TrashOperations.Where(x => x.AccountId == s.InternalId).ToArrayAsync());
     }
@@ -273,13 +281,23 @@ public class ProfileTrashHttpTests(RegistrationApiFixture fixture, SharedApiHost
     { var id = Guid.NewGuid(); var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, f.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UtcNow, [], [], []); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/profiles") { Content = JsonContent.Create(input) }; request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); Assert.Equal(HttpStatusCode.Created, response.StatusCode); return input; }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16]));
     private Task<HttpResponseMessage> Send(string id, string? access, DeleteBody? input = null)
-    { var request = new HttpRequestMessage(HttpMethod.Delete, "/api/profiles/" + id) { Content = JsonContent.Create(input ?? Input()) }; if (access is not null) request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", access); return Gateway.Client.SendAsync(request); }
+    { var request = new HttpRequestMessage(HttpMethod.Delete, "/api/profiles/" + id) { Content = JsonContent.Create(input ?? Input()) }; if (access is not null) { request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", access); } return Gateway.Client.SendAsync(request); }
     private async Task<string> Snapshot(State s)
     { await using var db = fixture.Context(); return JsonSerializer.Serialize(new { Account = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.InternalId), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync() }); }
     private static async Task<DeleteProfileOutput> Profile(HttpResponseMessage response)
     { Assert.Equal(HttpStatusCode.OK, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); var r = await response.Content.ReadFromJsonAsync<DataOutput<DeleteProfileOutput>>(); Assert.True(r!.Success); return r.Data!; }
     private static async Task Failure(HttpResponseMessage response, int status, string? error = null)
-    { Assert.Equal((HttpStatusCode)status, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); var r = await response.Content.ReadFromJsonAsync<DataOutput<DeleteProfileOutput>>(); Assert.False(r!.Success); Assert.Null(r.Data); if (error is not null) Assert.Contains(error, r.Errors); }
+    {
+        Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var r = await response.Content.ReadFromJsonAsync<DataOutput<DeleteProfileOutput>>();
+        Assert.False(r!.Success);
+        Assert.Null(r.Data);
+        if (error is not null)
+        {
+            Assert.Contains(error, r.Errors);
+        }
+    }
     private sealed record DeleteBody(long ExpectedRevision);
     private static DeleteBody Input() => new(1);
 }

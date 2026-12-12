@@ -132,7 +132,10 @@ public class RecordCreateContractTests
         var input = Input();
         var body = JsonSerializer.Serialize(input, s_json);
         if (absent)
+        {
             body = body.Replace(",\"folderId\":null", "");
+        }
+
         var parsed = JsonSerializer.Deserialize<RecordCreateInput>(body, s_json)!;
         Assert.True(parsed.IsValid());
         Assert.Null(parsed.FolderId);

@@ -75,7 +75,9 @@ public class ProfileListStoreTests(PostgresFixture fixture) : IClassFixture<Post
         if (error is null)
         { Assert.Equal(first.ProfileId, Assert.Single(page.Data!.Items).ProfileId); Assert.False(page.Data.HasMore); }
         else
+        {
             Assert.Null(page.Data);
+        }
     }
     [FunctionalTheory]
     [InlineData("missing", "not_found")]
@@ -103,33 +105,69 @@ public class ProfileListStoreTests(PostgresFixture fixture) : IClassFixture<Post
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (kind == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (kind == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (kind == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (kind is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (kind is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var result = await Store().ListAsync(new ProfileListRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, 10, 0, null), default);
         Assert.Equal(error, result.Error);
         if (error is not null)
+        {
             Assert.Null(result.Data);
+        }
+
         await using var check = fixture.CreateContext();
         Assert.Equal(1, await check.Profiles.CountAsync(x => x.AccountId == s.InternalId));
     }
@@ -170,7 +208,10 @@ public class ProfileListStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var first = await Add(s, owner, scoped);
         var second = await Add(s, owner, additionalScoped1);
         await using (var db = fixture.CreateContext())
+        {
             await db.Profiles.Where(x => x.PublicId == second.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.ServerSequence, kind == "zero" ? 0 : kind == "negative" ? -1 : kind == "excessive" ? long.MaxValue : first.ServerSequence));
+        }
+
         var result = await Store().ListAsync(new ProfileListRequest(s.Actor, s.Verifier, 1, 0, null), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Data);

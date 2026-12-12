@@ -18,7 +18,10 @@ internal static class AccountErasureExecution
         }
         // Every retained typed identifier is durable before any physical removal.
         foreach (var entry in entries)
+        {
             await ledger.RecordAsync(entry, cancellationToken);
+        }
+
         await using var purge = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await purge.Database.BeginTransactionAsync(cancellationToken);
         await AccountErasure.RemoveAsync(purge, id, claim, cancellationToken, entries);

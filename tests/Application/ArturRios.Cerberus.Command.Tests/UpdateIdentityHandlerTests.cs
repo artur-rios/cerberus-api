@@ -28,13 +28,25 @@ public class UpdateIdentityHandlerTests
         command.SetActor(invalid == "actor" ? Guid.Empty : s_actor, invalid == "token" ? "" : "original-token",
             invalid == "access" ? null : invalid == "emptyAccess" ? "" : invalid == "badAccess" ? "bad" : Handle);
         if (invalid == "name")
+        {
             command.Name = " ";
+        }
+
         if (invalid == "longName")
+        {
             command.Name = new string('x', 201);
+        }
+
         if (invalid == "email")
+        {
             command.Email = null!;
+        }
+
         if (invalid == "badEmail")
+        {
             command.Email = "invalid";
+        }
+
         var result = await Handler(new Mock<IIdentityUpdateStore>(MockBehavior.Strict).Object,
             new Mock<IHeimdallClient>(MockBehavior.Strict).Object).HandleAsync(command);
         Assert.False(result.Success);

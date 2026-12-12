@@ -157,9 +157,14 @@ public class RestoreTrashHandlerTests
         using var ct = new CancellationTokenSource();
         var store = new Mock<ITrashRestoreStore>(MockBehavior.Strict);
         if (kind == "caller")
+        {
             ct.Cancel();
+        }
         else
+        {
             store.Setup(x => x.RestoreAsync(new TrashRestoreRequest(s_actor, Verifier, s_operation, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+        }
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(Command(), ct.Token));
     }
     [UnitTheory]

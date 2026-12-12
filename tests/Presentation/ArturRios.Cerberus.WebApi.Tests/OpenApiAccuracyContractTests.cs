@@ -171,7 +171,10 @@ public sealed class OpenApiAccuracyContractTests
         foreach (var (type, schema) in recorder.Schemas)
         {
             if (contracts.GetDataContractForType(type) is not { DataType: DataType.Object, ObjectProperties: { } members })
+            {
                 continue;
+            }
+
             foreach (var member in members.Where(m => schema.Properties!.ContainsKey(m.Name) && CanBeNull(m.MemberInfo, nullability)))
             {
                 checkedMembers++;
@@ -221,7 +224,10 @@ public sealed class OpenApiAccuracyContractTests
     {
         if (member is not PropertyInfo property || property.DeclaringType is { IsGenericType: true } declaring
             && declaring.GetGenericTypeDefinition().GetProperty(property.Name)!.PropertyType.IsGenericParameter)
+        {
             return false;
+        }
+
         return Nullable.GetUnderlyingType(property.PropertyType) is not null
             || !property.PropertyType.IsValueType && nullability.Create(property).ReadState == NullabilityState.Nullable;
     }
@@ -237,7 +243,9 @@ public sealed class OpenApiAccuracyContractTests
         public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
         {
             if (schema is OpenApiSchema { Properties.Count: > 0 } target && context.MemberInfo is null && context.ParameterInfo is null)
+            {
                 Schemas[context.Type] = target;
+            }
         }
     }
 }

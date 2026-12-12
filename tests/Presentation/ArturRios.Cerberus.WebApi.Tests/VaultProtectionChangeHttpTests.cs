@@ -29,7 +29,10 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         var s = await Setup(client, false);
         Authorize(RegistrationApiFixture.Token(s.Actor));
         using (var init = await Gateway.Client.PostAsJsonAsync("/api/vault/protection", new { accountId = s.Id, expectedAccountRevision = 3, material = client.Material }))
+        {
             Assert.Equal(HttpStatusCode.Created, init.StatusCode);
+        }
+
         var access = await Unlock(client, 1);
         var change = Change(s, client, mode);
         var raw = Bytes(change);
@@ -49,7 +52,10 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         using (var material = await Gateway.Client.GetAsync("/api/vault/protection"))
         { Assert.Equal(HttpStatusCode.OK, material.StatusCode); Assert.Equal(change.Material, (await material.Content.ReadFromJsonAsync<DataOutput<VaultProtectionOutput>>())!.Data!.Material); }
         using (var old = await Read(access))
+        {
             await Failure(old, HttpStatusCode.Forbidden);
+        }
+
         var next = await Unlock(client, 2);
         using (var current = await Read(next))
         {
@@ -90,11 +96,20 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         Authorize(RegistrationApiFixture.Token(s.Actor));
         var change = Change(s, client);
         if (state == "foreign")
+        {
             change = change with { AccountId = Guid.NewGuid() };
+        }
+
         if (state == "staleProtection")
+        {
             change = change with { ExpectedProtectionRevision = 2 };
+        }
+
         if (state == "staleAccount")
+        {
             change = change with { ExpectedAccountRevision = 2 };
+        }
+
         var raw = Bytes(change);
         var c = await Challenge(raw);
         await using (var db = fixture.Context())
@@ -102,29 +117,62 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
             var a = await db.Accounts.SingleAsync(x => x.PublicId == s.Id);
             var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == a.Id);
             if (state == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (state == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (state == "noProtection")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == a.Id).ExecuteDeleteAsync();
+            }
+
             if (state == "missing")
+            {
                 await db.Accounts.Where(x => x.Id == a.Id).ExecuteDeleteAsync();
+            }
+
             if (state == "revoked")
+            {
                 session.Revoked = true;
+            }
+
             if (state == "profile")
+            {
                 session.ProfileId = 123;
+            }
+
             if (state == "expired")
+            {
                 session.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            }
+
             if (state == "policy")
+            {
                 session.PolicyRevision = 2;
+            }
+
             if (state == "generation")
+            {
                 session.RevocationGeneration = 2;
+            }
+
             await db.SaveChangesAsync();
         }
         if (state == "anonymous")
+        {
             Gateway.Client.DefaultRequestHeaders.Authorization = null;
+        }
+
         if (state == "scope")
+        {
             Authorize(RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (state is "deletedIdentity" or "identityUnavailable")
         { var pair = fixture.Users.Single(x => x.Value.Id == s.Actor); fixture.Users[pair.Key] = pair.Value with { Deleted = state == "deletedIdentity", IdentityUnavailable = state == "identityUnavailable" }; }
         var before = await Snapshot(s);
@@ -209,23 +257,47 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         var c = await Challenge(raw, invalid == "purpose" ? "unlock-account" : "change-protection");
         var before = await Snapshot(s);
         if (invalid == "body")
+        {
             raw = Encoding.UTF8.GetBytes(" " + Encoding.UTF8.GetString(raw));
+        }
+
         if (invalid == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/vault/protection" + (invalid == "query" ? "?owner=untrusted" : "")) { Content = new ByteArrayContent(raw) };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid == "gzip")
+        {
             request.Content.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid != "missingAccess")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", invalid == "badAccess" ? "bad" : s.Access);
+        }
+
         if (invalid != "missingChallenge")
+        {
             request.Headers.Add("X-Cerberus-Challenge-Id", invalid == "badChallenge" ? "bad" : c.ChallengeId.ToString());
+        }
+
         if (invalid != "missingProof")
+        {
             request.Headers.Add("X-Cerberus-Proof", invalid == "badProof" ? "bad" : invalid == "wrongKey" ? other.Sign(c) : client.Sign(c));
+        }
+
         if (invalid == "multipleAccess")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (invalid == "multipleProof")
+        {
             request.Headers.Add("X-Cerberus-Proof", client.Sign(c));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, (HttpStatusCode)status);
         Assert.Equal(before, await Snapshot(s));
@@ -265,7 +337,13 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
             var p = await db.VaultProtections.SingleAsync(x => db.Accounts.Any(y => y.Id == x.AccountId && y.PublicId == s.Id));
             Assert.Equal(responses[0].StatusCode == HttpStatusCode.OK ? a.Material : b.Material, JsonSerializer.Deserialize<ProtectionMaterial>(p.Material, ProtectionFixture.Json));
         }
-        finally { foreach (var r in responses) r.Dispose(); }
+        finally
+        {
+            foreach (var r in responses)
+            {
+                r.Dispose();
+            }
+        }
     }
 
     [FunctionalFact]
@@ -348,5 +426,14 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         return JsonSerializer.Serialize(new { Account = a, Protection = a is null ? null : await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == a.Id), Sessions = a is null ? [] : await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == a.Id).ToListAsync() });
     }
     private static async Task Failure(HttpResponseMessage r, HttpStatusCode status)
-    { Assert.Equal(status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); if (doc.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); }
+    {
+        Assert.Equal(status, r.StatusCode);
+        Assert.True(r.Headers.CacheControl?.NoStore);
+        using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+        if (doc.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+    }
 }

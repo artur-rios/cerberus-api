@@ -31,17 +31,29 @@ public sealed class AccountExportController(QueryMediator queries) : ControllerB
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var issued = User.FindAll("iat").ToArray();
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var issuedAt))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         access = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         var result = await queries.ExecuteQueryAsync<ExportAccountQuery, AccountExportOutput>(new ExportAccountQuery(actor, issuedAt, access, input.ExpectedRevision), cancellationToken);
         var lease = result.Data?.Lease;
         if (result.Success && lease is not null)
+        {
             return new AccountExportStreamResult(lease);
+        }
+
         if (lease is not null)
         { try { await lease.DisposeAsync(); } catch (Exception) {/* Unpublished ownership never escapes. */} }
         var code = result.Errors.FirstOrDefault(e => AccountExportMessages.StatusCodes.ContainsKey(e)) ?? "persistence_unavailable";

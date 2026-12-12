@@ -22,12 +22,18 @@ internal static class TrashProjection
             || row.Envelope is null || row.Kind is not ("record" or "folder" or "collection" or "profile")
             || (row.Kind == "collection" ? row.KeyEpoch is null : row.KeyEpoch is not null)
             || (row.Kind == "profile" ? row.KeyWrappers is null : row.KeyWrappers is not null))
+        {
             return false;
+        }
+
         try
         {
             var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(row.Envelope, s_json);
             if (envelope?.IsValid() != true)
+            {
                 return false;
+            }
+
             switch (row.Kind)
             {
                 case "record":
@@ -40,7 +46,10 @@ internal static class TrashProjection
                     break;
                 case "collection":
                     if (row.KeyEpoch != envelope.KeyEpoch)
+                    {
                         return false;
+                    }
+
                     item = new TrashCollectionItem(row.OperationId, row.ResourceId, row.Revision, row.ServerSequence,
                         row.EditedAt, row.DeletedAt, row.PurgeAt, envelope, row.KeyEpoch.Value);
                     break;
@@ -49,7 +58,10 @@ internal static class TrashProjection
                     if (keys?.IsValid() != true || keys.MasterKeyWrapper.GrantId != row.ResourceId
                         || keys.MasterKeyWrapper.RecipientIdentityId != actor || keys.MasterKeyWrapper.GrantRevision > row.Revision
                         || keys.MasterKeyWrapper.KeyEpoch != envelope.KeyEpoch)
+                    {
                         return false;
+                    }
+
                     item = new TrashProfileItem(row.OperationId, row.ResourceId, row.Revision, row.ServerSequence,
                         row.EditedAt, row.DeletedAt, row.PurgeAt, envelope, keys);
                     break;

@@ -13,7 +13,10 @@ public sealed record EncryptedEnvelope(string Format, long KeyEpoch, string KeyS
     private static bool Canonical(string? value, int? size)
     {
         if (string.IsNullOrEmpty(value) || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
+        {
             return false;
+        }
+
         try
         {
             var bytes = Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));

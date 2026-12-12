@@ -26,7 +26,10 @@ public partial class TrashEmptyStoreTests
         Assert.Equal([3, 2, 1, 1], new[] { "record", "folder", "collection", "profile" }.Select(k => r.Data.Counts.Single(x => x.Kind == k).Count));
         Assert.Equal(before, await TrashEmptyNativeSetup.Survivors(fixture, w));
         foreach (var root in roots)
+        {
             await TrashRestoreSetup.NoOperation(fixture, root.OperationId);
+        }
+
         await TrashEmptyNativeSetup.Gone(fixture, w);
         Assert.Equal(7, Directory.GetFiles(_directory, "*.json").Length);
         var shared = await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(w.Owner.Actor, w.Owner.Verifier, w.Remote.Collection.PublicId), default);
@@ -125,7 +128,10 @@ internal static class TrashEmptyNativeSetup
         var rows = new[] { ("record", w.Active.Record.PublicId), ("folder", w.Active.Folder.PublicId), ("collection", w.Active.Collection.PublicId), ("profile", other.PublicId), ("profile", foreignProfile.PublicId) };
         var json = new List<string>();
         foreach (var (kind, id) in rows)
+        {
             json.Add((await TrashRestoreSetup.Resource(f, new TrashRestoreSetup.Root(kind, id, 0, Guid.Empty, 0, 0, default, default, default))).GetRawText());
+        }
+
         return JsonSerializer.Serialize(new { Rows = json, Foreign = await TrashRestoreSetup.Snapshot(f, w.Foreign), Account = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == w.Owner.InternalId), Protection = await db.VaultProtections.AsNoTracking().SingleAsync(x => x.AccountId == w.Owner.InternalId), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == w.Owner.InternalId && x.ProfileId != w.Profile).OrderBy(x => x.Id).ToArrayAsync(), Incoming = await db.CollectionGrants.AsNoTracking().SingleAsync(x => x.Id == w.Incoming.Id), OtherProfileLink = await db.ProfileCollections.AsNoTracking().Where(x => x.ProfileId == w.OtherProfile).OrderBy(x => x.CollectionId).ToArrayAsync() });
     }
     internal static async Task Gone(PostgresFixture f, World w)

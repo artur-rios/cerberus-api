@@ -31,9 +31,15 @@ public sealed class SoftwareGrantsController(CommandMediator commands) : Control
             || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase))
             || !Guid.TryParseExact(id, "D", out var grantId) || grantId == Guid.Empty || id != grantId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, grantId);
         var result = await commands.ExecuteCommandAsync<RevokeSoftwareAccessCommand, RevokeSoftwareAccessOutput>(command, cancellationToken);
@@ -58,9 +64,15 @@ public sealed class SoftwareGrantsController(CommandMediator commands) : Control
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media)
             || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         // Current-human revalidation forwards the original bearer in ProtectedEndpointMiddleware.
         // The application verifier uses its independently configured scoped service credential.

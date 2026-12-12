@@ -85,7 +85,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         if (folderRoute)
         { var item = await Success<FolderDetailsOutput>(dynamic, 200); Assert.Empty(item.ProfileIds); Assert.Equal(child.PublicId, item.ParentFolderId); }
         else
+        {
             await Failure(dynamic, 404, "not_found");
+        }
+
         Assert.Equal(before, await Snapshot(s));
     }
     [FunctionalTheory]
@@ -124,7 +127,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         Assert.Equal(before, await Snapshot(s));
         Assert.Equal(ownerBefore, await Snapshot(foreign));
         await using (var db = fixture.Context())
+        {
             await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+        }
+
         var after = await Snapshot(s);
         using var revoked = await Read(request, "/api/folders/" + shared.FolderId);
         await Failure(revoked, 404, "not_found");
@@ -170,19 +176,40 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var target = await Create(s);
         await using var db = fixture.Context();
         if (kind == "envelope")
+        {
             await db.Folders.Where(x => x.PublicId == target.FolderId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, [1]));
+        }
+
         if (kind == "revision")
+        {
             await db.Folders.Where(x => x.PublicId == target.FolderId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Revision, 0));
+        }
+
         if (kind == "zero")
+        {
             await db.Folders.Where(x => x.PublicId == target.FolderId).ExecuteUpdateAsync(x => x.SetProperty(r => r.ServerSequence, 0));
+        }
+
         if (kind == "time")
+        {
             await db.Folders.Where(x => x.PublicId == target.FolderId).ExecuteUpdateAsync(x => x.SetProperty(r => r.EditedAt, DateTimeOffset.MinValue));
+        }
+
         if (kind == "unavailable")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.collection_folder RENAME TO http_fixture_unavailable_collection_folder");
+        }
+
         var before = await Snapshot(s, kind == "unavailable");
         try
         { using var response = await Read(s, "/api/folders/" + target.FolderId); await Failure(response, 503, "persistence_unavailable"); }
-        finally { if (kind == "unavailable") await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.http_fixture_unavailable_collection_folder RENAME TO collection_folder"); }
+        finally
+        {
+            if (kind == "unavailable")
+            {
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.http_fixture_unavailable_collection_folder RENAME TO collection_folder");
+            }
+        }
         Assert.Equal(before, await Snapshot(s, kind == "unavailable"));
     }
     [FunctionalTheory]
@@ -201,7 +228,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var target = await Create(s, [p.PublicId], child.PublicId);
         var request = selectedScope ? s with { Access = await Open(s, p, key) } : s;
         await using (var db = fixture.Context())
+        {
             await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, child.Id).SetProperty(f => f.DeletedAt, hidden ? DateTimeOffset.UtcNow : null));
+        }
+
         var before = await Snapshot(s);
         using var response = await Read(request, "/api/folders/" + target.FolderId);
         await Failure(response, hidden ? 404 : 503, hidden ? "not_found" : "persistence_unavailable");
@@ -225,11 +255,20 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/folders/11111111-1111-1111-1111-111111111111");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         if (kind != "missing")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", kind == "bad" ? "bad" : s.Access);
+        }
+
         if (kind == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind is "body" or "oversized")
+        {
             request.Content = new StringContent(kind == "body" ? "{}" : new string(' ', 65537));
+        }
+
         if (kind == "transfer")
         { request.Content = new StringContent("{}"); request.Headers.TransferEncodingChunked = true; }
         using var response = await Gateway.Client.SendAsync(request);
@@ -254,7 +293,9 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
             c.Request.Headers.Authorization = "Bearer " + RegistrationApiFixture.Token(s.Actor);
             c.Request.Headers["X-Cerberus-Vault-Access"] = kind == "empty" ? "" : s.Access;
             if (kind == "http2")
+            {
                 c.Features.Set<IHttpRequestBodyDetectionFeature>(new BodyFeature());
+            }
         });
         Assert.Equal(400, context.Response.StatusCode);
         Assert.Contains("no-store", context.Response.Headers.CacheControl.ToString());
@@ -273,11 +314,17 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var s = await Setup(owner);
         var before = await Snapshot(s);
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/folders/11111111-1111-1111-1111-111111111111");
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         if (kind != "missing")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "wrongScope" ? Guid.NewGuid() : null));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -302,21 +349,45 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         {
             var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId);
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddHours(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "dangling")
+            {
                 v.ProfileId = long.MaxValue;
+            }
+
             if (kind == "closing")
+            {
                 await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -333,7 +404,7 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("trash")]
     [InlineData("terminal")]
     public async Task GivenSelectedProfileBecomesHidden_WhenGetting_Then403WithoutMutation(string kind)
-    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(owner); var p = await Profile(s, owner, scoped); await Create(s, [p.PublicId]); var selected = s with { Access = await Open(s, p, scoped) }; await using (var db = fixture.Context()) { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); else { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); using var response = await Read(selected, "/api/folders/11111111-1111-1111-1111-111111111111"); await Failure(response, 403, "vault_access_denied"); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await Setup(owner); var p = await Profile(s, owner, scoped); await Create(s, [p.PublicId]); var selected = s with { Access = await Open(s, p, scoped) }; await using (var db = fixture.Context()) { if (kind == "trash") { await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } else { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); using var response = await Read(selected, "/api/folders/11111111-1111-1111-1111-111111111111"); await Failure(response, 403, "vault_access_denied"); Assert.Equal(before, await Snapshot(s)); }
 
 
     [FunctionalTheory]
@@ -342,7 +413,7 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("epoch")]
     [InlineData("numericString")]
     public async Task GivenCorruptRelevantNativeGrant_WhenGetting_Then503WithoutAnyPayload(string kind)
-    { using var owner = new ProtectionFixture(); using var recipient = new ProtectionFixture(); var foreign = await Setup(owner); var s = await Setup(recipient); var shared = await Create(foreign); await Create(s); var (collection, grant) = await Share(foreign, owner, s, recipient, CollectionGrantAccess.ReadOnly, [shared.FolderId], []); await using (var db = fixture.Context()) { if (kind == "numericString") await db.Collections.Where(x => x.Id == collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(collection.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); if (kind == "wrapper") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); if (kind == "pins") await db.VaultProtections.Where(x => x.AccountId == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1])); if (kind == "epoch") await db.Collections.Where(x => x.Id == collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.KeyEpoch, 2)); } var before = await Snapshot(s); var ownerBefore = await Snapshot(foreign); using var response = await Read(s, "/api/folders/" + shared.FolderId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(s)); Assert.Equal(ownerBefore, await Snapshot(foreign)); }
+    { using var owner = new ProtectionFixture(); using var recipient = new ProtectionFixture(); var foreign = await Setup(owner); var s = await Setup(recipient); var shared = await Create(foreign); await Create(s); var (collection, grant) = await Share(foreign, owner, s, recipient, CollectionGrantAccess.ReadOnly, [shared.FolderId], []); await using (var db = fixture.Context()) { if (kind == "numericString") { await db.Collections.Where(x => x.Id == collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(collection.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); } if (kind == "wrapper") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); } if (kind == "pins") { await db.VaultProtections.Where(x => x.AccountId == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1])); } if (kind == "epoch") { await db.Collections.Where(x => x.Id == collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.KeyEpoch, 2)); } } var before = await Snapshot(s); var ownerBefore = await Snapshot(foreign); using var response = await Read(s, "/api/folders/" + shared.FolderId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(s)); Assert.Equal(ownerBefore, await Snapshot(foreign)); }
 
 
     [FunctionalTheory]
@@ -350,7 +421,7 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("terminal")]
     [InlineData("owner")]
     public async Task GivenSharedContentBecomesHidden_WhenGetting_ThenOmitBeforeNativeInspection(string kind)
-    { using var owner = new ProtectionFixture(); using var recipient = new ProtectionFixture(); var foreign = await Setup(owner); var s = await Setup(recipient); var root = await Folder(foreign); var child = await Folder(foreign, root.Id); var shared = await Create(foreign, [], child.PublicId); var (_, grant) = await Share(foreign, owner, s, recipient, CollectionGrantAccess.ReadOnly, [shared.FolderId], []); await using (var db = fixture.Context()) { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); if (kind == "trash") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "owner") await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = root.PublicId, ResourceKind = "folder", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); using var response = await Read(s, "/api/folders/" + shared.FolderId); await Failure(response, 404, "not_found"); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var recipient = new ProtectionFixture(); var foreign = await Setup(owner); var s = await Setup(recipient); var root = await Folder(foreign); var child = await Folder(foreign, root.Id); var shared = await Create(foreign, [], child.PublicId); var (_, grant) = await Share(foreign, owner, s, recipient, CollectionGrantAccess.ReadOnly, [shared.FolderId], []); await using (var db = fixture.Context()) { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); if (kind == "trash") { await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "owner") { await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); } if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = root.PublicId, ResourceKind = "folder", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); using var response = await Read(s, "/api/folders/" + shared.FolderId); await Failure(response, 404, "not_found"); Assert.Equal(before, await Snapshot(s)); }
 
     [FunctionalFact]
     public async Task GivenDirectProfileLinkRemoved_WhenGettingAgain_ThenRefreshReferencesAndDenyFormerSelection()
@@ -364,7 +435,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using (var first = await Read(selected, "/api/folders/" + target.FolderId))
         { var item = await Success<FolderDetailsOutput>(first, 200); Assert.Equal(new[] { p.PublicId }, item.ProfileIds); }
         await using (var db = fixture.Context())
+        {
             await db.ProfileFolders.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync();
+        }
+
         var before = await Snapshot(s);
         using (var owned = await Read(s, "/api/folders/" + target.FolderId))
         { var item = await Success<FolderDetailsOutput>(owned, 200); Assert.Empty(item.ProfileIds); Assert.Equal(target.Envelope, item.Envelope); }
@@ -387,7 +461,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using (var first = await Read(s, "/api/folders/" + target.FolderId))
         { var item = await Success<FolderDetailsOutput>(first, 200); Assert.Equal(child.PublicId, item.ParentFolderId); }
         await using (var db = fixture.Context())
+        {
             await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, outside.Id));
+        }
+
         var before = await Snapshot(s);
         var ownerBefore = await Snapshot(foreign);
         using var denied = await Read(s, "/api/folders/" + target.FolderId);
@@ -420,7 +497,10 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using (var allowed = await Read(request, "/api/records/" + input.RecordId))
         { var record = await Success<Query.Records.RecordDetailsOutput>(allowed, 200); Assert.Equal(input.RecordId, record.RecordId); Assert.Null(record.FolderId); }
         await using (var db = fixture.Context())
+        {
             await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray()));
+        }
+
         var before = await Snapshot(s);
         var ownerBefore = await Snapshot(foreign);
         using var hidden = await Read(request, "/api/folders/" + folder.PublicId);
@@ -470,14 +550,20 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var p = await Profile(s, recipient, key, collections: [a.PublicId]);
         var request = selected ? s with { Access = await Open(s, p, key) } : s;
         await using (var db = fixture.Context())
+        {
             await db.CollectionGrants.Where(x => x.Id == bad.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray()));
+        }
+
         var before = await Snapshot(s);
         var ownerBefore = await Snapshot(foreign);
         using var response = await Read(request, "/api/folders/" + target.FolderId);
         if (selected)
         { var item = await Success<FolderDetailsOutput>(response, 200); Assert.Equal(root.PublicId, item.ParentFolderId); Assert.Equal(new[] { a.PublicId }, item.CollectionIds); Assert.Empty(item.ProfileIds); }
         else
+        {
             await Failure(response, 503, "persistence_unavailable");
+        }
+
         Assert.Equal(before, await Snapshot(s));
         Assert.Equal(ownerBefore, await Snapshot(foreign));
     }
@@ -499,7 +585,9 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var before = await Snapshot(s);
         using var response = await Read(s, "/api/folders/" + target.FolderId);
         if (kind == "folder")
+        {
             await Failure(response, 404, "not_found");
+        }
         else
         { var item = await Success<FolderDetailsOutput>(response, 200); Assert.Equal(target.FolderId, item.FolderId); Assert.Equal(target.Envelope, item.Envelope); }
         Assert.Equal(before, await Snapshot(s));
@@ -563,5 +651,22 @@ public class FolderReadHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     private async Task<string> Snapshot(State s, bool skipMembers = false) { await using var db = fixture.Context(); return JsonSerializer.Serialize(new { Protected = await Protected(s), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => x.RecipientAccountId == s.InternalId || db.Collections.Any(c => c.Id == x.CollectionId && c.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Members = await db.CollectionRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.RecordId).ToArrayAsync(), CollectionFolders = skipMembers ? [] : await db.CollectionFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileCollections = await db.ProfileCollections.AsNoTracking().Where(x => db.Profiles.Any(p => p.Id == x.ProfileId && p.AccountId == s.InternalId)).OrderBy(x => x.ProfileId).ThenBy(x => x.CollectionId).ToArrayAsync(), Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), ProfileFolders = await db.ProfileFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileRecords = await db.ProfileRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.RecordId).ToArrayAsync() }); }
     private static async Task<T> Success<T>(HttpResponseMessage r, int status) where T : class { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); var result = await r.Content.ReadFromJsonAsync<DataOutput<T>>(); Assert.True(result!.Success); return Assert.IsType<T>(result.Data); }
     private static void Fields(object value, params string[] names) { using var d = JsonDocument.Parse(JsonSerializer.Serialize(value, ProtectionFixture.Json)); Assert.Equal(names.Order(), d.RootElement.EnumerateObject().Select(x => x.Name).Order()); }
-    private static async Task Failure(HttpResponseMessage r, int status, string? error = null) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (status == 413) { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; } using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(d.RootElement.GetProperty("success").GetBoolean()); if (d.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); if (error is not null) Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString())); }
+    private static async Task Failure(HttpResponseMessage r, int status, string? error = null)
+    {
+        Assert.Equal((HttpStatusCode)status, r.StatusCode);
+        Assert.True(r.Headers.CacheControl?.NoStore);
+        if (status == 413)
+        { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; }
+        using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        Assert.False(d.RootElement.GetProperty("success").GetBoolean());
+        if (d.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
+        if (error is not null)
+        {
+            Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+    }
 }

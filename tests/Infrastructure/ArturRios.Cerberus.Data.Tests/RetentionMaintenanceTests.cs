@@ -70,13 +70,24 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using var db = fixture.CreateContext();
         if (state != "future")
+        {
             await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
+        }
+
         if (state == "malformed")
+        {
             await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow.AddDays(-31)));
+        }
+
         if (state == "completed")
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(w => w.CompletedAt, DateTimeOffset.UtcNow));
+        }
         else
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteDeleteAsync();
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         var result = await Run();
         Assert.Equal(0, result.ScheduledJobs);
@@ -150,7 +161,10 @@ public partial class RetentionMaintenanceTests(PostgresFixture fixture) : IClass
     public async ValueTask DisposeAsync()
     {
         if (_owners.Count == 0)
+        {
             return;
+        }
+
         await using var db = fixture.CreateContext();
         var ids = await db.Accounts.Where(x => _owners.Contains(x.Id)).Select(x => x.PublicId).ToListAsync();
         var operations = await db.TrashOperations.Where(x => _owners.Contains(x.AccountId)).Select(x => x.PublicId).ToListAsync();

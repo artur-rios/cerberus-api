@@ -24,7 +24,7 @@ public class MoveRecordHandlerTests
     [InlineData("negative", "validation_failed")]
     [InlineData("unsafe", "validation_failed")]
     public async Task GivenInvalidAuthorityOrInput_WhenHandling_ThenRejectBeforePersistence(string kind, string error)
-    { var c = Command(); c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : kind == "noncanonical" ? new string('A', 42) + "B" : Access, kind == "id" ? Guid.Empty : _target); c.ExpectedRevision = kind == "zero" ? 0 : kind == "negative" ? -1 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1; if (kind == "folder") c.FolderId = Guid.Empty; var r = await Handler(new Mock<IRecordMoveStore>(MockBehavior.Strict).Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains(error, r.Errors); }
+    { var c = Command(); c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : kind == "noncanonical" ? new string('A', 42) + "B" : Access, kind == "id" ? Guid.Empty : _target); c.ExpectedRevision = kind == "zero" ? 0 : kind == "negative" ? -1 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1; if (kind == "folder") { c.FolderId = Guid.Empty; } var r = await Handler(new Mock<IRecordMoveStore>(MockBehavior.Strict).Object).HandleAsync(c); Assert.False(r.Success); Assert.Null(r.Data); Assert.Contains(error, r.Errors); }
     [UnitTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -35,7 +35,10 @@ public class MoveRecordHandlerTests
         var c = Command();
         c.FolderId = nullParent ? null : _folder;
         if (largestRevision)
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger - 1;
+        }
+
         var d = new RecordMoveDetails(_target, c.FolderId, c.ExpectedRevision + 1, largestRevision ? ProtocolBinary.MaxInteger : 1);
         using var ct = new CancellationTokenSource();
         RecordMoveRequest? received = null;

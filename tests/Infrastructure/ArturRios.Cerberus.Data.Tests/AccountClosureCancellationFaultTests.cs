@@ -40,7 +40,10 @@ public partial class AccountClosureCancellationStoreTests
             if (fault == "cancel")
             { ct.Cancel(); ct.Token.ThrowIfCancellationRequested(); }
             if (fault == "timeout")
+            {
                 throw new TimeoutException("private storage detail");
+            }
+
             await using var command = c.Connection!.CreateCommand();
             command.Transaction = c.Transaction;
             command.CommandText = fault switch
@@ -54,14 +57,22 @@ public partial class AccountClosureCancellationStoreTests
                 _ => "UPDATE cerberus.retention_work_item SET completed_at=NULL WHERE operation_key=@work"
             };
             foreach (var p in new NpgsqlParameter[] { new("owner", s.InternalId), new("record", items.Record.Id), new("grant", grant.Id), new("software", software.Id), new("public", items.Record.PublicId), new("work", "account-purge/" + s.AccountId) })
+            {
                 command.Parameters.Add(p);
+            }
+
             await command.ExecuteNonQueryAsync();
         });
         var store = new AccountClosureCancellationStore(new ProfileSetup.Factory(fixture, hook));
         if (fault == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.CancelAsync(Request(s), ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await store.CancelAsync(Request(s), ct.Token)).Error);
+        }
+
         Assert.Equal(before, await Snapshot(db, s));
         Assert.Equal(2, await db.Accounts.Where(x => x.Id == recipient.InternalId).Select(x => x.RevocationGeneration).SingleAsync());
         Assert.Null((await new AccountClosureCancellationStore(fixture).CancelAsync(Request(s), default)).Error);
@@ -89,7 +100,7 @@ public partial class AccountClosureCancellationStoreTests
     {
         private bool _written, _used;
         public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData d, DbDataReader r, CancellationToken ct = default)
-        { if (c.CommandText.Contains("WITH authorized AS")) _written = true; return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains("WITH authorized AS")) { _written = true; } return ValueTask.FromResult(r); }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
         { if (_written && !_used) { _used = true; await action(c); } return r; }
     }

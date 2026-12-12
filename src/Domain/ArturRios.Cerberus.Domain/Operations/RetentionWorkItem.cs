@@ -17,7 +17,10 @@ public sealed class RetentionWorkItem : VersionedEntity<long>
         if (token == Guid.Empty || duration <= TimeSpan.Zero || now.Offset != TimeSpan.Zero
             || duration.Ticks > DateTimeOffset.MaxValue.UtcTicks - now.UtcTicks
             || Attempts is < 0 or int.MaxValue || CompletedAt is not null || DueAt > now || ClaimExpiresAt > now)
+        {
             return false;
+        }
+
         ClaimToken = token;
         ClaimExpiresAt = now + duration;
         Attempts++;
@@ -28,7 +31,10 @@ public sealed class RetentionWorkItem : VersionedEntity<long>
     {
         if (token == Guid.Empty || now.Offset != TimeSpan.Zero || ClaimToken != token || ClaimExpiresAt is null
             || ClaimExpiresAt <= now || CompletedAt is not null)
+        {
             return false;
+        }
+
         CompletedAt = now;
         return true;
     }

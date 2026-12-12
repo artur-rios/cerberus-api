@@ -35,13 +35,22 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var issued = User.FindAll("iat").ToArray();
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
             || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+        {
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
+        }
+
         command.SetContext(actor, issuedAt, Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var access) ? access.ToString() : null);
         return (await commands.ExecuteCommandAsync<DeleteAccountCommand, AccountDeletionOutput>(command, cancellationToken)).ToActionResult(statusMap: AccountDeletionMessages.StatusCodes);
     }
@@ -62,13 +71,22 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var issued = User.FindAll("iat").ToArray();
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
             || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+        {
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
+        }
+
         command.SetContext(actor, issuedAt);
         return (await commands.ExecuteCommandAsync<CancelAccountClosureCommand, AccountClosureCancellationOutput>(command, cancellationToken))
             .ToActionResult(statusMap: AccountClosureCancellationMessages.StatusCodes);
@@ -89,14 +107,23 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         var issued = User.FindAll("iat").ToArray();
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
             || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+        {
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
+        }
+
         command.SetContext(actor, issuedAt);
         return (await commands.ExecuteCommandAsync<RequestAccountClosureCommand, AccountClosureOutput>(command, cancellationToken))
             .ToActionResult(statusMap: AccountClosureMessages.StatusCodes);
@@ -118,9 +145,15 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identityId) || identityId == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         command.SetContext(identityId,
             Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var access) ? access.ToString() : null);
         var result = await commands.ExecuteCommandAsync<SetOfflinePolicyCommand, SetOfflinePolicyOutput>(command, cancellationToken);
@@ -140,10 +173,16 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identityId) || identityId == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<GetOfflinePolicyQuery, OfflinePolicyOutput>(
             new GetOfflinePolicyQuery(identityId, vaultAccess), cancellationToken);
         return result.ToActionResult(statusMap: OfflinePolicyMessages.StatusCodes);
@@ -162,9 +201,15 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         [FromHeader(Name = "X-Cerberus-Vault-Access")] string? vaultAccess, CancellationToken cancellationToken)
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identityId))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         command.SetAccess(identityId, vaultAccess);
         var result = await commands.ExecuteCommandAsync<UpdateAccountCommand, UpdateAccountOutput>(command, cancellationToken);
@@ -184,12 +229,17 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
         if (Request.Query.Count != 0 || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
         // MVC normalizes an empty header to null; preserve raw presence so only
         // an absent handle requests authentication, while malformed input is 400.
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identityId))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<GetAccountQuery, AccountOutput>(new GetAccountQuery(identityId, vaultAccess), cancellationToken);
         return result.ToActionResult(statusMap: AccountQueryMessages.StatusCodes);
     }

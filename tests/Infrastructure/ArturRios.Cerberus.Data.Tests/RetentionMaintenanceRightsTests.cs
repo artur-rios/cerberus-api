@@ -49,7 +49,10 @@ public partial class RetentionMaintenanceTests
     public async Task GivenRestrictedRoleWithoutNativeInsert_WhenRepairingAndPurging_ThenCompleteNativeExpiry(string kind)
     {
         if (!OperatingSystem.IsLinux())
+        {
             throw new PlatformNotSupportedException();
+        }
+
         using var keys = new ProtectionFixture();
         var s = await Owner(keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
@@ -79,7 +82,10 @@ public partial class RetentionMaintenanceTests
     public async Task GivenRestrictedRoleAndForeignSharedData_WhenRepairingClosureExpiry_ThenPurgeOwnedAccountAndPreserveForeignNativeBytes()
     {
         if (!OperatingSystem.IsLinux())
+        {
             throw new PlatformNotSupportedException();
+        }
+
         using var keys = new ProtectionFixture();
         using var foreignKeys = new ProtectionFixture();
         var s = await Owner(keys);

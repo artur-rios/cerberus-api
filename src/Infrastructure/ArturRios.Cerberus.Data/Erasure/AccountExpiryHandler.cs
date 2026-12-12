@@ -23,7 +23,9 @@ public sealed class AccountExpiryHandler(IDbContextFactory<AppDbContext> factory
             if (owner is null)
             {
                 if (!await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == id, ct))
+                {
                     throw new InvalidOperationException("Account expiry owner is missing.");
+                }
             }
             else
             {
@@ -31,7 +33,10 @@ public sealed class AccountExpiryHandler(IDbContextFactory<AppDbContext> factory
                 if (owner.State != AccountState.ClosurePending || !RetentionExpiry.Due(owner.ClosureRequestedAt, owner.ClosurePurgeAt, now)
                     || owner.Revision is <= 0 or > ProtocolBinary.MaxInteger || owner.RevocationGeneration is <= 0 or > ProtocolBinary.MaxInteger
                     || owner.PolicyRevision is <= 0 or > ProtocolBinary.MaxInteger)
+                {
                     throw new InvalidOperationException("Invalid account expiry state.");
+                }
+
                 var intent = await db.Database.SqlQuery<DateTimeOffset>($"""
                     INSERT INTO cerberus.terminal_erasure AS t(resource_kind,resource_id,deleted_at)
                     SELECT 'account',a.public_id,statement_timestamp() FROM cerberus.account a
@@ -56,7 +61,10 @@ public sealed class AccountExpiryHandler(IDbContextFactory<AppDbContext> factory
                     RETURNING deleted_at AS "Value"
                     """).ToListAsync(ct);
                 if (intent.Count != 1)
+                {
                     throw new InvalidOperationException("Account expiry admission changed.");
+                }
+
                 await RecordErasure.RequireClaimAsync(db, claim, ct);
                 await AccountErasure.AddIntentAsync(db, id, intent[0], ct, claim);
                 await AccountErasure.EntriesAsync(db, id, ct);

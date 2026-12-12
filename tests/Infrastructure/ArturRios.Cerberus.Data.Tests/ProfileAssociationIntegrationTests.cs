@@ -74,14 +74,20 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
         var p = await Profile(state, client);
         Assert.Null((await new ProfileAssociationStore(fixture).SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, p.PublicId, new ProfileAssociationInput(1, [own.Record.PublicId], [own.Folder.PublicId], [own.Collection.PublicId, shared.Collection.PublicId])), default)).Error);
         await using (var db = fixture.CreateContext())
-        { if (kind == "recordTrash") await db.Records.Where(x => x.Id == own.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "folderTrash") await db.Folders.Where(x => x.Id == own.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind is "ownCollectionTrash" or "sharedTrash") await db.Collections.Where(x => x.Id == (kind == "sharedTrash" ? shared.Collection.Id : own.Collection.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "revoked") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked)); if (kind == "missingGrant") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteDeleteAsync(); if (kind == "ownerClosing") await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "grantAccess") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Access, (CollectionGrantAccess)99)); if (kind == "grantState") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, (CollectionGrantState)99)); if (kind == "grantRevision") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 0)); if (kind.Contains("Erased")) { var id = kind switch { "recordErased" => own.Record.PublicId, "folderErased" => own.Folder.PublicId, "ownCollectionErased" => own.Collection.PublicId, "sharedErased" => shared.Collection.PublicId, "grantErased" => grant.PublicId, _ => foreign.AccountId }; db.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = kind == "recordErased" ? "record" : kind == "folderErased" ? "folder" : kind is "ownCollectionErased" or "sharedErased" ? "collection" : kind == "grantErased" ? "grant" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "recordTrash") { await db.Records.Where(x => x.Id == own.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "folderTrash") { await db.Folders.Where(x => x.Id == own.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind is "ownCollectionTrash" or "sharedTrash") { await db.Collections.Where(x => x.Id == (kind == "sharedTrash" ? shared.Collection.Id : own.Collection.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "revoked") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked)); } if (kind == "missingGrant") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteDeleteAsync(); } if (kind == "ownerClosing") { await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); } if (kind == "grantAccess") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Access, (CollectionGrantAccess)99)); } if (kind == "grantState") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, (CollectionGrantState)99)); } if (kind == "grantRevision") { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 0)); } if (kind.Contains("Erased")) { var id = kind switch { "recordErased" => own.Record.PublicId, "folderErased" => own.Folder.PublicId, "ownCollectionErased" => own.Collection.PublicId, "sharedErased" => shared.Collection.PublicId, "grantErased" => grant.PublicId, _ => foreign.AccountId }; db.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = kind == "recordErased" ? "record" : kind == "folderErased" ? "folder" : kind is "ownCollectionErased" or "sharedErased" ? "collection" : kind == "grantErased" ? "grant" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var records = kind.StartsWith("record") ? Array.Empty<Guid>() : [own.Record.PublicId];
         var folders = kind.StartsWith("folder") ? Array.Empty<Guid>() : [own.Folder.PublicId];
         var collections = new List<Guid>();
         if (!kind.StartsWith("ownCollection"))
+        {
             collections.Add(own.Collection.PublicId);
+        }
+
         if (kind.StartsWith("record") || kind.StartsWith("folder") || kind.StartsWith("ownCollection"))
+        {
             collections.Add(shared.Collection.PublicId);
+        }
+
         await Visible(state, p.PublicId, records, folders, [.. collections]);
     }
     [FunctionalFact]
@@ -112,7 +118,10 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
         var p = await Profile(state, client);
         var sets = new List<AssociationSetup.ResourceSet>();
         for (var n = 0; n < 20; n++)
+        {
             sets.Add(await AssociationSetup.Items(fixture, state));
+        }
+
         var records = sets.Select(x => x.Record.PublicId).ToArray();
         var folders = sets.Select(x => x.Folder.PublicId).ToArray();
         var collections = sets.Select(x => x.Collection.PublicId).ToArray();
@@ -133,7 +142,10 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
         var two = await Profile(state, client);
         var input = new ProfileAssociationInput(1, [own.Record.PublicId], [own.Folder.PublicId], [own.Collection.PublicId, shared.Collection.PublicId]);
         foreach (var p in new[] { one, two })
+        {
             Assert.Null((await new ProfileAssociationStore(fixture).SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, p.PublicId, input), default)).Error);
+        }
+
         var bytes = await ResourceSnapshot(own, shared, grant);
         var r = await new ProfileTrashStore(fixture).TrashAsync(new ProfileTrashRequest(state.Actor, state.Verifier, one.PublicId, 2), default);
         Assert.Null(r.Error);
@@ -176,7 +188,10 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
         var i = ProfileSetup.Input(state, client, scoped) with { RecordIds = [own.Record.PublicId], FolderIds = [own.Folder.PublicId], CollectionIds = [own.Collection.PublicId] };
         Assert.Equal("persistence_unavailable", (await new ProfileCreateStore(new ProfileSetup.Factory(fixture, new FailInsert("profile_record"))).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, i), default)).Error);
         await using (var db = fixture.CreateContext())
+        {
             Assert.False(await db.Profiles.AnyAsync(x => x.PublicId == i.ProfileId));
+        }
+
         Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, i), default)).Error);
         await Visible(state, i.ProfileId, i.RecordIds, i.FolderIds, i.CollectionIds);
     }
@@ -210,13 +225,21 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
         var i = ProfileSetup.Input(state, client, scoped) with { CollectionIds = [shared.Collection.PublicId] };
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == state.Verifier).ExecuteUpdateAsync(x => x.SetProperty(s => s.ExpiresAt, deadline));
+        }
+
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (kind == "collection")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection WHERE id={shared.Collection.Id} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection_grant WHERE id={grant.Id} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, i), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -253,9 +276,9 @@ public class ProfileAssociationIntegrationTests(PostgresFixture fixture) : IClas
     private sealed class RevokeAfterSnapshot(PostgresFixture fixture, long grant) : Counter
     { public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData d, DbDataReader r, CancellationToken ct = default) { await using var db = fixture.CreateContext(); await db.CollectionGrants.Where(x => x.Id == grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked), ct); return r; } }
     private sealed class FailInsert(string table) : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("INSERT INTO cerberus." + table)) throw new TimeoutException("synthetic membership transaction failure"); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("INSERT INTO cerberus." + table)) { throw new TimeoutException("synthetic membership transaction failure"); } return ValueTask.FromResult(r); } }
     private sealed class CloseBeforeInsert(PostgresFixture fixture, long owner) : DbCommandInterceptor
     { public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("INSERT INTO cerberus.profile")) { await using var db = fixture.CreateContext(); await db.Accounts.Where(x => x.Id == owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending), ct); } return r; } }
     private sealed class Signal(TaskCompletionSource reached, string kind) : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR SHARE") && c.CommandText.Contains(kind == "grant" ? "cerberus.collection_grant" : "cerberus.collection ")) reached.TrySetResult(); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR SHARE") && c.CommandText.Contains(kind == "grant" ? "cerberus.collection_grant" : "cerberus.collection ")) { reached.TrySetResult(); } return ValueTask.FromResult(r); } }
 }

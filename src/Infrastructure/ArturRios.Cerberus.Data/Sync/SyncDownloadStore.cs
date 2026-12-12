@@ -16,15 +16,30 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
     {
         ct.ThrowIfCancellationRequested();
         if (request is null)
+        {
             return new SyncDownloadResult(Error: "validation_failed");
+        }
+
         if (request.Actor == Guid.Empty)
+        {
             return new SyncDownloadResult(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
+        {
             return new SyncDownloadResult(Error: "vault_access_required");
+        }
+
         if (request.PageSize <= 0 || request.PageSize > options.MaxPageSize)
+        {
             return new SyncDownloadResult(Error: "validation_failed");
+        }
+
         if (!TimeSpan.TryParseExact(options.SyncRetention, "c", CultureInfo.InvariantCulture, out var retention) || retention <= TimeSpan.Zero)
+        {
             return new SyncDownloadResult(Error: "persistence_unavailable");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -32,34 +47,51 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
             var initial = await ReadScope(db, request, ct);
             var error = AuthorityError(initial);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             var original = initial!;
             var accounts = original.ForeignOwners.Append(original.AccountId).Distinct().ToArray();
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE public_id=ANY({accounts}) ORDER BY public_id FOR SHARE", ct);
             error = RecheckError(await ReadScope(db, request, ct), original);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={original.SessionId} AND account_id={original.OwnerId} FOR SHARE", ct);
             error = RecheckError(await ReadScope(db, request, ct), original);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={original.ProfileInternalId} AND account_id={original.OwnerId} FOR SHARE", ct);
             var lockedScope = await ReadScope(db, request, ct);
             error = RecheckError(lockedScope, original);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             var scope = lockedScope!;
             SyncDownloadResult Reset() => new(new SyncDownloadPage(scope.AccountId, scope.ProfileId, scope.PolicyRevision, scope.Generation,
                 scope.DatabaseNow, [], null, false, true, true));
             if (request.InvalidCursor || request.Checkpoint is { } invalid && (!invalid.IsValid() || invalid.ProfileId != scope.ProfileId))
+            {
                 return Reset();
+            }
 
             SyncStream stream;
             var fresh = request.Checkpoint is null;
             if (fresh)
             {
                 if (retention > DateTimeOffset.MaxValue - scope.DatabaseNow)
+                {
                     return new SyncDownloadResult(Error: "persistence_unavailable");
+                }
+
                 stream = new SyncStream
                 {
                     PublicId = Guid.NewGuid(),
@@ -79,10 +111,16 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                 scope = (await ReadScope(db, request, ct))!;
                 error = RecheckError(scope, original);
                 if (error is not null)
+                {
                     return new SyncDownloadResult(Error: error);
+                }
+
                 var saved = await db.SyncStreams.SingleOrDefaultAsync(x => x.PublicId == cp.StreamId && x.AccountId == scope.OwnerId && x.ProfileId == scope.ProfileInternalId, ct);
                 if (saved is null)
+                {
                     return Reset();
+                }
+
                 stream = saved;
                 if (stream.ExpiresAt <= scope.DatabaseNow)
                 {
@@ -95,10 +133,15 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                     || !SyncResourceData.Safe(stream.WindowVersion) || stream.Boundary is < 0 or > ProtocolBinary.MaxInteger
                     || stream.LastAfter < 0 || stream.LastAfter > stream.Boundary || stream.VisibilityStamp.Length != 32
                     || stream.WindowComplete != (stream.LastAfter == stream.Boundary))
+                {
                     return new SyncDownloadResult(Error: "persistence_unavailable");
+                }
+
                 if (stream.PageSize != request.PageSize || cp.WindowVersion != stream.WindowVersion || cp.Boundary != stream.Boundary
                     || cp.After > stream.LastAfter || stream.WindowComplete && stream.LastAfter != stream.Boundary)
+                {
                     return Reset();
+                }
             }
             // Shared recipient writers lock admitted collections FOR SHARE before
             // editing payload/sequence. Account roots alone do not serialize those
@@ -113,19 +156,31 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
             scope = (await ReadScope(db, request, ct))!;
             error = RecheckError(scope, original);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             var current = await CurrentSyncInventory.ReadAsync(db, factory, request, scope.OwnerId, scope.ProfileId, ct);
             if (current.Error is not null)
+            {
                 return new SyncDownloadResult(Error: current.Error);
+            }
+
             var visible = current.Items!;
             var visibility = VisibilityStamp(scope, visible);
             if (!fresh && (!stream.WindowComplete || request.Checkpoint!.After < stream.Boundary)
                 && !CryptographicOperations.FixedTimeEquals(stream.VisibilityStamp, visibility))
+            {
                 return Reset();
+            }
+
             var known = await db.SyncInventories.Where(x => x.StreamId == stream.Id).ToListAsync(ct);
             if (known.Any(x => x.Fingerprint.Length != 32 || !TerminalResourceIdentity(x.ResourceKind, x.ResourceId)
                 || x.Terminal && x.Visible))
+            {
                 return new SyncDownloadResult(Error: "persistence_unavailable");
+            }
+
             var inventory = known.ToDictionary(x => new SyncResourceIdentity(x.ResourceKind, x.ResourceId));
             var startWindow = fresh || stream.WindowComplete && request.Checkpoint!.After == stream.Boundary;
             long after = fresh ? 0 : request.Checkpoint!.After;
@@ -140,11 +195,18 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                 {
                     var identity = new SyncResourceIdentity(k.ResourceKind, k.ResourceId);
                     if (visible.ContainsKey(identity))
+                    {
                         continue;
+                    }
+
                     if (erased.TryGetValue(identity, out var terminal) && !k.Terminal)
+                    {
                         removals.Add(new SyncChange { ResourceKind = k.ResourceKind, ResourceId = k.ResourceId, EventType = "permanently-deleted", DeletedAt = terminal.DeletedAt });
+                    }
                     else if (k.Visible)
+                    {
                         removals.Add(new SyncChange { ResourceKind = k.ResourceKind, ResourceId = k.ResourceId, EventType = "removed" });
+                    }
                 }
                 var upserts = visible.Where(x => !inventory.TryGetValue(x.Key, out var previous) || !previous.Visible
                     || !CryptographicOperations.FixedTimeEquals(previous.Fingerprint, CurrentSyncInventory.Fingerprint(x.Value)))
@@ -152,7 +214,10 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                 if (!fresh && removals.Count + upserts.Count > 0)
                 {
                     if (stream.WindowVersion == ProtocolBinary.MaxInteger)
+                    {
                         return Reset();
+                    }
+
                     stream.WindowVersion++;
                 }
                 stream.VisibilityStamp = visibility;
@@ -170,7 +235,10 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                     if (generated.Any(x => !SyncResourceData.Safe(x) || x <= previousBoundary)
                         || generated.Distinct().Count() != generated.Length
                         || removals.Count > 0 && upserts.Count > 0 && removals.Max(x => x.Sequence) >= upserts.Min(x => x.Sequence))
+                    {
                         return new SyncDownloadResult(Error: "persistence_unavailable");
+                    }
+
                     stream.Boundary = generated.Max();
                     stream.LastAfter = 0;
                     stream.WindowComplete = false;
@@ -188,15 +256,24 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                 var identity = new SyncResourceIdentity(d.ResourceKind, d.ResourceId);
                 SyncResourceData? data = null;
                 if (d.EventType == "upsert" && !visible.TryGetValue(identity, out data))
+                {
                     return Reset();
+                }
+
                 var item = new SyncChangeItem(d.Sequence, d.ResourceKind, d.ResourceId, d.EventType, data, d.DeletedAt);
                 if (!item.IsValid(request.Actor, scope.ProfileId))
+                {
                     return new SyncDownloadResult(Error: "persistence_unavailable");
+                }
+
                 items.Add(item);
                 if (!inventory.TryGetValue(identity, out var entry))
                 {
                     if (data is null)
+                    {
                         return new SyncDownloadResult(Error: "persistence_unavailable");
+                    }
+
                     entry = new SyncInventory { StreamId = stream.Id, ResourceKind = d.ResourceKind, ResourceId = d.ResourceId, Fingerprint = CurrentSyncInventory.Fingerprint(data) };
                     db.SyncInventories.Add(entry);
                     inventory.Add(identity, entry);
@@ -204,7 +281,10 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
                 if (data is not null)
                 {
                     if (entry.Terminal)
+                    {
                         return new SyncDownloadResult(Error: "persistence_unavailable");
+                    }
+
                     entry.Fingerprint = CurrentSyncInventory.Fingerprint(data);
                     entry.Visible = true;
                 }
@@ -213,14 +293,20 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
             }
             var last = items.Count > 0 ? items[^1].Sequence : after;
             if (!more && last != stream.Boundary)
+            {
                 return new SyncDownloadResult(Error: "persistence_unavailable");
+            }
+
             stream.LastAfter = Math.Max(stream.LastAfter, last);
             stream.WindowComplete = stream.LastAfter == stream.Boundary;
             await db.SaveChangesAsync(ct);
             var final = await ReadScope(db, request, ct);
             error = RecheckError(final, original);
             if (error is not null)
+            {
                 return new SyncDownloadResult(Error: error);
+            }
+
             if (stream.ExpiresAt <= final!.DatabaseNow)
             { scope = final; return Reset(); }
             await tx.CommitAsync(ct);
@@ -250,19 +336,31 @@ public sealed class SyncDownloadStore(IDbContextFactory<AppDbContext> factory, C
     private static string? AuthorityError(Scope? s)
     {
         if (s is null || !s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.Allowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.AccountId == Guid.Empty || s.ProfileId == Guid.Empty || !SyncResourceData.Safe(s.PolicyRevision)
             || !SyncResourceData.Safe(s.Generation) || !SyncResourceData.Safe(s.ProfileRevision))
+        {
             return "persistence_unavailable";
+        }
+
         return null;
     }
     private static string? RecheckError(Scope? current, Scope captured)
     {
         var error = AuthorityError(current);
         if (error is not null)
+        {
             return error;
+        }
+
         return current!.OwnerId != captured.OwnerId || current.AccountId != captured.AccountId || current.SessionId != captured.SessionId
             || current.ProfileInternalId != captured.ProfileInternalId || current.ProfileId != captured.ProfileId
             || current.ProfileRevision != captured.ProfileRevision || current.PolicyRevision != captured.PolicyRevision

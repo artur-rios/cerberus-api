@@ -74,7 +74,9 @@ public partial class SyncEditsStoreTests
             () => { if (cancel) { ct.Cancel(); ct.Token.ThrowIfCancellationRequested(); } throw new TimeoutException("fixture ledger failure"); }));
         var pending = new SyncEditsStore(factory, s_options).UploadAsync(request, ct.Token);
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
         else
         { var result = await pending; Assert.Equal("persistence_unavailable", result.Error); Assert.Null(result.Details); }
         await using var db = fixture.CreateContext();
@@ -129,13 +131,13 @@ public partial class SyncEditsStoreTests
     private sealed class Fault(Func<DbCommand, bool> match, Action action) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
-        { if (match(c)) action(); return ValueTask.FromResult(r); }
+        { if (match(c)) { action(); } return ValueTask.FromResult(r); }
     }
     private sealed class AfterLedger(Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         private bool _persisted;
         public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData d, DbDataReader r, CancellationToken ct = default)
-        { if (c.CommandText.Contains("INSERT INTO cerberus.sync_operation", StringComparison.Ordinal)) _persisted = true; return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains("INSERT INTO cerberus.sync_operation", StringComparison.Ordinal)) { _persisted = true; } return ValueTask.FromResult(r); }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
         { if (_persisted && c.CommandText.Contains("foreign_owners", StringComparison.Ordinal)) { _persisted = false; await action(c); } return r; }
     }

@@ -66,7 +66,10 @@ public class IdentityUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHo
     {
         var input = await Setup(state);
         if (state != "anonymous")
+        {
             Authorize(RegistrationApiFixture.Token(input.Actor, state == "foreignScope" ? Guid.NewGuid() : null));
+        }
+
         var handle = state == "foreignAccess" ? (await Setup()).Handle : state == "missingAccess" ? null : input.Handle;
         var calls = fixture.IdentityUpdateCalls;
         using var response = await Send(handle);
@@ -247,7 +250,10 @@ public class IdentityUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHo
                 RevocationGeneration = 1
             });
             if (state == "erased")
+            {
                 context.TerminalErasures.Add(new TerminalErasure { ResourceId = account.PublicId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await context.SaveChangesAsync();
         }
         return (actor, email, handle, await Snapshot(actor));
@@ -263,7 +269,10 @@ public class IdentityUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHo
     {
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/identity/me") { Content = JsonContent.Create(new { name, email }) };
         if (handle is not null)
+        {
             request.Headers.Add(Header, handle);
+        }
+
         return await Gateway.Client.SendAsync(request);
     }
     private static async Task Failure(HttpResponseMessage response, HttpStatusCode status)

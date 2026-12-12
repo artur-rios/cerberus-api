@@ -20,12 +20,17 @@ public class NativeMutationTransactionTests(PostgresFixture fixture) : IClassFix
             db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
             await db.SaveChangesAsync();
             if (committed)
+            {
                 await inner.CommitAsync(default);
+            }
         }
         db.ChangeTracker.Clear();
         Assert.Equal(committed, await db.Accounts.AnyAsync(x => x.PublicId == id));
         await using (var outside = fixture.CreateContext())
+        {
             Assert.False(await outside.Accounts.AnyAsync(x => x.PublicId == id));
+        }
+
         await outer.CommitAsync();
         await using var final = fixture.CreateContext();
         Assert.Equal(committed, await final.Accounts.AnyAsync(x => x.PublicId == id));
@@ -59,7 +64,14 @@ public class NativeMutationTransactionTests(PostgresFixture fixture) : IClassFix
         await using var db = fixture.CreateContext();
         var id = Guid.NewGuid();
         await using (var tx = await NativeMutationTransaction.BeginAsync(db, default))
-        { db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() }); await db.SaveChangesAsync(); if (committed) await tx.CommitAsync(default); }
+        {
+            db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
+            await db.SaveChangesAsync();
+            if (committed)
+            {
+                await tx.CommitAsync(default);
+            }
+        }
         await using var final = fixture.CreateContext();
         Assert.Equal(committed, await final.Accounts.AnyAsync(x => x.PublicId == id));
     }

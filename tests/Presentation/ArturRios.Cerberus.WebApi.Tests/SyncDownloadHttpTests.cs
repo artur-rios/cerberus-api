@@ -81,14 +81,26 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
     {
         var s = await Setup();
         if (kind != "identity")
+        {
             Authorize(RegistrationApiFixture.Token(s.Actor));
+        }
+
         await using var db = fixture.Context();
         if (kind == "revoked")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "accountwide")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, (long?)null));
+        }
+
         if (kind == "closing")
+        {
             await db.Accounts.Where(x => x.Id == s.Owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+        }
+
         using var response = await Send("pageSize=10", kind == "missing" ? null : s.Access);
         await Failure(response, status);
     }
@@ -199,9 +211,15 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/sync/changes?" + query);
         if (access is not null)
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", kind == "duplicateHeader" ? [access, access] : [access]);
+        }
+
         if (kind == "body")
+        {
             request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        }
+
         return await Gateway.Client.SendAsync(request);
     }
     private static async Task Failure(HttpResponseMessage response, HttpStatusCode status, string? error = null)
@@ -210,7 +228,10 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
         Assert.True(response.Headers.CacheControl?.NoStore);
         var body = await response.Content.ReadAsStringAsync();
         if (error is not null)
+        {
             Assert.Contains(error, body);
+        }
+
         Assert.DoesNotContain("nextCursor", body);
         Assert.DoesNotContain("keyWrappers", body);
     }

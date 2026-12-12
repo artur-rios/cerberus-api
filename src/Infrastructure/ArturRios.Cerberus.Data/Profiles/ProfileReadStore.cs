@@ -39,11 +39,20 @@ public sealed class ProfileReadStore(IDbContextFactory<AppDbContext> factory) : 
                     Items = rows.ToList()
                 }).AsSingleQuery().SingleOrDefaultAsync(cancellationToken);
             if (result is null || result.State != AccountState.Active || result.Erased)
+            {
                 return new VaultResult<ProfileReadDetails>(Error: "not_found");
+            }
+
             if (!result.Allowed)
+            {
                 return new VaultResult<ProfileReadDetails>(Error: "vault_access_denied");
+            }
+
             if (result.Items.Count == 0)
+            {
                 return new VaultResult<ProfileReadDetails>(Error: "not_found");
+            }
+
             var row = result.Items[0];
             return new VaultResult<ProfileReadDetails>(new ProfileReadDetails(row, row.RecordIds, row.FolderIds, row.CollectionIds));
         }

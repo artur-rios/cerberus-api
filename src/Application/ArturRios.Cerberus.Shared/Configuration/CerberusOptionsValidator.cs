@@ -12,7 +12,9 @@ public sealed class CerberusOptionsValidator(bool production = true) : IValidate
         void Require(bool valid, string setting)
         {
             if (!valid)
+            {
                 errors.Add($"Invalid or missing {setting}.");
+            }
         }
 
         Require(!string.IsNullOrWhiteSpace(options.ConnectionString), "CERBERUS_DATA_CONNECTIONSTRING");
@@ -65,7 +67,10 @@ public sealed class CerberusOptionsValidator(bool production = true) : IValidate
     private static bool IsWithin(string path, string? parent)
     {
         if (parent is null || !Path.IsPathFullyQualified(parent))
+        {
             return false;
+        }
+
         var fullParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar);
         var fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
         return fullPath == fullParent || fullPath.StartsWith(fullParent + Path.DirectorySeparatorChar, StringComparison.Ordinal);

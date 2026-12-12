@@ -53,9 +53,15 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         _provider.MapGet("/api/persons/{id:guid}", (Guid id, HttpContext context) =>
         {
             if (!Caller(context, id))
+            {
                 return Results.StatusCode(401);
+            }
+
             if (id != Person && id != Operator && id != _service)
+            {
                 return Results.StatusCode(404);
+            }
+
             return Envelope(new
             {
                 id,
@@ -72,11 +78,20 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         _provider.MapGet("/api/scopes/{id:guid}", async Task<IResult> (Guid id, HttpContext context) =>
         {
             if (id != RegistrationApiFixture.Scope || !Caller(context, _service) && !Caller(context, Operator))
+            {
                 return Results.StatusCode(401);
+            }
+
             if (Mode == "malformed")
+            {
                 return Results.Text("private-provider-diagnostic", "application/json");
+            }
+
             if (Mode == "stall-scope")
+            {
                 return new StalledBody(this);
+            }
+
             if (Mode == "pause-scope")
             { Entered.TrySetResult(); await Resume.Task.WaitAsync(context.RequestAborted); }
             return Envelope(new { id, isDeleted = false, ownerIds = Mode == "lost-owner" ? Array.Empty<Guid>() : [_service, Operator], name = "Fixture" });
@@ -85,10 +100,16 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         {
             var bearer = context.Request.Headers.Authorization.ToString();
             if (Mode == "revoke-app" || !bearer.StartsWith("Bearer ", StringComparison.Ordinal))
+            {
                 return Results.StatusCode(401);
+            }
+
             var token = new JwtSecurityTokenHandler().ReadJwtToken(bearer[7..]);
             if (token.Claims.Single(x => x.Type == "id").Value != Application.ToString())
+            {
                 return Results.StatusCode(401);
+            }
+
             return Envelope(new { applicationId = Application, name = "Fixture", scopeId = RegistrationApiFixture.Scope, credentialId = Credential, expiresAt = token.ValidTo });
         });
         await _provider.StartAsync();
@@ -99,12 +120,21 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         var replacements = new Dictionary<string, string?>
         { ["CERBERUS_RESTORE_REQUIRED"] = restore ? "true" : "false", ["CERBERUS_OPERATIONAL_PERSON_IDS"] = grants ? $"{Person},{Operator}" : "", ["CERBERUS_OPERATIONAL_APPLICATION_IDS"] = grants ? Application.ToString() : "" };
         if (connection is not null)
+        {
             replacements["CERBERUS_DATA_CONNECTIONSTRING"] = connection;
+        }
+
         var previous = replacements.ToDictionary(x => x.Key, x => Environment.GetEnvironmentVariable(x.Key));
         WebApplication app;
         try
-        { foreach (var (key, value) in replacements) Environment.SetEnvironmentVariable(key, value); app = Startup.CreateApplication([]); }
-        finally { foreach (var (key, value) in previous) Environment.SetEnvironmentVariable(key, value); }
+        { foreach (var (key, value) in replacements) { Environment.SetEnvironmentVariable(key, value); } app = Startup.CreateApplication([]); }
+        finally
+        {
+            foreach (var (key, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(key, value);
+            }
+        }
         app.Urls.Add("http://127.0.0.1:0");
         await app.StartAsync();
         return new Host(app, new HttpClient { BaseAddress = new Uri(Address(app)), Timeout = TimeSpan.FromSeconds(15) });
@@ -124,7 +154,10 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
     {
         var raw = context.Request.Headers.Authorization.ToString();
         if (!raw.StartsWith("Bearer ", StringComparison.Ordinal))
+        {
             return false;
+        }
+
         var token = new JwtSecurityTokenHandler().ReadJwtToken(raw[7..]);
         return token.Claims.Single(x => x.Type == "id").Value == id.ToString();
     }

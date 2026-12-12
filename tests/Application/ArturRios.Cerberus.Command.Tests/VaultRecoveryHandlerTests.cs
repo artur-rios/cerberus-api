@@ -28,17 +28,35 @@ public class VaultRecoveryHandlerTests
         using var client = new ProtectionFixture();
         var c = Command(client);
         if (invalid == "operation")
+        {
             c.Operation = "unlock-account";
+        }
+
         if (invalid == "key")
+        {
             c.IdempotencyKey = Guid.Empty;
+        }
+
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 9007199254740992;
+        }
+
         if (invalid == "password")
+        {
             c.PasswordWrapper = null!;
+        }
+
         if (invalid == "recovery")
+        {
             c.RecoveryWrapper = null!;
+        }
+
         if (invalid == "verifier")
+        {
             c.NewRecoveryVerifier = null!;
+        }
+
         c.SetContext(invalid == "actor" ? Guid.Empty : s_actor, invalid == "iat" ? -1 : s_issued, invalid == "challenge" ? Guid.Empty : s_challenge, invalid == "proof" ? "bad" : s_proof, invalid == "raw" ? [] : [1]);
         var result = await Handler(Strict()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
@@ -115,9 +133,13 @@ public class VaultRecoveryHandlerTests
         var result = await new IssueVaultChallengeHandler(new IssueVaultChallengeValidator(), store.Object).HandleAsync(c);
         Assert.Equal(success, result.Success);
         if (success)
+        {
             Assert.Equal(challenge, result.Data!.Challenge);
+        }
         else
+        {
             Assert.Contains("persistence_unavailable", result.Errors);
+        }
     }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenRecovering_ThenPropagateBeforeStore()

@@ -87,7 +87,10 @@ public sealed class OperationalHealthHttpTests
         await using var host = await _fixture.StartAsync();
         using var request = new HttpRequestMessage(HttpMethod.Get, "/health/details?details=true");
         if (actor != "missing")
+        {
             request.Headers.TryAddWithoutValidation("Authorization", actor == "duplicate-header" ? new[] { "Bearer " + _fixture.Token("person"), "Bearer " + _fixture.Token("person") } : ["Bearer " + (actor == "invalid" ? "not-a-token" : _fixture.Token(actor == "foreign-app" ? "application" : "person", true))]);
+        }
+
         using var response = await host.Client.SendAsync(request);
         await Error(response, HttpStatusCode.Unauthorized, "authentication_required", "details-unauthenticated");
         Assert.Empty(_fixture.Calls);
@@ -112,11 +115,20 @@ public sealed class OperationalHealthHttpTests
     {
         await using var host = await _fixture.StartAsync(restore: true);
         using (var live = await host.Client.GetAsync("/health/live"))
+        {
             await Minimal(live, HttpStatusCode.OK, "healthy", "live-restore");
+        }
+
         using (var ready = await host.Client.GetAsync("/health/ready"))
+        {
             await Minimal(ready, HttpStatusCode.ServiceUnavailable, "unhealthy", "ready-restore");
+        }
+
         using (var denied = await host.Client.GetAsync("/health/details"))
+        {
             await Error(denied, HttpStatusCode.Unauthorized, "authentication_required", "details-restore-denied");
+        }
+
         host.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _fixture.Token("operator"));
         using (var details = await host.Client.GetAsync("/health/details"))
         { var body = await Details(details, HttpStatusCode.ServiceUnavailable, "unhealthy", "details-restore"); Assert.Equal("unhealthy", body.GetProperty("components")[2].GetProperty("status").GetString()); }
@@ -145,10 +157,16 @@ public sealed class OperationalHealthHttpTests
         try
         {
             using (var live = await host.Client.GetAsync("/health/live"))
+            {
                 await Minimal(live, HttpStatusCode.OK, "healthy", "live-db-down");
+            }
+
             Assert.Empty(_fixture.Calls);
             using (var ready = await host.Client.GetAsync("/health/ready"))
+            {
                 await Minimal(ready, HttpStatusCode.ServiceUnavailable, "unhealthy", "ready-db-down");
+            }
+
             host.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _fixture.Token("person"));
             using var details = await host.Client.GetAsync("/health/details");
             var body = await Details(details, HttpStatusCode.ServiceUnavailable, "unhealthy", "details-db-down");
@@ -251,6 +269,6 @@ public sealed class OperationalHealthHttpTests
     private static async Task Error(HttpResponseMessage response, HttpStatusCode status, string code, string sample)
     { Assert.Equal(status, response.StatusCode); using var doc = JsonDocument.Parse(await Capture(response, sample)); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); Assert.Equal(code, Assert.Single(doc.RootElement.GetProperty("errors").EnumerateArray()).GetString()); Assert.False(doc.RootElement.TryGetProperty("components", out _)); Assert.False(doc.RootElement.TryGetProperty("data", out _)); }
     private async Task WaitFor(string name, bool waiting)
-    { for (var i = 0; i < 150; i++) { await using var c = _fixture.Context(); await c.Database.OpenConnectionAsync(); await using var command = c.Database.GetDbConnection().CreateCommand(); command.CommandText = waiting ? "SELECT count(*) FROM pg_stat_activity WHERE application_name=@name AND wait_event_type='Lock'" : "SELECT count(*) FROM pg_stat_activity WHERE application_name=@name"; var p = command.CreateParameter(); p.ParameterName = "name"; p.Value = name; command.Parameters.Add(p); var count = Convert.ToInt64(await command.ExecuteScalarAsync()); if (waiting ? count == 1 : count == 0) return; await Task.Delay(20); } throw new TimeoutException("Expected actual readiness database wait/cleanup boundary"); }
+    { for (var i = 0; i < 150; i++) { await using var c = _fixture.Context(); await c.Database.OpenConnectionAsync(); await using var command = c.Database.GetDbConnection().CreateCommand(); command.CommandText = waiting ? "SELECT count(*) FROM pg_stat_activity WHERE application_name=@name AND wait_event_type='Lock'" : "SELECT count(*) FROM pg_stat_activity WHERE application_name=@name"; var p = command.CreateParameter(); p.ParameterName = "name"; p.Value = name; command.Parameters.Add(p); var count = Convert.ToInt64(await command.ExecuteScalarAsync()); if (waiting ? count == 1 : count == 0) { return; } await Task.Delay(20); } throw new TimeoutException("Expected actual readiness database wait/cleanup boundary"); }
     private static async Task Sql(Data.AppDbContext c, string text) { await c.Database.OpenConnectionAsync(); await using var command = c.Database.GetDbConnection().CreateCommand(); command.CommandText = text; await command.ExecuteNonQueryAsync(); }
 }

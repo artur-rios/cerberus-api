@@ -44,9 +44,14 @@ public class ClosureRecoveryAuthenticationHandlerTests
         var identity = new Mock<IHeimdallClient>(MockBehavior.Strict);
         var authentication = new HeimdallAuthentication(new HeimdallLogin(token, s_now.AddMinutes(5), true, false, null, null), s_actor);
         if (mfa)
+        {
             identity.Setup(x => x.VerifyChallengeAsync("challenge", "123456", null, It.IsAny<CancellationToken>())).ReturnsAsync(authentication);
+        }
         else
+        {
             identity.Setup(x => x.AuthenticateAsync("owner@example.test", "password", It.IsAny<CancellationToken>())).ReturnsAsync(authentication);
+        }
+
         var store = new Mock<IAccountClosureRecoveryStore>(MockBehavior.Strict);
         store.Setup(x => x.ReadAsync(It.Is<AccountClosureRecoveryRequest>(r => r.Actor == s_actor && r.AuthenticationIssuedAt == s_now.ToUnixTimeSeconds()), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AccountClosureRecoveryResult(new AccountClosureRecoveryDetails(s_account, 2, s_now.AddDays(29), s_now)));
@@ -119,9 +124,15 @@ public class ClosureRecoveryAuthenticationHandlerTests
     {
         var claims = new List<Claim> { new("id", (kind == "actor" ? Guid.NewGuid() : s_actor).ToString()), new("scopeId", (kind == "scope" ? Guid.NewGuid() : s_scope).ToString()), new("roleId", kind == "role" ? "2" : "3") };
         if (kind != "missing")
+        {
             claims.Add(new Claim("iat", (s_now.ToUnixTimeSeconds() + (kind == "old" ? -60 : kind == "future" ? 1 : 0)).ToString(), ClaimValueTypes.Integer64));
+        }
+
         if (kind == "duplicate")
+        {
             claims.Add(new Claim("iat", s_now.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64));
+        }
+
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5),
             new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes(kind == "signature" ? Secret + "forged" : Secret)), SecurityAlgorithms.HmacSha256)));
     }

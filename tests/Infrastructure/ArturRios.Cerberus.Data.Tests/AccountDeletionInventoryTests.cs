@@ -39,7 +39,10 @@ public partial class AccountDeletionStoreTests
         Assert.Null((await Store().DeleteAsync(Request(w.Owner), default)).Error);
         var store = new Erasure.TerminalErasureStore(fixture);
         await foreach (var entry in Ledger.ReadAsync(default))
+        {
             await store.ReapplyAsync(entry, default);
+        }
+
         Assert.Equal(foreign, await Foreign(db, w));
         Assert.True(await store.IsErasedAsync("account", w.Owner.AccountId, default));
         Assert.False(await store.IsErasedAsync("folder", w.Owner.AccountId, default));

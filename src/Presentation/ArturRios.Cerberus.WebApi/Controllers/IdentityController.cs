@@ -23,9 +23,15 @@ public sealed class IdentityController(CommandMediator commands) : ControllerBas
         [FromHeader(Name = "X-Cerberus-Vault-Access")] string? vaultAccess, CancellationToken cancellationToken)
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var identityId))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         // ProtectedEndpointMiddleware validates the original bearer and current identity.
         var token = Request.Headers.Authorization.ToString()[7..];

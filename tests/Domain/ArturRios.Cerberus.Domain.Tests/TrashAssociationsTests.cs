@@ -34,7 +34,7 @@ public class TrashAssociationsTests
     [InlineData("collection")]
     [InlineData("profile")]
     public void GivenEmptyAssociations_WhenDecoding_ThenValidEmptyTypedSnapshot(string kind)
-    { var json = Json(kind).Replace('"' + P + '"', "").Replace('"' + C + '"', "").Replace('"' + R + '"', ""); if (kind is "collection" or "profile") json = json.Replace('"' + F + '"', ""); else json = json.Replace('"' + F + '"', "null"); Assert.True(TrashAssociations.TryRead(kind, Encoding.UTF8.GetBytes(json), out var data)); Assert.Empty(data!.ProfileIds); Assert.Empty(data.CollectionIds); Assert.Empty(data.RecordIds); Assert.Empty(data.FolderIds); }
+    { var json = Json(kind).Replace('"' + P + '"', "").Replace('"' + C + '"', "").Replace('"' + R + '"', ""); if (kind is "collection" or "profile") { json = json.Replace('"' + F + '"', ""); } else { json = json.Replace('"' + F + '"', "null"); } Assert.True(TrashAssociations.TryRead(kind, Encoding.UTF8.GetBytes(json), out var data)); Assert.Empty(data!.ProfileIds); Assert.Empty(data.CollectionIds); Assert.Empty(data.RecordIds); Assert.Empty(data.FolderIds); }
     [UnitTheory]
     [InlineData("badJson")]
     [InlineData("null")]

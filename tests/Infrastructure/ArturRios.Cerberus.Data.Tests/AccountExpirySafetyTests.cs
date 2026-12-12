@@ -45,11 +45,18 @@ public partial class AccountDeletionStoreTests
         await using var tx = await held.Database.BeginTransactionAsync();
         var table = resource == "job" ? "retention_work_item" : resource == "collection" ? "collection" : "account";
         if (resource == "job")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.retention_work_item WHERE public_id={claim.WorkId} FOR UPDATE");
+        }
         else if (resource == "collection")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE id={w.Foreign.Collection.Id} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={(resource == "owner" ? w.Owner.InternalId : w.Other.InternalId)} FOR UPDATE");
+        }
+
         var signal = new PermanentDeleteSetup.LockSignal(table);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var pending = ExpiryExecutor(factory: new ProfileSetup.Factory(fixture, signal)).ExecuteAsync(claim, timeout.Token);

@@ -12,9 +12,15 @@ public sealed class AccountExportStore(IDbContextFactory<AppDbContext> factory) 
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new AccountExportOpenResult(Error: "authentication_required");
+        }
+
         if (!new AccountExportInput(request.ExpectedRevision).IsValid())
+        {
             return new AccountExportOpenResult(Error: "validation_failed");
+        }
+
         AppDbContext? db = null;
         AccountExportLease? lease = null;
         try

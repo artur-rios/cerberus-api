@@ -28,23 +28,50 @@ public partial class AccountClosureStoreTests
         await using var db = fixture.CreateContext();
         var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
         if (kind == "revisionZero")
+        {
             a.Revision = 0;
+        }
+
         if (kind == "generationZero")
+        {
             a.RevocationGeneration = 0;
+        }
+
         if (kind == "policyZero")
+        {
             a.PolicyRevision = 0;
+        }
+
         if (kind == "revisionMax")
+        {
             a.Revision = ProtocolBinary.MaxInteger;
+        }
+
         if (kind == "generationMax")
+        {
             a.RevocationGeneration = ProtocolBinary.MaxInteger;
+        }
+
         if (kind == "activeTimes")
+        {
             a.ClosureRequestedAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+
         if (kind == "pendingNoTime")
+        {
             a.State = AccountState.ClosurePending;
+        }
+
         if (kind == "terminal")
+        {
             db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = a.PublicId, DeletedAt = DateTimeOffset.UtcNow });
+        }
+
         if (kind == "activeWork")
+        {
             db.RetentionWorkItems.Add(new RetentionWorkItem { OperationKey = "account-purge/" + a.PublicId, DueAt = DateTimeOffset.UtcNow.AddDays(30) });
+        }
+
         await db.SaveChangesAsync();
         var before = await AccountSnapshot(db, a.Id);
         var result = await new AccountClosureStore(fixture).RequestAsync(Request(s) with { ExpectedRevision = a.Revision > 0 ? a.Revision : 1 }, default);
@@ -67,13 +94,25 @@ public partial class AccountClosureStoreTests
         Assert.Null(first.Error);
         await using var db = fixture.CreateContext();
         if (kind == "deadline")
+        {
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET closure_purge_at=closure_purge_at+interval '1 second' WHERE id={s.InternalId}");
+        }
+
         if (kind == "missingWork")
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "account-purge/" + s.AccountId).ExecuteDeleteAsync();
+        }
+
         if (kind == "workDeadline")
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "account-purge/" + s.AccountId).ExecuteUpdateAsync(x => x.SetProperty(w => w.DueAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "completedWork")
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "account-purge/" + s.AccountId).ExecuteUpdateAsync(x => x.SetProperty(w => w.CompletedAt, DateTimeOffset.UtcNow));
+        }
+
         var before = await AccountSnapshot(db, s.InternalId);
         var result = await store.RequestAsync(Request(s), default);
         Assert.Equal("persistence_unavailable", result.Error);

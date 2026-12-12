@@ -126,7 +126,9 @@ public class SetCollectionMembershipHandlerTests
         Assert.Null(result.Data);
         Assert.Equal(new[] { error }, result.Errors);
         if (kind is not ("actor" or "missing" or "empty" or "handle" or "id"))
+        {
             Assert.False(command.ToInput().IsValid());
+        }
     }
 
     // Wrong hashing/context, collapsed typed IDs, unsorted arrays or leaked fields break this boundary.
@@ -143,13 +145,25 @@ public class SetCollectionMembershipHandlerTests
         if (kind == "empty")
         { command.RecordIds = []; command.FolderIds = []; }
         if (kind == "minimum")
+        {
             command.EditedAt = new DateTimeOffset(10, TimeSpan.Zero);
+        }
+
         if (kind == "pre2000")
+        {
             command.EditedAt = new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19);
+        }
+
         if (kind == "laterEpoch")
+        {
             command.Envelope = command.Envelope with { KeyEpoch = 7 };
+        }
+
         if (kind == "maximumRevision")
+        {
             command.ExpectedRevision = 9007199254740990;
+        }
+
         var normalized = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero)
             : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(10)
             : DateTimeOffset.UnixEpoch.AddTicks(10);
@@ -274,9 +288,15 @@ public class SetCollectionMembershipHandlerTests
     {
         var command = Command();
         if (kind == "exhaustedRevision")
+        {
             command.ExpectedRevision = 9007199254740991;
+        }
+
         if (kind == "swappedTypes")
+        {
             command.FolderIds = [s_first];
+        }
+
         CollectionMembershipDetails? details = Details(command);
         details = kind switch
         {

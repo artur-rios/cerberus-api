@@ -58,7 +58,10 @@ public class TrashEmptyBackupTests
         var links = foreign["PC"]!.AsArray();
         Assert.Single(links, x => x!["CollectionId"]!.GetValue<long>() == erasedCollection);
         foreach (var link in links.Where(x => x!["CollectionId"]!.GetValue<long>() == erasedCollection).ToArray())
+        {
             links.Remove(link);
+        }
+
         root["Foreign"] = foreign;
         return root;
     }

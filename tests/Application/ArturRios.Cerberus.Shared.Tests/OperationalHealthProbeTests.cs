@@ -65,7 +65,10 @@ public sealed class OperationalHealthProbeTests
     {
         var gate = new RestoreTrafficGate();
         if (open)
+        {
             Assert.True(await Reconcile(gate, true));
+        }
+
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         var result = await new OperationalHealthProbe(new Database(_ => Task.FromResult(true)), provider.Object, gate, new CerberusOptions { RestoreRequired = true }, TimeProvider.System).CheckAsync(default);
@@ -99,7 +102,7 @@ public sealed class OperationalHealthProbeTests
         var entered = 0;
         var exited = 0;
         async Task<bool> Stall(CancellationToken ct)
-        { if (Interlocked.Increment(ref entered) == 2) started.SetResult(); try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); return true; } finally { Interlocked.Increment(ref exited); } }
+        { if (Interlocked.Increment(ref entered) == 2) { started.SetResult(); } try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); return true; } finally { Interlocked.Increment(ref exited); } }
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => Stall(ct));
         var pending = new OperationalHealthProbe(new Database(Stall), provider.Object, new RestoreTrafficGate(), new CerberusOptions(), TimeProvider.System).CheckAsync(cancellation.Token);
@@ -118,7 +121,17 @@ public sealed class OperationalHealthProbeTests
     {
         private long _ticks; private readonly List<ManualTimer> _timers = []; public override long TimestampFrequency => TimeSpan.TicksPerSecond; public override long GetTimestamp() => _ticks;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) { var t = new ManualTimer(callback, state, _ticks + dueTime.Ticks); _timers.Add(t); return t; }
-        public void Advance(TimeSpan duration) { _ticks += duration.Ticks; foreach (var t in _timers.ToArray()) if (!t.Disposed && t.Due <= _ticks) t.Fire(); }
+        public void Advance(TimeSpan duration)
+        {
+            _ticks += duration.Ticks;
+            foreach (var t in _timers.ToArray())
+            {
+                if (!t.Disposed && t.Due <= _ticks)
+                {
+                    t.Fire();
+                }
+            }
+        }
         private sealed class ManualTimer(TimerCallback callback, object? state, long due) : ITimer
         { public long Due = due; public bool Disposed; public void Fire() { Disposed = true; callback(state); } public bool Change(TimeSpan a, TimeSpan b) => throw new NotSupportedException(); public void Dispose() => Disposed = true; public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; } }
     }

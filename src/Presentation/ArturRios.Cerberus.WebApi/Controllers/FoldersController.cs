@@ -31,9 +31,15 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var folderId) || folderId == Guid.Empty || id != folderId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, folderId);
         var result = await commands.ExecuteCommandAsync<DeleteFolderCommand, DeleteFolderOutput>(command, cancellationToken);
@@ -56,9 +62,15 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var folderId) || folderId == Guid.Empty || id != folderId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, folderId);
         var result = await commands.ExecuteCommandAsync<MoveFolderCommand, MoveFolderOutput>(command, cancellationToken);
@@ -81,9 +93,15 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var folderId) || folderId == Guid.Empty || id != folderId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, folderId);
         var result = await commands.ExecuteCommandAsync<UpdateFolderCommand, UpdateFolderOutput>(command, cancellationToken);
@@ -105,10 +123,16 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var folderId) || folderId == Guid.Empty || id != folderId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<GetFolderQuery, FolderDetailsOutput>(new GetFolderQuery(actor, vaultAccess, folderId), cancellationToken);
         return result.ToActionResult(statusMap: FolderReadMessages.StatusCodes);
     }
@@ -130,20 +154,29 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
             || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         int? size = null;
         if (Request.Query.TryGetValue("pageSize", out var rawSize))
         {
             var text = rawSize.ToString();
             if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
                 || parsed <= 0 || text != parsed.ToString(CultureInfo.InvariantCulture))
+            {
                 return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+            }
+
             size = parsed;
         }
         cursor = Request.Query.TryGetValue("cursor", out var rawCursor) ? rawCursor.ToString() : null;
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<ListFoldersQuery, FolderListOutput>(new ListFoldersQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: FolderListMessages.StatusCodes);
     }
@@ -162,9 +195,15 @@ public sealed class FoldersController(CommandMediator commands, QueryMediator qu
         [FromHeader(Name = "X-Cerberus-Vault-Access")] string? vaultAccess, CancellationToken cancellationToken)
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess);
         var result = await commands.ExecuteCommandAsync<CreateFolderCommand, CreateFolderOutput>(command, cancellationToken);

@@ -30,7 +30,10 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var state = await Setup(old, false);
         Authorize(RegistrationApiFixture.Token(state.Actor));
         using (var init = await Gateway.Client.PostAsJsonAsync("/api/vault/protection", new { accountId = state.Id, expectedAccountRevision = 3, material = old.Material }))
+        {
             Assert.Equal(HttpStatusCode.Created, init.StatusCode);
+        }
+
         _currentAccess = await Unlock(old, 1);
         var oldRecovery = Replacement(old, third) with { Operation = "recover" };
         var oldRaw = Bytes(oldRecovery);
@@ -44,25 +47,40 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         { Assert.Equal(HttpStatusCode.OK, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); var result = (await response.Content.ReadFromJsonAsync<DataOutput<RecoverVaultOutput>>())!.Data!; Assert.Equal(new[] { 2L, 2L, 2L }, new[] { result.ProtectionRevision, result.Generation, result.RevocationGeneration }); Assert.Equal("committed", result.Status); }
         var before = await Snapshot(state);
         using (var rejected = await Recover(oldRaw, oldChallenge, old.SignRecovery(oldChallenge)))
+        {
             await Failure(rejected, 409);
+        }
+
         Assert.Equal(before, await Snapshot(state));
         using (var retry = await Send(raw, c, old.Sign(c), originalAccess))
+        {
             Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        }
+
         Assert.Equal(before, await Snapshot(state));
         _currentAccess = await Unlock(old, 2);
         var recovery = Replacement(old, third, 3, 3, 2) with { Operation = "recover" };
         var recoveryRaw = Bytes(recovery);
         var recoveryChallenge = await Challenge(recoveryRaw, "recover");
         using (var rejected = await Recover(recoveryRaw, recoveryChallenge, old.SignRecovery(recoveryChallenge)))
+        {
             await Failure(rejected, 401);
+        }
+
         using (var committed = await Recover(recoveryRaw, recoveryChallenge, next.SignRecovery(recoveryChallenge)))
+        {
             Assert.Equal(HttpStatusCode.OK, committed.StatusCode);
+        }
+
         before = await Snapshot(state);
         using (var replay = await Send(raw, c, old.Sign(c), originalAccess))
         { Assert.Equal(HttpStatusCode.OK, replay.StatusCode); Assert.Equal(2, (await replay.Content.ReadFromJsonAsync<DataOutput<RecoverVaultOutput>>())!.Data!.Generation); }
         Assert.Equal(before, await Snapshot(state));
         using (var conflict = await Send([.. raw, (byte)' '], c, old.Sign(c), originalAccess))
+        {
             await Failure(conflict, 409);
+        }
+
         Assert.Equal(before, await Snapshot(state));
         await using var db = fixture.Context();
         var account = await db.Accounts.SingleAsync(x => x.PublicId == state.Id);
@@ -97,42 +115,81 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         Authorize(RegistrationApiFixture.Token(s.Actor));
         var input = Replacement(old, next);
         if (state == "revision")
+        {
             input = input with { ExpectedRevision = 2 };
+        }
+
         var raw = Bytes(input);
         var c = await Challenge(raw);
         await using (var db = fixture.Context())
         {
             var a = await db.Accounts.SingleAsync(x => x.PublicId == s.Id);
             if (state == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (state == "policy")
+            {
                 a.PolicyRevision++;
+            }
+
             if (state == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (state == "noProtection")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == a.Id).ExecuteDeleteAsync();
+            }
+
             var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == a.Id);
             if (state == "revokedSession")
+            {
                 session.Revoked = true;
+            }
+
             if (state == "expiredSession")
+            {
                 session.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            }
+
             if (state == "profileSession")
+            {
                 session.ProfileId = 123;
+            }
+
             if (state == "accessGeneration")
+            {
                 session.RevocationGeneration++;
+            }
+
             var row = await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == c.ChallengeId);
             if (state == "challengePolicy")
+            {
                 row.PolicyRevision++;
+            }
+
             if (state == "consumed")
+            {
                 row.Consumed = true;
+            }
+
             if (state == "expired")
             { c = c with { IssuedAt = 1, ExpiresAt = 61 }; row.Challenge = Bytes(c); row.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(61); }
             await db.SaveChangesAsync();
         }
         if (state == "anonymous")
+        {
             Gateway.Client.DefaultRequestHeaders.Authorization = null;
+        }
+
         if (state == "scope")
+        {
             Authorize(RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (state == "foreign")
         { var foreign = Guid.NewGuid(); fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(foreign, "fixture-password"); Authorize(RegistrationApiFixture.Token(foreign)); }
         if (state is "deletedIdentity" or "identityUnavailable")
@@ -201,25 +258,52 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var c = await Challenge(raw, invalid == "purpose" ? "unlock-account" : "refresh-recovery");
         var before = await Snapshot(s);
         if (invalid == "body")
+        {
             raw = [(byte)' ', .. raw];
+        }
+
         if (invalid == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/vault/recovery" + (invalid == "query" ? "?owner=untrusted" : "")) { Content = new ByteArrayContent(raw) };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid != "missingAccess")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", invalid == "badAccess" ? "bad" : _currentAccess);
+        }
+
         if (invalid == "multipleAccess")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", _currentAccess);
+        }
+
         if (invalid == "gzip")
+        {
             request.Content.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid != "missingChallenge")
+        {
             request.Headers.Add("X-Cerberus-Challenge-Id", invalid == "badChallenge" ? "bad" : c.ChallengeId.ToString());
+        }
+
         if (invalid != "missingProof")
+        {
             request.Headers.Add("X-Cerberus-Proof", invalid == "badProof" ? "bad" : invalid == "wrongKey" ? other.Sign(c) : invalid == "recoveryKey" ? old.SignRecovery(c) : invalid == "newKey" ? next.Sign(c) : old.Sign(c));
+        }
+
         if (invalid == "multipleProof")
+        {
             request.Headers.Add("X-Cerberus-Proof", old.Sign(c));
+        }
+
         if (invalid == "multipleChallenge")
+        {
             request.Headers.Add("X-Cerberus-Challenge-Id", c.ChallengeId.ToString());
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -236,7 +320,13 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var responses = await Task.WhenAll(Send(raw, c, old.Sign(c)), Send(raw, c, old.Sign(c)));
         try
         { Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode)); await using var db = fixture.Context(); var a = await db.Accounts.SingleAsync(x => x.PublicId == s.Id); Assert.Equal(2, a.RevocationGeneration); Assert.Equal(1, await db.VaultRecoveryOperations.CountAsync(x => x.AccountId == a.Id)); }
-        finally { foreach (var response in responses) response.Dispose(); }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
     }
     [FunctionalFact]
     public async Task GivenUnavailableRecoveryPersistence_WhenRecovering_ThenReturn503WithoutMutation()
@@ -270,15 +360,24 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var before = await Snapshot(s);
         Authorize(TokenWithIssuedAt(s.Actor, freshness));
         using (var response = await Send(raw, c, old.Sign(c)))
+        {
             await Failure(response, 401);
+        }
+
         Assert.Equal(before, await Snapshot(s));
         Authorize(RegistrationApiFixture.Token(s.Actor));
         using (var committed = await Send(raw, c, old.Sign(c)))
+        {
             Assert.Equal(HttpStatusCode.OK, committed.StatusCode);
+        }
+
         before = await Snapshot(s);
         Authorize(TokenWithIssuedAt(s.Actor, freshness));
         using (var retry = await Send(raw, c, old.Sign(c)))
+        {
             await Failure(retry, 401);
+        }
+
         Assert.Equal(before, await Snapshot(s));
     }
     [FunctionalFact]
@@ -291,7 +390,10 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var raw = Bytes(Replacement(old, next));
         var c = await Challenge(raw);
         using (var committed = await Send(raw, c, old.Sign(c)))
+        {
             Assert.Equal(HttpStatusCode.OK, committed.StatusCode);
+        }
+
         var pair = fixture.Users.Single(x => x.Value.Id == s.Actor);
         fixture.Users[pair.Key] = pair.Value with { Deleted = true };
         var before = await Snapshot(s);
@@ -303,7 +405,10 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
     {
         var claims = new List<Claim> { new("id", actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (freshness != "missing")
+        {
             claims.Add(new Claim("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
+        }
+
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
     }
     [FunctionalTheory]
@@ -333,7 +438,16 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var s = await Setup(old);
         Authorize(RegistrationApiFixture.Token(s.Actor));
         if (state is "closing" or "missing")
-        { await using var db = fixture.Context(); var a = await db.Accounts.SingleAsync(x => x.PublicId == s.Id); if (state == "closing") { a.State = AccountState.ClosurePending; await db.SaveChangesAsync(); } else await db.VaultProtections.Where(x => x.AccountId == a.Id).ExecuteDeleteAsync(); }
+        {
+            await using var db = fixture.Context();
+            var a = await db.Accounts.SingleAsync(x => x.PublicId == s.Id);
+            if (state == "closing")
+            { a.State = AccountState.ClosurePending; await db.SaveChangesAsync(); }
+            else
+            {
+                await db.VaultProtections.Where(x => x.AccountId == a.Id).ExecuteDeleteAsync();
+            }
+        }
         if (state == "valid")
         { await using var db = fixture.Context(); await db.VaultAccessSessions.Where(x => db.Accounts.Any(a => a.Id == x.AccountId && a.PublicId == s.Id)).ExecuteDeleteAsync(); }
         if (state == "provider")
@@ -341,12 +455,18 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var before = await Snapshot(s);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/vault/recovery-material" + (state == "query" ? "?owner=untrusted" : ""));
         if (state == "body")
+        {
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         if (status == 200)
         { Assert.Equal(HttpStatusCode.OK, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()); var material = JsonSerializer.Deserialize<ProtectionMaterial>(doc.RootElement.GetProperty("data").GetProperty("material"), ProtectionFixture.Json); Assert.Equal(old.Material, material); }
         else
+        {
             await Failure(response, status);
+        }
+
         Assert.Equal(before, await Snapshot(s));
     }
     [FunctionalFact]
@@ -362,9 +482,15 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
         var cc = await Challenge(recover, "recover");
         var before = await Snapshot(state);
         using (var response = await Recover(refresh, rc, old.Sign(rc)))
+        {
             await Failure(response, 400);
+        }
+
         using (var response = await Send(recover, cc, old.SignRecovery(cc)))
+        {
             await Failure(response, 400);
+        }
+
         Assert.Equal(before, await Snapshot(state));
     }
     private async Task<string> Unlock(ProtectionFixture key, long revision)
@@ -412,5 +538,14 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
     private async Task<string> Snapshot(State s)
     { await using var db = fixture.Context(); var a = await db.Accounts.AsNoTracking().SingleAsync(x => x.PublicId == s.Id); return JsonSerializer.Serialize(new { Account = a, Protection = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == a.Id), Challenges = await db.VaultUnlockChallenges.AsNoTracking().Where(x => x.AccountId == a.Id).OrderBy(x => x.Id).ToListAsync(), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == a.Id).OrderBy(x => x.Id).ToListAsync(), Outcomes = await db.VaultRecoveryOperations.AsNoTracking().Where(x => x.AccountId == a.Id).OrderBy(x => x.Id).ToListAsync() }); }
     private static async Task Failure(HttpResponseMessage response, int status)
-    { Assert.Equal((HttpStatusCode)status, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); if (doc.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); }
+    {
+        Assert.Equal((HttpStatusCode)status, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+        if (doc.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+    }
 }

@@ -29,7 +29,10 @@ public sealed class SyncCursor
     public string Encode(SyncContinuation continuation)
     {
         if (continuation?.IsValid() != true)
+        {
             throw new ArgumentException("Invalid synchronization continuation.");
+        }
+
         var plaintext = JsonSerializer.SerializeToUtf8Bytes(continuation, s_json);
         var encoded = new byte[28 + plaintext.Length];
         RandomNumberGenerator.Fill(encoded.AsSpan(0, 12));
@@ -42,7 +45,10 @@ public sealed class SyncCursor
     {
         continuation = null;
         if (cursor is null || cursor.Length > 2048 || !ProtocolBinary.TryDecode(cursor, null, out var encoded) || encoded.Length <= 28)
+        {
             return false;
+        }
+
         try
         {
             var plaintext = new byte[encoded.Length - 28];
@@ -50,7 +56,10 @@ public sealed class SyncCursor
             cipher.Decrypt(encoded.AsSpan(0, 12), encoded.AsSpan(28), encoded.AsSpan(12, 16), plaintext, s_purpose);
             var value = JsonSerializer.Deserialize<SyncContinuation>(plaintext, s_json);
             if (value?.IsValid() != true)
+            {
                 return false;
+            }
+
             continuation = value;
             return true;
         }

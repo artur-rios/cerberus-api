@@ -137,9 +137,15 @@ public partial class AccountExportStoreTests
         Assert.Equal(included, result.Entries.OfType<AccountExportRelationship>().Any(x => x.SourceKind == "profile" && x.SourceId == w.Profile.PublicId && x.TargetKind == "collection" && x.TargetId == foreign.Collection.PublicId));
         var json = JsonSerializer.Serialize(result.Entries, ProtectionFixture.Json);
         foreach (var bytes in canaries)
+        {
             Assert.DoesNotContain(Convert.ToBase64String(bytes), json);
+        }
+
         foreach (var id in new[] { foreign.Profile.PublicId, foreign.Record.PublicId, foreign.Folder.PublicId, unrelated.Owner.AccountId, unrelated.Profile.PublicId })
+        {
             Assert.DoesNotContain(id.ToString(), json);
+        }
+
         Assert.Equal(before, await Snapshot(w));
         Assert.Equal(foreignBefore, await Snapshot(foreign));
     }
@@ -227,9 +233,15 @@ public partial class AccountExportStoreTests
         var result = await Capture(w);
         var json = JsonSerializer.Serialize(result.Entries, ProtectionFixture.Json);
         foreach (var id in new[] { other.Profile.PublicId, other.Record.PublicId, other.Folder.PublicId, other.Collection.PublicId, foreignGrants.Software.PublicId })
+        {
             Assert.DoesNotContain(id.ToString(), json);
+        }
+
         foreach (var bytes in canaries)
+        {
             Assert.DoesNotContain(Convert.ToBase64String(bytes), json);
+        }
+
         Assert.Equal(before, await Snapshot(w));
         Assert.Equal(foreignBefore, await Snapshot(other));
     }
@@ -260,7 +272,13 @@ public partial class AccountExportStoreTests
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         var delivered = new HashSet<Guid>();
         for (var i = 0; i < 32; i++)
-        { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) delivered.Add(edge.TargetId); }
+        {
+            Assert.True(await reader.MoveNextAsync());
+            if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge)
+            {
+                delivered.Add(edge.TargetId);
+            }
+        }
         await using var lookup = fixture.CreateContext();
         var pending = await lookup.Collections.Where(c => c.AccountId == foreign.Owner.InternalId && !delivered.Contains(c.PublicId)).Select(c => new { c.Id, c.PublicId }).FirstAsync();
         var target = grants.Single(g => g.CollectionId == pending.Id);
@@ -268,7 +286,7 @@ public partial class AccountExportStoreTests
         await Marker(kind, kind switch { "grant" => target.PublicId, "collection" => collectionId, _ => foreign.Owner.AccountId });
         var winner = await Snapshot(w);
         // When/Then: typed reference fences also cover foreign owner/grant/collection IDs.
-        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportSharedReference reference) Assert.NotEqual(target.PublicId, reference.GrantId); if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) Assert.NotEqual(collectionId, edge.TargetId); } });
+        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { if (reader.Current is AccountExportSharedReference reference) { Assert.NotEqual(target.PublicId, reference.GrantId); } if (reader.Current is AccountExportRelationship { SourceKind: "profile", TargetKind: "collection" } edge) { Assert.NotEqual(collectionId, edge.TargetId); } } });
         Assert.Equal(winner, await Snapshot(w));
     }
 

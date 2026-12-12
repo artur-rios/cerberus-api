@@ -166,7 +166,10 @@ public partial class AccountExportHttpTests
         using var db = fixture.Context();
         var cs = new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString()) { ApplicationName = tag ?? "uc54_wire_" + Guid.NewGuid().ToString("N"), Pooling = false, Timeout = unavailable ? 1 : 3, CommandTimeout = 10 };
         if (unavailable)
+        {
             cs.Port = 1;
+        }
+
         var connection = cs.ConnectionString;
         var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         { services.RemoveAll<IAccountExportStore>(); services.AddScoped<IAccountExportStore>(_ => store ?? new AccountExportStore(new ExportWireFactory(connection, interceptor))); }));
@@ -176,7 +179,7 @@ public partial class AccountExportHttpTests
     private async Task<long> ExportBackendTransactions(string tag, bool sleeping = false)
     { await using var db = fixture.Context(); return await db.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM pg_stat_activity WHERE application_name={tag} AND xact_start IS NOT NULL AND (NOT {sleeping} OR wait_event='PgSleep')").SingleAsync(); }
     private async Task WaitExportBackend(string tag, long expected, bool sleeping = false)
-    { var watch = Stopwatch.StartNew(); long count; do { count = await ExportBackendTransactions(tag, sleeping); if (count == expected) return; await Task.Delay(25); } while (watch.Elapsed < TimeSpan.FromSeconds(10)); Assert.Equal(expected, count); }
+    { var watch = Stopwatch.StartNew(); long count; do { count = await ExportBackendTransactions(tag, sleeping); if (count == expected) { return; } await Task.Delay(25); } while (watch.Elapsed < TimeSpan.FromSeconds(10)); Assert.Equal(expected, count); }
     private static async Task<string> ReadExportToEnd(Stream stream, CancellationToken ct)
     { using var bytes = new MemoryStream(); await stream.CopyToAsync(bytes, ct); return Encoding.UTF8.GetString(bytes.ToArray()); }
     private static async Task<(string Raw, bool Failed)> DrainExportWire(Stream stream, ReadOnlyMemory<byte> prefix)
@@ -190,12 +193,12 @@ public partial class AccountExportHttpTests
         return (Encoding.UTF8.GetString(bytes.ToArray()), failed);
     }
     private sealed class ExportWireFactory(string connection, DbCommandInterceptor? interceptor) : IDbContextFactory<AppDbContext>
-    { public AppDbContext CreateDbContext() { var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) options.AddInterceptors(interceptor); return new AppDbContext(options.Options); } }
+    { public AppDbContext CreateDbContext() { var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) { options.AddInterceptors(interceptor); } return new AppDbContext(options.Options); } }
     private sealed class WireFetchGate(bool fail) : DbCommandInterceptor
     {
         private int _calls; public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously); public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
-        { if (c.CommandText.TrimStart().StartsWith("FETCH ", StringComparison.OrdinalIgnoreCase) && ++_calls == 2) { Reached.TrySetResult(); await Release.Task.WaitAsync(ct); if (fail) throw new IOException("private-export-wire-canary"); } return r; }
+        { if (c.CommandText.TrimStart().StartsWith("FETCH ", StringComparison.OrdinalIgnoreCase) && ++_calls == 2) { Reached.TrySetResult(); await Release.Task.WaitAsync(ct); if (fail) { throw new IOException("private-export-wire-canary"); } } return r; }
     }
     private sealed class WireDatabaseWait : DbCommandInterceptor
     {
@@ -219,15 +222,15 @@ public partial class AccountExportHttpTests
         private string? Failure => failure;
         public void Arm() => Header = new AccountExportHeader(state.AccountId, state.Actor, 1, 1, 1, true, 86400, DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         public IAsyncEnumerable<AccountExportEntry> ReadAsync(CancellationToken ct) => new FaultReader(this, ct);
-        public ValueTask DisposeAsync() { var attempt = ++_attempts; Disposed.TrySetResult(); if (attempt == 1 && failure == "lease") throw new IOException("private-export-wire-canary"); return ValueTask.CompletedTask; }
+        public ValueTask DisposeAsync() { var attempt = ++_attempts; Disposed.TrySetResult(); if (attempt == 1 && failure == "lease") { throw new IOException("private-export-wire-canary"); } return ValueTask.CompletedTask; }
         private sealed class FaultReader(WireFaultLease owner, CancellationToken ct) : IAsyncEnumerable<AccountExportEntry>, IAsyncEnumerator<AccountExportEntry>
         {
             private int _count;
             public AccountExportEntry Current => new AccountExportAccount([1, 2, 3]);
             public IAsyncEnumerator<AccountExportEntry> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
             public async ValueTask<bool> MoveNextAsync()
-            { ct.ThrowIfCancellationRequested(); if (_count++ == 0) { if (owner.InitialError is { } error) { if (error == "io") throw new IOException("private-export-wire-canary"); throw new AccountExportException(error); } return true; } owner.EndReached.TrySetResult(); await owner.EndRelease.Task.WaitAsync(ct); return false; }
-            public ValueTask DisposeAsync() { if (owner.Failure == "enumerator") throw new IOException("private-export-wire-canary"); return ValueTask.CompletedTask; }
+            { ct.ThrowIfCancellationRequested(); if (_count++ == 0) { if (owner.InitialError is { } error) { if (error == "io") { throw new IOException("private-export-wire-canary"); } throw new AccountExportException(error); } return true; } owner.EndReached.TrySetResult(); await owner.EndRelease.Task.WaitAsync(ct); return false; }
+            public ValueTask DisposeAsync() { if (owner.Failure == "enumerator") { throw new IOException("private-export-wire-canary"); } return ValueTask.CompletedTask; }
         }
     }
 }

@@ -24,14 +24,19 @@ public class AuthenticationTests
         var handler = Handler(new Mock<IHeimdallClient>(MockBehavior.Strict).Object, new Mock<IAccountAuthenticationStore>(MockBehavior.Strict).Object);
         DataOutput<AuthenticationOutput?> result;
         if (invalid is "email" or "password")
+        {
             result = await handler.HandleAsync(new LoginCommand { Email = invalid == "email" ? "bad" : "fixture@example.test", Password = invalid == "password" ? "" : "fixture-password" });
+        }
         else
+        {
             result = await handler.HandleAsync(new VerifyChallengeCommand
             {
                 ChallengeToken = invalid == "challenge" ? "" : "fixture-challenge",
                 Code = invalid == "noFactor" ? null : invalid == "blankFactor" ? " " : "123456",
                 RecoveryCode = invalid == "bothFactors" ? "fixture-recovery" : null
             });
+        }
+
         Assert.False(result.Success);
         Assert.Contains("validation_failed", result.Errors);
         Assert.Null(result.Data);
@@ -111,9 +116,14 @@ public class AuthenticationTests
     {
         var identity = new Mock<IHeimdallClient>(MockBehavior.Strict);
         if (challenge)
+        {
             identity.Setup(x => x.VerifyChallengeAsync("fixture-challenge", null, "fixture-recovery", It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        }
         else
+        {
             identity.Setup(x => x.AuthenticateAsync("fixture@example.test", "fixture-password", It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        }
+
         var handler = Handler(identity.Object, store.Object);
         return challenge ? handler.HandleAsync(new VerifyChallengeCommand { ChallengeToken = "fixture-challenge", RecoveryCode = "fixture-recovery" })
             : handler.HandleAsync(new LoginCommand { Email = "fixture@example.test", Password = "fixture-password" });

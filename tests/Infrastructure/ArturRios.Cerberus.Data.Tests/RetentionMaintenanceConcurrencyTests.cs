@@ -39,7 +39,10 @@ public partial class RetentionMaintenanceTests
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await TrashRestoreSetup.Deadline(fixture, root, deadline);
         await using (var db = fixture.CreateContext())
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteDeleteAsync();
+        }
+
         var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new AfterMaintenanceRestore(async () => { admitted.TrySetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(25)); });

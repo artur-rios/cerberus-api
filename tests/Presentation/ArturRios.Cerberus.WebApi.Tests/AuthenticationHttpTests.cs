@@ -105,7 +105,10 @@ public class AuthenticationHttpTests(RegistrationApiFixture fixture, SharedApiHo
     {
         var input = User(prefix: kind);
         if (kind is "deleted" or "current-unavailable")
+        {
             fixture.Users[input.Email] = fixture.Users[input.Email] with { Deleted = kind == "deleted", IdentityUnavailable = kind == "current-unavailable" };
+        }
+
         using var response = await Gateway.Client.PostAsJsonAsync("/api/auth/login", input);
         await AssertFailure(response, status);
         var raw = await response.Content.ReadAsStringAsync();
@@ -158,7 +161,10 @@ public class AuthenticationHttpTests(RegistrationApiFixture fixture, SharedApiHo
         await using var context = fixture.Context();
         context.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = fixture.Users[email].Id, DetailsEnvelope = [1, 2, 3], State = state, Revision = 3 });
         if (erased)
+        {
             context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+        }
+
         await context.SaveChangesAsync();
         return new AuthenticationAccount(id, 3);
     }

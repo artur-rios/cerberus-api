@@ -71,33 +71,75 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (state == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (state == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (state == "noProtection")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync();
+            }
+
             if (state == "corrupt")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, [1]));
+            }
+
             if (state == "pinEpoch")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.KeyEpoch, 2));
+            }
+
             if (state == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (state == "profile")
+            {
                 v.ProfileId = 123;
+            }
+
             if (state == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (state == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (state == "policy")
+            {
                 v.PolicyRevision = 2;
+            }
+
             if (state == "generation")
+            {
                 v.RevocationGeneration = 2;
+            }
+
             if (state == "nullExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             if (state is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (state == "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var result = await Store().CreateAsync(new ProfileCreateRequest(state == "missing" ? Guid.NewGuid() : s.Actor, state == "access" ? new string('a', 64) : s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
@@ -135,7 +177,10 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var i = ProfileSetup.Input(s, client, scoped);
         var w = client.Wrap(invalid == "owner" ? Guid.NewGuid() : s.AccountId, "profile", invalid == "resource" ? Guid.NewGuid() : i.ProfileId, invalid == "actor" ? Guid.NewGuid() : s.Actor, invalid == "epoch" ? 2 : 1);
         if (invalid == "signature")
+        {
             w = w with { Signature = ProtectionFixture.Encode(new byte[64]) };
+        }
+
         i = i with { KeyWrappers = i.KeyWrappers with { MasterKeyWrapper = w, UnlockVerifier = invalid == "roleReuse" ? client.Material.UnlockVerifier : i.KeyWrappers.UnlockVerifier } };
         Assert.Equal("validation_failed", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         await using var db = fixture.CreateContext();
@@ -155,7 +200,9 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
             if (erased)
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             else
+            {
                 Assert.Null((await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
+            }
         }
         Assert.Equal("revision_conflict", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         await using var check = fixture.CreateContext();
@@ -184,13 +231,21 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, client);
         var deadline = DateTimeOffset.FromUnixTimeSeconds(RealTime.SoonSeconds(RealTime.s_setupLead));
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (locked == "account")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE handle_verifier={s.Verifier} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new Signal(reached, locked))).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -210,7 +265,10 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var request = new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped));
         Assert.Equal("persistence_unavailable", (await new ProfileCreateStore(new ProfileSetup.Factory(fixture, new FailAfterInsert())).CreateAsync(request, default)).Error);
         await using (var db = fixture.CreateContext())
+        {
             Assert.False(await db.Profiles.AnyAsync(x => x.AccountId == s.InternalId));
+        }
+
         Assert.Null((await Store().CreateAsync(request, default)).Error);
     }
     [FunctionalFact]
@@ -234,7 +292,10 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, client);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         var store = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new ExpireAtInsert(deadline)));
         Assert.Equal("vault_access_denied", (await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default)).Error);
         await using var check = fixture.CreateContext();
@@ -294,15 +355,15 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
     private sealed class Signal(TaskCompletionSource reached, string locked) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("FOR UPDATE") && command.CommandText.Contains(locked == "account" ? "cerberus.account" : "cerberus.vault_access_session")) reached.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("FOR UPDATE") && command.CommandText.Contains(locked == "account" ? "cerberus.account" : "cerberus.vault_access_session")) { reached.TrySetResult(); } return ValueTask.FromResult(result); }
     }
     private sealed class FailAfterInsert : DbCommandInterceptor
     {
         private bool _inserted;
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData data, int result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("INSERT INTO cerberus.profile")) _inserted = true; return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("INSERT INTO cerberus.profile")) { _inserted = true; } return ValueTask.FromResult(result); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (_inserted) throw new TimeoutException("synthetic post-insert failure"); return ValueTask.FromResult(result); }
+        { if (_inserted) { throw new TimeoutException("synthetic post-insert failure"); } return ValueTask.FromResult(result); }
     }
 }
 

@@ -35,27 +35,60 @@ public class UpdateFolderHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "handle" ? "bad" : Access, kind == "id" ? Guid.Empty : _target);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "unsafeRevision")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger + 1;
+        }
+
         if (kind == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (kind == "format")
+        {
             c.Envelope = c.Envelope with { Format = "unknown" };
+        }
+
         if (kind == "epoch")
+        {
             c.Envelope = c.Envelope with { KeyEpoch = 0 };
+        }
+
         if (kind == "salt")
+        {
             c.Envelope = c.Envelope with { KeySalt = "bad" };
+        }
+
         if (kind == "nonce")
+        {
             c.Envelope = c.Envelope with { Nonce = "bad" };
+        }
+
         if (kind == "tag")
+        {
             c.Envelope = c.Envelope with { Tag = "bad" };
+        }
+
         if (kind == "cipher")
+        {
             c.Envelope = c.Envelope with { Ciphertext = "AQID=" };
+        }
+
         if (kind == "time")
+        {
             c.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
+        }
+
         if (kind == "offset")
+        {
             c.EditedAt = c.EditedAt.ToOffset(TimeSpan.FromHours(1));
+        }
+
         var result = await Handler(new Mock<IFolderUpdateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.False(result.Success);
         Assert.Null(result.Data);
@@ -71,7 +104,10 @@ public class UpdateFolderHandlerTests
         var c = Command();
         c.EditedAt = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
         if (kind == "laterEpoch")
+        {
             c.Envelope = c.Envelope with { KeyEpoch = 7 };
+        }
+
         using var ct = new CancellationTokenSource();
         FolderUpdateRequest? received = null;
         CancellationToken token = default;

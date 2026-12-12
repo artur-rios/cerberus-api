@@ -39,9 +39,14 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using var db = fixture.CreateContext();
         if (session)
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
         else
+        {
             await TrashRestoreSetup.Deadline(fixture, w.Root, deadline);
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, w.State);
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
@@ -68,7 +73,10 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         if (session)
         { await using var db = fixture.CreateContext(); await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline)); }
         else
+        {
             await TrashRestoreSetup.Deadline(fixture, w.Root, deadline);
+        }
+
         var before = await TrashRestoreSetup.Snapshot(fixture, w.State);
         var hook = new Boundary("root", false, () => Past(deadline));
         var r = await new TrashRestoreStore(new ProfileSetup.Factory(fixture, hook)).RestoreAsync(Request(w), default);
@@ -87,7 +95,9 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         await using (var db = fixture.CreateContext())
         {
             if (session)
+            {
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+            }
             else
             { await TrashRestoreSetup.Deadline(fixture, w.Root, deadline); await db.Records.Where(x => x.Id == w.Items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.FromUnixTimeMilliseconds(deadline.ToUnixTimeMilliseconds()).AddDays(-30)).SetProperty(r => r.PurgeAt, DateTimeOffset.FromUnixTimeMilliseconds(deadline.ToUnixTimeMilliseconds()))); }
         }
@@ -161,7 +171,9 @@ public class TrashRestoreConcurrencyTests(PostgresFixture fixture) : IClassFixtu
         var hook = new Boundary(phase, true, () => { if (cancel) { ct.Cancel(); throw new OperationCanceledException(ct.Token); } throw new NpgsqlException("fixture mutation failure"); });
         var store = new TrashRestoreStore(new ProfileSetup.Factory(fixture, hook));
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.RestoreAsync(Request(w), ct.Token));
+        }
         else
         { var r = await store.RestoreAsync(Request(w), default); Assert.Equal("persistence_unavailable", r.Error); Assert.Null(r.Data); }
         Assert.True(hook.Reached, phase);

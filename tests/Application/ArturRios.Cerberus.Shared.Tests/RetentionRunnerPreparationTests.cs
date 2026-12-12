@@ -70,7 +70,7 @@ public sealed class RetentionRunnerPreparationTests
     {
         internal bool _prepared; internal int _pageSize; internal Exception? _failure; internal Action? _before;
         public Task<RetentionPreparationResult> PrepareAsync(int pageSize, CancellationToken ct)
-        { _before?.Invoke(); if (_failure is not null) throw _failure; ct.ThrowIfCancellationRequested(); _prepared = true; _pageSize = pageSize; return Task.FromResult(result); }
+        { _before?.Invoke(); if (_failure is not null) { throw _failure; } ct.ThrowIfCancellationRequested(); _prepared = true; _pageSize = pageSize; return Task.FromResult(result); }
     }
     private sealed class EmptyStore : IRetentionWorkStore
     {

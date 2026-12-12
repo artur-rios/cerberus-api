@@ -34,9 +34,15 @@ public sealed class SyncController(QueryMediator queries, CommandMediator comman
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !MediaTypeHeaderValue.TryParse(Request.ContentType, out var media) || media.Parameters.Count > 1
             || media.Parameters.Any(p => !string.Equals(p.Name, "charset", StringComparison.OrdinalIgnoreCase)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var access) ? access.ToString() : null;
         command.SetContext(actor, vaultAccess);
         return (await commands.ExecuteCommandAsync<UploadSyncEditsCommand, SyncEditsOutput>(command, cancellationToken))
@@ -59,13 +65,22 @@ public sealed class SyncController(QueryMediator queries, CommandMediator comman
             || Request.Query.Any(q => q.Value.Count != 1) || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count > 0)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (Request.Query.TryGetValue("pageSize", out var rawSize)
             && (!int.TryParse(rawSize, NumberStyles.None, CultureInfo.InvariantCulture, out var size)
                 || rawSize != size.ToString(CultureInfo.InvariantCulture)))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor) || actor == Guid.Empty)
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         cursor = Request.Query.TryGetValue("cursor", out var rawCursor) ? rawCursor.ToString() : null;
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         return (await queries.ExecuteQueryAsync<DownloadSyncChangesQuery, SyncChangesOutput>(new DownloadSyncChangesQuery(actor, vaultAccess, cursor, pageSize), cancellationToken))

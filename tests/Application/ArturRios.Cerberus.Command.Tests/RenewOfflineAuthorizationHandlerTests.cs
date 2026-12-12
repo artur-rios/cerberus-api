@@ -23,11 +23,20 @@ public class RenewOfflineAuthorizationHandlerTests
         var c = Command();
         c.SetContext(invalid == "identity" ? Guid.Empty : s_identity, invalid == "missing" ? null : invalid == "handle" ? "invalid" : Handle);
         if (invalid == "profile")
+        {
             c.ProfileId = Guid.Empty;
+        }
+
         if (invalid == "revision")
+        {
             c.ExpectedProfileRevision = 0;
+        }
+
         if (invalid == "unsafeRevision")
+        {
             c.ExpectedProfileRevision = 9007199254740992;
+        }
+
         var result = await new RenewOfflineAuthorizationHandler(new RenewOfflineAuthorizationValidator(), new Mock<IOfflineAuthorizationStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);

@@ -163,7 +163,9 @@ public class GrantCollectionAccessHandlerTests
         Assert.Null(result.Data);
         Assert.Equal(new[] { error }, result.Errors);
         if (kind is not ("actor" or "missingAccess" or "emptyAccess" or "invalidAccess" or "collection"))
+        {
             Assert.False(command.ToInput().IsValid());
+        }
     }
 
     [UnitTheory]
@@ -414,9 +416,15 @@ public class GrantCollectionAccessHandlerTests
         }
         var json = body.ToJsonString();
         if (kind == "duplicateRevision")
+        {
             json = json.Insert(1, "\"expectedRevision\":null,");
+        }
+
         if (kind == "duplicateEpoch")
+        {
             json = json.Replace("\"keyEpoch\":1", "\"keyEpoch\":1,\"keyEpoch\":1");
+        }
+
         AssertRejectedJson(json);
     }
 

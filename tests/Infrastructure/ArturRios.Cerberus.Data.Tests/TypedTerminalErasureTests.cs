@@ -46,19 +46,29 @@ public sealed class TypedTerminalErasureTests(PostgresFixture fixture) : IClassF
         var first = new ErasureEntry(id, "record", s_deleted);
         var ledger = new FileErasureLedger(_directory);
         if (legacy)
+        {
             await File.WriteAllTextAsync(Path.Combine(_directory, id.ToString("N") + ".json"), JsonSerializer.Serialize(first));
+        }
         else
+        {
             await ledger.RecordAsync(first, default);
+        }
+
         await ledger.RecordAsync(new ErasureEntry(id, "folder", s_deleted.AddHours(1)), default);
         var entries = new List<ErasureEntry>();
         await foreach (var entry in new FileErasureLedger(_directory).ReadAsync(default))
+        {
             entries.Add(entry);
+        }
+
         Assert.Equal(2, entries.Count);
         Assert.Contains(first, entries);
         Assert.Contains(new ErasureEntry(id, "folder", s_deleted.AddHours(1)), entries);
         Assert.True(File.Exists(Path.Combine(_directory, "folder-" + id.ToString("N") + ".json")));
         if (legacy)
+        {
             Assert.Equal(JsonSerializer.Serialize(first), await File.ReadAllTextAsync(Path.Combine(_directory, id.ToString("N") + ".json")));
+        }
     }
 
     [FunctionalFact]
@@ -71,7 +81,10 @@ public sealed class TypedTerminalErasureTests(PostgresFixture fixture) : IClassF
         await ledger.RecordAsync(entry with { DeletedAt = s_deleted.AddHours(1) }, default);
         var entries = new List<ErasureEntry>();
         await foreach (var item in ledger.ReadAsync(default))
+        {
             entries.Add(item);
+        }
+
         Assert.Single(entries);
         Assert.Equal(entry, entries[0]);
     }
@@ -302,7 +315,10 @@ public sealed class TypedTerminalErasureTests(PostgresFixture fixture) : IClassF
             File.CreateSymbolicLink(file, real);
         }
         else
+        {
             await File.WriteAllTextAsync(file, JsonSerializer.Serialize(entry));
+        }
+
         await Assert.ThrowsAsync<InvalidDataException>(async () => { await foreach (var _ in new FileErasureLedger(_directory).ReadAsync(default)) { } });
     }
 

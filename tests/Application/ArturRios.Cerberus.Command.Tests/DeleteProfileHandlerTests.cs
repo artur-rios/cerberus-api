@@ -25,11 +25,20 @@ public class DeleteProfileHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access, kind == "id" ? Guid.Empty : _id);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "negative")
+        {
             c.ExpectedRevision = -1;
+        }
+
         if (kind == "unsafe")
+        {
             c.ExpectedRevision = 9007199254740992;
+        }
+
         var r = await Handler(new Mock<IProfileTrashStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.False(r.Success);

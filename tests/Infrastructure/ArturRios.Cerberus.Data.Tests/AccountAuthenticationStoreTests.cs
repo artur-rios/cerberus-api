@@ -27,7 +27,10 @@ public class AccountAuthenticationStoreTests(PostgresFixture fixture) : IClassFi
                 State = state == "closing" ? AccountState.ClosurePending : AccountState.Active
             });
             if (state == "erased")
+            {
                 setup.TerminalErasures.Add(new TerminalErasure { ResourceId = accountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await setup.SaveChangesAsync();
         }
         var result = await new AccountAuthenticationStore(fixture).FindAsync(identity, default);
@@ -38,7 +41,10 @@ public class AccountAuthenticationStoreTests(PostgresFixture fixture) : IClassFi
             Assert.Equal(7, result.Account.Revision);
         }
         else
+        {
             Assert.Null(result.Account);
+        }
+
         await using var after = fixture.CreateContext();
         Assert.Equal(7, (await after.Accounts.SingleAsync(x => x.PublicId == accountId)).Revision);
     }

@@ -55,7 +55,10 @@ public partial class AccountClosureCancellationStoreTests(PostgresFixture fixtur
         await Close(s);
         await using var db = fixture.CreateContext();
         if (kind == "expired")
+        {
             await Expire(db, s);
+        }
+
         if (kind == "terminal")
         { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(db, s);
@@ -83,10 +86,16 @@ public partial class AccountClosureCancellationStoreTests(PostgresFixture fixtur
         using var key = new ProtectionFixture();
         var s = await Setup(key);
         if (kind != "active")
+        {
             await Close(s);
+        }
+
         await using var db = fixture.CreateContext();
         if (kind == "expired")
+        {
             await Expire(db, s);
+        }
+
         if (kind == "terminal")
         { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(db, s);
@@ -95,7 +104,10 @@ public partial class AccountClosureCancellationStoreTests(PostgresFixture fixtur
         if (error is null)
         { Assert.True(result.Details!.IsValid()); Assert.Equal(s.AccountId, result.Details.AccountId); Assert.Equal(2, result.Details.Revision); }
         else
+        {
             Assert.Null(result.Details);
+        }
+
         Assert.Equal(before, await Snapshot(db, s));
     }
     private Task<ProfileSetup.State> Setup(ProtectionFixture key) => ProfileSetup.Create(fixture, key);

@@ -19,7 +19,10 @@ public class CancelAccountClosureHandlerTests
         var c = Command();
         c.SetContext(invalid == "actor" ? Guid.Empty : s_actor, s_now.ToUnixTimeSeconds() + (invalid == "old" ? -60 : invalid == "future" ? 1 : 0));
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         var result = await new CancelAccountClosureHandler(new Mock<IAccountClosureCancellationStore>(MockBehavior.Strict).Object, new Clock()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);

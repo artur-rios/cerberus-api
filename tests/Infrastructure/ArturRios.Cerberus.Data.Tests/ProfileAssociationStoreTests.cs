@@ -26,7 +26,7 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var target = kind == "foreign" ? await ProfileSetup.Create(fixture, owner) : s;
         var i = await Add(target, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { if (kind == "trash") await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") { await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(i.ProfileId);
         var r = await Store().SetAsync(new ProfileAssociationRequest(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : i.ProfileId, Input(22)), default);
         Assert.Equal("not_found", r.Error);
@@ -59,7 +59,9 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await Snapshot(target)); }
         else
+        {
             Assert.Equal(2, r.Data!.Revision);
+        }
     }
     [FunctionalTheory]
     [InlineData("missing", "not_found")]
@@ -83,7 +85,7 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var s = await ProfileSetup.Create(fixture, owner);
         var i = await Add(s, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "erased") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") { a.State = AccountState.ClosurePending; } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); } if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "future") { v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "zeroPolicy") { v.PolicyRevision = 0; } if (kind == "zeroGeneration") { v.RevocationGeneration = 0; } if (kind is "noExpiry" or "disabledExpiry") { a.RenewalEnabled = false; } if (kind is "nullExpiry" or "noExpiry") { v.ExpiresAt = null; } await db.SaveChangesAsync(); }
         var before = await Snapshot(i.ProfileId);
         var r = await Store().SetAsync(new ProfileAssociationRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal(error, r.Error);
@@ -100,7 +102,10 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var before = await Snapshot(i.ProfileId);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         var r = await new ProfileAssociationStore(new ProfileSetup.Factory(fixture, new Expire(deadline))).SetAsync(new ProfileAssociationRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal("vault_access_denied", r.Error);
         Assert.Equal(before, await Snapshot(i.ProfileId));
@@ -214,18 +219,33 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var items = await AssociationSetup.Items(fixture, state);
         var foreignItems = kind.Contains("Foreign") ? await AssociationSetup.Items(fixture, foreign) : null;
         await using (var db = fixture.CreateContext())
-        { if (kind == "recordTrash") await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "folderTrash") await db.Folders.Where(x => x.Id == items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind.Contains("Erased")) { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind.StartsWith("record") ? items.Record.PublicId : items.Folder.PublicId, ResourceKind = kind.StartsWith("record") ? "record" : "folder", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "recordTrash") { await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "folderTrash") { await db.Folders.Where(x => x.Id == items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind.Contains("Erased")) { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind.StartsWith("record") ? items.Record.PublicId : items.Folder.PublicId, ResourceKind = kind.StartsWith("record") ? "record" : "folder", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var input = For(items);
         if (kind == "recordForeign")
+        {
             input = input with { RecordIds = [foreignItems!.Record.PublicId] };
+        }
+
         if (kind == "folderForeign")
+        {
             input = input with { FolderIds = [foreignItems!.Folder.PublicId] };
+        }
+
         if (kind == "recordMissing")
+        {
             input = input with { RecordIds = [Guid.NewGuid()] };
+        }
+
         if (kind == "folderMissing")
+        {
             input = input with { FolderIds = [Guid.NewGuid()] };
+        }
+
         if (kind == "collectionMissing")
+        {
             input = input with { CollectionIds = [Guid.NewGuid()] };
+        }
+
         var before = await Snapshot(profile.ProfileId);
         Assert.Equal("not_found", (await Store().SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, profile.ProfileId, input), default)).Error);
         Assert.Equal(before, await Snapshot(profile.ProfileId));
@@ -267,33 +287,72 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         {
             var g = await db.CollectionGrants.SingleAsync(x => x.Id == grant.Id);
             if (kind == "revoked")
+            {
                 g.State = CollectionGrantState.Revoked;
+            }
+
             if (kind == "missing")
+            {
                 db.CollectionGrants.Remove(g);
+            }
+
             if (kind == "recipient")
+            {
                 g.RecipientAccountId = foreign.InternalId;
+            }
+
             if (kind == "access")
+            {
                 g.Access = (CollectionGrantAccess)99;
+            }
+
             if (kind == "state")
+            {
                 g.State = (CollectionGrantState)99;
+            }
+
             if (kind == "zeroRevision")
+            {
                 g.Revision = 0;
+            }
+
             if (kind == "collectionEpoch")
+            {
                 await db.Collections.Where(x => x.Id == items.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyEpoch, 2));
+            }
+
             if (kind == "collectionEnvelope")
+            {
                 await db.Collections.Where(x => x.Id == items.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, [1]));
+            }
+
             if (kind == "trash")
+            {
                 await db.Collections.Where(x => x.Id == items.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "erased" || kind == "ownerErased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "erased" ? items.Collection.PublicId : foreign.AccountId, ResourceKind = kind == "erased" ? "collection" : "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "closing")
+            {
                 await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? foreign.InternalId : state.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
+            }
+
             if (kind is "signature" or "identity" or "epoch" or "grantId" or "grantRevision" or "author")
             { var w = JsonSerializer.Deserialize<RecipientEnvelope>(g.RecipientKeyEnvelope, ProtectionFixture.Json)!; w = kind switch { "signature" => w with { Signature = ProtectionFixture.Encode(new byte[64]) }, "identity" => w with { RecipientIdentityId = Guid.NewGuid() }, "epoch" => w with { KeyEpoch = 2 }, "grantId" => w with { GrantId = Guid.NewGuid() }, "grantRevision" => w with { GrantRevision = 2 }, _ => w with { AuthorKeyFingerprint = client.Material.AuthorKey.Fingerprint() } }; g.RecipientKeyEnvelope = JsonSerializer.SerializeToUtf8Bytes(w, ProtectionFixture.Json); }
             if (kind == "blob")
+            {
                 g.RecipientKeyEnvelope = [1];
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(profile.ProfileId);
@@ -346,9 +405,13 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == state.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, row.Id));
             if (kind == "grant")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, [1]));
+            }
             else
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? foreign.InternalId : state.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
+            }
         }
         var before = await Snapshot(profile.ProfileId);
         var result = await Store().SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, profile.ProfileId, For(own, 2) with { CollectionIds = [own.Collection.PublicId, shared.Collection.PublicId] }), default);
@@ -383,9 +446,14 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         { var op = Store().SetAsync(request, default); other = op; await Task.WhenAll(set, other); otherError = op.Result.Error; }
         Assert.True((set.Result.Error is null) ^ (otherError is null));
         if (set.Result.Error is not null)
+        {
             Assert.Equal(kind == "trash" ? "not_found" : "revision_conflict", set.Result.Error);
+        }
         else
+        {
             Assert.Equal("revision_conflict", otherError);
+        }
+
         var before = await Snapshot(profile.ProfileId);
         Assert.Equal((await Row(profile.ProfileId)).DeletedAt is null ? "revision_conflict" : "not_found", (await Store().SetAsync(request, default)).Error);
         Assert.Equal(before, await Snapshot(profile.ProfileId));
@@ -410,19 +478,33 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var grant = await AssociationSetup.Grant(fixture, foreign, owner, state, client, items.Collection);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == state.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (kind == "account")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.account WHERE id={state.InternalId} FOR UPDATE");
+        }
         else if (kind == "session")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE handle_verifier={state.Verifier} FOR UPDATE");
+        }
         else if (kind == "profile")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE public_id={profile.ProfileId} FOR UPDATE");
+        }
         else if (kind == "collection")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection WHERE id={items.Collection.Id} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.collection_grant WHERE id={grant.Id} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var before = await Snapshot(profile.ProfileId);
         var pending = new ProfileAssociationStore(new ProfileSetup.Factory(fixture, new LockSignal(reached, kind))).SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, profile.ProfileId, new ProfileAssociationInput(revision, [], [], [items.Collection.PublicId])), default);
@@ -513,7 +595,7 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
         var state = await ProfileSetup.Create(fixture, owner);
         var profile = await Add(state, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var row = await db.Profiles.SingleAsync(x => x.PublicId == profile.ProfileId); if (kind == "zeroRevision") row.Revision = 0; if (kind == "zeroSequence") row.ServerSequence = 0; if (kind == "unsafeSequence") row.ServerSequence = 9007199254740992; if (kind == "maxRevision") row.Revision = 9007199254740991; if (kind == "unsafeRevision") row.Revision = 9007199254740992; await db.SaveChangesAsync(); }
+        { var row = await db.Profiles.SingleAsync(x => x.PublicId == profile.ProfileId); if (kind == "zeroRevision") { row.Revision = 0; } if (kind == "zeroSequence") { row.ServerSequence = 0; } if (kind == "unsafeSequence") { row.ServerSequence = 9007199254740992; } if (kind == "maxRevision") { row.Revision = 9007199254740991; } if (kind == "unsafeRevision") { row.Revision = 9007199254740992; } await db.SaveChangesAsync(); }
         var before = await Snapshot(profile.ProfileId);
         Assert.Equal(error, (await Store().SetAsync(new ProfileAssociationRequest(state.Actor, state.Verifier, profile.ProfileId, Input(kind == "maxRevision" ? 9007199254740991 : 1)), default)).Error);
         Assert.Equal(before, await Snapshot(profile.ProfileId));
@@ -526,7 +608,7 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
     [InlineData("revision", "validation_failed")]
     [InlineData("array", "validation_failed")]
     public async Task GivenInvalidInternalInput_WhenSettingAssociations_ThenRejectBeforeMutation(string kind, string error)
-    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var state = await ProfileSetup.Create(fixture, owner); var profile = await Add(state, owner, scoped); var input = Input(); if (kind == "input") input = null!; if (kind == "revision") input = input with { ExpectedRevision = 0 }; if (kind == "array") input = input with { RecordIds = null! }; var before = await Snapshot(profile.ProfileId); Assert.Equal(error, (await Store().SetAsync(new ProfileAssociationRequest(kind == "actor" ? Guid.Empty : state.Actor, state.Verifier, kind == "id" ? Guid.Empty : profile.ProfileId, input), default)).Error); Assert.Equal(before, await Snapshot(profile.ProfileId)); await NoLinks(profile.ProfileId); }
+    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var state = await ProfileSetup.Create(fixture, owner); var profile = await Add(state, owner, scoped); var input = Input(); if (kind == "input") { input = null!; } if (kind == "revision") { input = input with { ExpectedRevision = 0 }; } if (kind == "array") { input = input with { RecordIds = null! }; } var before = await Snapshot(profile.ProfileId); Assert.Equal(error, (await Store().SetAsync(new ProfileAssociationRequest(kind == "actor" ? Guid.Empty : state.Actor, state.Verifier, kind == "id" ? Guid.Empty : profile.ProfileId, input), default)).Error); Assert.Equal(before, await Snapshot(profile.ProfileId)); await NoLinks(profile.ProfileId); }
     [FunctionalFact]
     public async Task GivenSelectedHandleAndNewSharedCollectionGrant_WhenAddingIt_Then404WithoutExpandingSelectedScope()
     {
@@ -549,11 +631,11 @@ public class ProfileAssociationStoreTests(PostgresFixture fixture) : IClassFixtu
     private async Task<string> Resources(AssociationSetup.ResourceSet items) { await using var db = fixture.CreateContext(); return JsonSerializer.Serialize(new { R = await db.Records.AsNoTracking().SingleAsync(x => x.Id == items.Record.Id), F = await db.Folders.AsNoTracking().SingleAsync(x => x.Id == items.Folder.Id), C = await db.Collections.AsNoTracking().SingleAsync(x => x.Id == items.Collection.Id) }); }
     private async Task NoLinks(Guid id) { var p = await Row(id); await using var db = fixture.CreateContext(); Assert.False(await db.ProfileRecords.AnyAsync(x => x.ProfileId == p.Id)); Assert.False(await db.ProfileFolders.AnyAsync(x => x.ProfileId == p.Id)); Assert.False(await db.ProfileCollections.AnyAsync(x => x.ProfileId == p.Id)); }
     private sealed class LockSignal(TaskCompletionSource reached, string kind) : DbCommandInterceptor
-    { private void Check(DbCommand c) { var table = kind switch { "account" => "cerberus.account", "session" => "cerberus.vault_access_session", "profile" => "cerberus.profile", "collection" => "cerberus.collection ", _ => "cerberus.collection_grant" }; if ((c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR SHARE")) && c.CommandText.Contains(table)) reached.TrySetResult(); } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } }
+    { private void Check(DbCommand c) { var table = kind switch { "account" => "cerberus.account", "session" => "cerberus.vault_access_session", "profile" => "cerberus.profile", "collection" => "cerberus.collection ", _ => "cerberus.collection_grant" }; if ((c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR SHARE")) && c.CommandText.Contains(table)) { reached.TrySetResult(); } } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } }
     private sealed class ChangeBeforeWrite(PostgresFixture fixture, string kind, long owner, long record) : DbCommandInterceptor
-    { public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) { await using var db = fixture.CreateContext(); if (kind == "ownerClosing") await db.Accounts.Where(x => x.Id == owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending), ct); else await db.Records.Where(x => x.Id == record).ExecuteUpdateAsync(x => x.SetProperty(a => a.DeletedAt, DateTimeOffset.UtcNow), ct); } return r; } }
+    { public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) { await using var db = fixture.CreateContext(); if (kind == "ownerClosing") { await db.Accounts.Where(x => x.Id == owner).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending), ct); } else { await db.Records.Where(x => x.Id == record).ExecuteUpdateAsync(x => x.SetProperty(a => a.DeletedAt, DateTimeOffset.UtcNow), ct); } } return r; } }
     private sealed class Fail(string stage) : DbCommandInterceptor
-    { private bool _written; public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) _written = true; return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (stage == "delete" && c.CommandText.Contains("DELETE FROM cerberus.profile_record")) throw new TimeoutException("synthetic link delete failure"); return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (stage == "write" && _written || stage == "insert" && c.CommandText.Contains("INSERT INTO cerberus.profile_record")) throw new TimeoutException("synthetic replacement failure"); return ValueTask.FromResult(r); } }
+    { private bool _written; public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) { _written = true; } return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (stage == "delete" && c.CommandText.Contains("DELETE FROM cerberus.profile_record")) { throw new TimeoutException("synthetic link delete failure"); } return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (stage == "write" && _written || stage == "insert" && c.CommandText.Contains("INSERT INTO cerberus.profile_record")) { throw new TimeoutException("synthetic replacement failure"); } return ValueTask.FromResult(r); } }
     private ProfileAssociationStore Store() => new(fixture);
     private static ProfileAssociationInput Input(long revision = 1) => new(revision, [], [], []);
     private async Task<ProfileCreateInput> Add(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master") { var i = ProfileSetup.Input(s, owner, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error); return i; }

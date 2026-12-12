@@ -136,7 +136,10 @@ public class FolderCreateContractTests
         var input = Input();
         var body = JsonSerializer.Serialize(input, s_json);
         if (absent)
+        {
             body = body.Replace(",\"parentFolderId\":null", "");
+        }
+
         var parsed = JsonSerializer.Deserialize<FolderCreateInput>(body, s_json)!;
         Assert.True(parsed.IsValid());
         Assert.Null(parsed.ParentFolderId);

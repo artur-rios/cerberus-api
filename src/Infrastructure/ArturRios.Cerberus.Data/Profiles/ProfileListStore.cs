@@ -49,11 +49,20 @@ public sealed class ProfileListStore(IDbContextFactory<AppDbContext> factory) : 
                     Items = rows.ToList()
                 }).AsSingleQuery().SingleOrDefaultAsync(cancellationToken);
             if (result is null || result.State != AccountState.Active || result.Erased)
+            {
                 return new VaultResult<ProfileListPage>(Error: "not_found");
+            }
+
             if (!result.Allowed)
+            {
                 return new VaultResult<ProfileListPage>(Error: "vault_access_denied");
+            }
+
             if (result.CorruptOrdering)
+            {
                 return new VaultResult<ProfileListPage>(Error: "persistence_unavailable");
+            }
+
             return new VaultResult<ProfileListPage>(new ProfileListPage(result.Items, result.Boundary, result.HasMore));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException

@@ -23,9 +23,15 @@ internal sealed class AccountExportRow
     internal AccountExportEntry Read(AccountExportHeader header, string capturedHeader)
     {
         if (Error is not null)
+        {
             throw new AccountExportException(Error is "not_found" or "vault_access_denied" or "fresh_authentication_required" or "revision_conflict" ? Error : "persistence_unavailable");
+        }
+
         if (Header != capturedHeader || Body is null)
+        {
             throw Unavailable();
+        }
+
         var entry = JsonSerializer.Deserialize<AccountExportEntry>(Body, s_json) ?? throw Unavailable();
         var valid = entry switch
         {
@@ -65,7 +71,10 @@ internal sealed class AccountExportRow
     {
         var fences = Fences is null ? null : JsonSerializer.Deserialize<AccountExportFence[]>(Fences, s_json);
         if (fences is null || fences.Any(f => !Id(f.Id) || !(Kind(f.Kind) || f.Kind is "account" or "grant")))
+        {
             throw Unavailable();
+        }
+
         return fences.Select(f => (f.Kind, f.Id));
     }
     private static bool Id(Guid id) => id != Guid.Empty;

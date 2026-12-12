@@ -30,19 +30,40 @@ public class RecordCreateHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access);
         if (kind == "id")
+        {
             c.RecordId = Guid.Empty;
+        }
+
         if (kind == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (kind == "epoch")
+        {
             c.Envelope = c.Envelope with { KeyEpoch = 2 };
+        }
+
         if (kind == "profiles")
+        {
             c.ProfileIds = null!;
+        }
+
         if (kind == "duplicates")
+        {
             c.ProfileIds = [_actor, _actor];
+        }
+
         if (kind == "folder")
+        {
             c.FolderId = Guid.Empty;
+        }
+
         if (kind == "time")
+        {
             c.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
+        }
+
         var r = await Handler(new Mock<IRecordCreateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.False(r.Success);
         Assert.Contains(error, r.Errors);
@@ -153,7 +174,7 @@ public class RecordCreateHandlerTests
     [InlineData(false)]
     [InlineData(true)]
     public void GivenOmittedOrNullOptionalFolder_WhenParsing_ThenPreserveUnfolderedCreation(bool omit)
-    { var body = JsonSerializer.SerializeToNode(Command(), s_json)!.AsObject(); if (omit) body.Remove("folderId"); else body["folderId"] = null; var c = JsonSerializer.Deserialize<CreateRecordCommand>(body.ToJsonString(), s_json)!; Assert.Null(c.FolderId); Assert.True(c.ToInput().IsValid()); }
+    { var body = JsonSerializer.SerializeToNode(Command(), s_json)!.AsObject(); if (omit) { body.Remove("folderId"); } else { body["folderId"] = null; } var c = JsonSerializer.Deserialize<CreateRecordCommand>(body.ToJsonString(), s_json)!; Assert.Null(c.FolderId); Assert.True(c.ToInput().IsValid()); }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenHandling_ThenPropagateBeforePersistence()
     { using var source = new CancellationTokenSource(); source.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new Mock<IRecordCreateStore>(MockBehavior.Strict).Object).HandleAsync(Command(), source.Token)); }

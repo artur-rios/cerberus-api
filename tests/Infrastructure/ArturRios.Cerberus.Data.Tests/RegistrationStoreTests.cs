@@ -195,7 +195,10 @@ public class RegistrationStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             if (eventData.Context!.ChangeTracker.Entries<Account>().Any(x => x.State == EntityState.Added))
+            {
                 throw new DbUpdateException("Synthetic local failure after upstream success.", new NpgsqlException("fixture"));
+            }
+
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }

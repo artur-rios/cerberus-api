@@ -102,7 +102,9 @@ public sealed class ExportAccountHandlerTests
         Assert.Equal(["persistence_unavailable"], result.Errors);
         Assert.Null(result.Data);
         if (lease is not null)
+        {
             Assert.True(lease.Disposed);
+        }
     }
 
     [UnitTheory]
@@ -218,6 +220,6 @@ public sealed class ExportAccountHandlerTests
         public bool ThrowOnDispose { get; init; }
         public async IAsyncEnumerable<AccountExportEntry> ReadAsync([EnumeratorCancellation] CancellationToken ct)
         { await Task.CompletedTask; ct.ThrowIfCancellationRequested(); yield break; }
-        public ValueTask DisposeAsync() { Disposed = true; if (ThrowOnDispose) throw new IOException("private-sql-credential"); return ValueTask.CompletedTask; }
+        public ValueTask DisposeAsync() { Disposed = true; if (ThrowOnDispose) { throw new IOException("private-sql-credential"); } return ValueTask.CompletedTask; }
     }
 }

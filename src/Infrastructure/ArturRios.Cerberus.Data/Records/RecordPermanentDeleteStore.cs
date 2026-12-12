@@ -27,22 +27,37 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<RecordPermanentDeleteDetails>(Error: "authentication_required");
+        }
+
         if (request.RecordId == Guid.Empty || !Safe(request.ExpectedRevision))
+        {
             return new VaultResult<RecordPermanentDeleteDetails>(Error: "validation_failed");
+        }
+
         try
         {
             var result = await CommitIntentAsync(request, ct);
             if (result.Error is not null)
+            {
                 return new VaultResult<RecordPermanentDeleteDetails>(Error: result.Error);
+            }
+
             var intent = result.Data!;
             var workStore = new RetentionWorkStore(factory);
             var claim = await workStore.TryClaimAsync(intent.WorkId, clock.GetUtcNow(), TimeSpan.Parse(options.RetentionInterval ?? throw new InvalidOperationException("Retention lease is not configured."), CultureInfo.InvariantCulture), ct);
             if (claim is null)
+            {
                 return new VaultResult<RecordPermanentDeleteDetails>(Error: "persistence_unavailable");
+            }
+
             await new RecordPurgeHandler(factory, ledger).ExecuteAsync(claim, ct);
             if (!await workStore.TryCompleteAsync(claim, clock.GetUtcNow(), ct))
+            {
                 return new VaultResult<RecordPermanentDeleteDetails>(Error: "persistence_unavailable");
+            }
+
             return new VaultResult<RecordPermanentDeleteDetails>(intent.Details);
         }
         catch (PostgresException e) when (e.SqlState == "2200H") { return new VaultResult<RecordPermanentDeleteDetails>(Error: "revision_conflict"); }
@@ -59,17 +74,26 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE heimdall_public_id={request.Actor} FOR NO KEY UPDATE", ct);
         var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
         if (account is null || account.State != AccountState.Active || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "account" && x.ResourceId == account.PublicId), ct))
+        {
             return new VaultResult<Intent>(Error: "not_found");
+        }
+
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
         var initial = await SnapshotAsync(db, request, ct);
         var error = StateError(initial);
         if (error is not null)
+        {
             return new VaultResult<Intent>(Error: error);
+        }
+
         var item = JsonSerializer.Deserialize<Item>(initial.Item!, s_json)!;
         // Foreign routes establish only whether this denial is visible. No foreign locks
         // or content inspection are necessary to deny both RO and RW delete requests.
         if (item.AccountId != account.Id)
+        {
             return new VaultResult<Intent>(Error: ValidNative(initial) ? "vault_access_denied" : "persistence_unavailable");
+        }
+
         var original = await db.Records.AsNoTracking().SingleAsync(x => x.Id == item.Id, ct);
         var originalFolder = original.FolderId;
         var profileIds = await db.ProfileRecords.Where(x => x.RecordId == item.Id && x.AccountId == account.Id).Select(x => x.ProfileId).ToArrayAsync(ct);
@@ -83,14 +107,20 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
                 """).AsNoTracking().ToListAsync(ct);
         error = StateError(await SnapshotAsync(db, request, ct));
         if (error is not null)
+        {
             return new VaultResult<Intent>(Error: error);
+        }
+
         var collections = await db.Collections.FromSqlInterpolated($"""
                 SELECT c.* FROM cerberus.collection c WHERE c.account_id={account.Id}
                   AND c.id=ANY({collectionIds}) ORDER BY c.public_id FOR NO KEY UPDATE
                 """).AsNoTracking().ToListAsync(ct);
         error = StateError(await SnapshotAsync(db, request, ct));
         if (error is not null)
+        {
             return new VaultResult<Intent>(Error: error);
+        }
+
         VaultFolder? folder = null;
         if (originalFolder is not null)
         {
@@ -98,7 +128,9 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
             folder = await db.Folders.AsNoTracking().SingleOrDefaultAsync(x => x.Id == originalFolder && x.AccountId == account.Id, ct);
             error = StateError(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<Intent>(Error: error);
+            }
         }
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE account_id={account.Id} AND id={item.Id} FOR UPDATE", ct);
         // Lock existing association rows after the target excludes phantom FK inserts.
@@ -107,36 +139,67 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
         var current = await SnapshotAsync(db, request, ct);
         error = StateError(current);
         if (error is not null)
+        {
             return new VaultResult<Intent>(Error: error);
+        }
+
         original = await db.Records.AsNoTracking().SingleAsync(x => x.Id == item.Id, ct);
         var actualProfiles = await db.ProfileRecords.Where(x => x.RecordId == item.Id && x.AccountId == account.Id).Select(x => x.ProfileId).ToArrayAsync(ct);
         var actualCollections = await db.CollectionRecords.Where(x => x.RecordId == item.Id && x.AccountId == account.Id).Select(x => x.CollectionId).ToArrayAsync(ct);
         var heldProfiles = profiles.Select(x => x.Id).ToArray();
         var heldCollections = collections.Select(x => x.Id).ToArray();
         if (original.FolderId != originalFolder || actualProfiles.Except(heldProfiles).Any() || actualCollections.Except(heldCollections).Any())
+        {
             return new VaultResult<Intent>(Error: "revision_conflict");
+        }
+
         if (!Safe(original.Revision) || !Safe(original.ServerSequence))
+        {
             return new VaultResult<Intent>(Error: "persistence_unavailable");
+        }
+
         if (original.Revision != request.ExpectedRevision)
+        {
             return new VaultResult<Intent>(Error: "revision_conflict");
+        }
+
         var activeProfiles = new List<Profile>();
         var activeCollections = new List<VaultCollection>();
         foreach (var p in profiles.Where(x => actualProfiles.Contains(x.Id)))
+        {
             if (p.DeletedAt is null && !await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "profile" && x.ResourceId == p.PublicId), ct))
+            {
                 activeProfiles.Add(p);
+            }
+        }
+
         foreach (var c in collections.Where(x => actualCollections.Contains(x.Id)))
+        {
             if (c.DeletedAt is null && !await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "collection" && x.ResourceId == c.PublicId), ct))
+            {
                 activeCollections.Add(c);
+            }
+        }
+
         if (original.DeletedAt is not null)
         { activeProfiles.Clear(); activeCollections.Clear(); }
         var parents = activeProfiles.Select(x => new Parent("profile", x.Id, x.Revision, x.ServerSequence))
             .Concat(activeCollections.Select(x => new Parent("collection", x.Id, x.Revision, x.ServerSequence))).ToList();
         if (original.DeletedAt is null && folder is not null)
+        {
             parents.Add(new Parent("folder", folder.Id, folder.Revision, folder.ServerSequence));
+        }
+
         if (parents.Any(x => !Safe(x.Revision) || !Safe(x.Sequence)))
+        {
             return new VaultResult<Intent>(Error: "persistence_unavailable");
+        }
+
         if (parents.Any(x => x.Revision == ProtocolBinary.MaxInteger))
+        {
             return new VaultResult<Intent>(Error: "revision_conflict");
+        }
+
         var parameters = Parameters(request, current.History).Concat([new NpgsqlParameter("expected",request.ExpectedRevision),
                 new NpgsqlParameter("previous_sequence",original.ServerSequence),new NpgsqlParameter("original",original.Envelope),
                 new NpgsqlParameter("parent",NpgsqlDbType.Bigint){Value=(object?)originalFolder??DBNull.Value},
@@ -151,19 +214,27 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
                   AND NOT EXISTS(SELECT FROM cerberus.collection_record cr WHERE cr.record_id=r.id AND NOT(cr.collection_id=ANY(@collections)))
                 """, parameters, ct);
         if (changed != 1)
+        {
             return new VaultResult<Intent>(Error: StateError(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+        }
+
         var row = await db.Records.AsNoTracking().SingleAsync(x => x.Id == original.Id, ct);
         if (row.Revision != original.Revision || row.ServerSequence != original.ServerSequence
             || row.DeletedAt is null || row.FolderId is not null || row.AccountId != original.AccountId
             || !row.Envelope.AsSpan().SequenceEqual(original.Envelope))
+        {
             return new VaultResult<Intent>(Error: "persistence_unavailable");
+        }
+
         await db.ProfileRecords.Where(x => x.RecordId == original.Id).ExecuteDeleteAsync(ct);
         await db.CollectionRecords.Where(x => x.RecordId == original.Id).ExecuteDeleteAsync(ct);
         foreach (var parent in parents)
         {
             error = await BumpAsync(db, account.Id, parent, ct);
             if (error is not null)
+            {
                 return new VaultResult<Intent>(Error: error);
+            }
         }
         await db.TrashEntries.Where(x => x.ResourceKind == "record" && x.ResourceId == request.RecordId).ExecuteDeleteAsync(ct);
         var now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync(ct);
@@ -186,7 +257,10 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
         };
         object[] args = [new NpgsqlParameter("stamp", Guid.NewGuid()), new NpgsqlParameter("id", parent.Id), new NpgsqlParameter("owner", account), new NpgsqlParameter("revision", parent.Revision), new NpgsqlParameter("sequence", parent.Sequence)];
         if (await db.Database.ExecuteSqlRawAsync(update, args, ct) != 1)
+        {
             return "revision_conflict";
+        }
+
         var select = parent.Kind switch { "profile" => "SELECT revision,server_sequence FROM cerberus.profile WHERE id=@id", "collection" => "SELECT revision,server_sequence FROM cerberus.collection WHERE id=@id", _ => "SELECT revision,server_sequence FROM cerberus.folder WHERE id=@id" };
         var current = (await db.Database.SqlQueryRaw<ParentMetadata>(select, new NpgsqlParameter("id", parent.Id)).ToListAsync(ct)).Single();
         return current.Revision != parent.Revision + 1 || !Safe(current.ServerSequence) || current.ServerSequence <= parent.Sequence ? "persistence_unavailable" : null;
@@ -197,11 +271,17 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
     {
         var grants = JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!;
         if (grants.Length == 0)
+        {
             return true;
+        }
+
         var p = snapshot.Protection is null ? null : JsonSerializer.Deserialize<ProtectionEvidence>(snapshot.Protection, s_json);
         if (p is null || !CollectionGrantBinding.TryReadPins(Pins(p.OwnerMaterial, p.OwnerRevision, p.OwnerEpoch, p.OwnerGeneration), out var owner)
             || !CollectionGrantBinding.TryReadPins(Pins(p.RecipientMaterial, p.RecipientRevision, p.RecipientEpoch, p.RecipientGeneration), out var recipient))
+        {
             return false;
+        }
+
         return grants.All(g => CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = g.GrantId, Revision = g.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(g.GrantEnvelope) },
             new VaultCollection { PublicId = g.CollectionId, KeyEpoch = g.CollectionEpoch, Envelope = Convert.FromHexString(g.CollectionEnvelope) }, p.OwnerId, p.RecipientIdentity, owner!, recipient!));
     }
@@ -239,21 +319,33 @@ public sealed class RecordPermanentDeleteStore(IDbContextFactory<AppDbContext> f
             using var json = JsonDocument.Parse(historyRow.Bytes);
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
+            {
                 throw new JsonException("Invalid retained associations.");
+            }
+
             var properties = root.EnumerateObject().ToArray();
             if (properties.Length != 3 || properties.Select(x => x.Name).Distinct().Count() != 3
                 || !root.TryGetProperty("folderId", out var folder) || !root.TryGetProperty("profileIds", out var profiles)
                 || !root.TryGetProperty("collectionIds", out var collections))
+            {
                 throw new JsonException("Invalid retained associations.");
+            }
+
             static Guid Id(JsonElement e) => e.ValueKind == JsonValueKind.String && Guid.TryParseExact(e.GetString(), "D", out var id)
                 && id != Guid.Empty && e.GetString() == id.ToString("D") ? id : throw new JsonException("Invalid retained identity.");
             static Guid[] Ids(JsonElement e)
             {
                 if (e.ValueKind != JsonValueKind.Array)
+                {
                     throw new JsonException("Invalid retained associations.");
+                }
+
                 var ids = e.EnumerateArray().Select(Id).ToArray();
                 if (ids.Distinct().Count() != ids.Length)
+                {
                     throw new JsonException("Invalid retained associations.");
+                }
+
                 return ids;
             }
             history = new History(historyRow.Bytes, folder.ValueKind == JsonValueKind.Null ? null : Id(folder), Ids(profiles), Ids(collections));

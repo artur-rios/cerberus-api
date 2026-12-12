@@ -18,9 +18,15 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionReadDetails>(Error: "authentication_required");
+        }
+
         if (request.CollectionId == Guid.Empty)
+        {
             return new VaultResult<CollectionReadDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -114,13 +120,25 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
+            {
                 return new VaultResult<CollectionReadDetails>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
+            {
                 return new VaultResult<CollectionReadDetails>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
+            {
                 return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable");
+            }
+
             if (snapshot.Item is null)
+            {
                 return new VaultResult<CollectionReadDetails>(Error: "not_found");
+            }
+
             var item = JsonSerializer.Deserialize<Item>(snapshot.Item, s_json)!;
             var envelope = Convert.FromHexString(item.Envelope);
             if (snapshot.ForeignTarget)
@@ -135,7 +153,9 @@ public sealed class CollectionReadStore(IDbContextFactory<AppDbContext> factory)
                         new CollectionGrant { PublicId = evidence.GrantId, Revision = evidence.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(evidence.GrantEnvelope) },
                         new VaultCollection { PublicId = item.CollectionId, KeyEpoch = item.KeyEpoch, Envelope = envelope },
                         evidence.OwnerId, evidence.RecipientIdentity, owner!, recipient!))
+                {
                     return new VaultResult<CollectionReadDetails>(Error: "persistence_unavailable");
+                }
             }
             // Arrays and bytes are fresh snapshot-owned copies. The query layer's
             // shared CollectionProjection validates the final public projection.

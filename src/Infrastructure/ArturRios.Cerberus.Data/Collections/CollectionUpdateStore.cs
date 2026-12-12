@@ -27,11 +27,20 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionCreateDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
+        {
             return new VaultResult<CollectionCreateDetails>(Error: "vault_access_required");
+        }
+
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid() != true)
+        {
             return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -42,18 +51,28 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (account is null || account.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == account.PublicId, ct))
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "not_found");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var session = await db.VaultAccessSessions.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.HandleVerifier == request.AccessVerifier, ct);
             if (session?.ProfileId is not null)
+            {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={session.ProfileId} AND account_id={account.Id} FOR UPDATE", ct);
+            }
 
             var initial = await SnapshotAsync(db, request, ct);
             var error = StateError(initial);
             if (error is not null)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             if (initial.ForeignTarget)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: ValidNative(initial) ? "vault_access_denied" : "persistence_unavailable");
+            }
 
             var target = JsonSerializer.Deserialize<Item>(initial.Item!, s_json)!;
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE public_id={request.CollectionId} AND account_id={account.Id} FOR NO KEY UPDATE", ct);
@@ -61,35 +80,57 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             var current = await SnapshotAsync(db, request, ct);
             error = StateError(current);
             if (error is not null)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: error);
+            }
+
             if (current.ForeignTarget)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: ValidNative(current) ? "vault_access_denied" : "persistence_unavailable");
+            }
+
             var lockedTarget = target.Id;
             target = JsonSerializer.Deserialize<Item>(current.Item!, s_json)!;
             if (target.Id != lockedTarget || target.AccountId != account.Id || current.Selection != session?.ProfileId)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+            }
 
             if (!Safe(target.Revision) || !Safe(target.Sequence) || !Safe(target.KeyEpoch)
                 || !DateTimeOffset.TryParse(target.EditedAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var storedTime)
                 || storedTime.Offset != TimeSpan.Zero || storedTime.Ticks < 10 || storedTime.Ticks % 10 != 0)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             var original = Convert.FromHexString(target.Envelope);
             var old = JsonSerializer.Deserialize<EncryptedEnvelope>(original, s_json);
             if (old?.IsValid() != true || old.KeyEpoch != target.KeyEpoch)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             if (request.OfflineInspectOnly)
             {
                 if (!request.OfflineLatestEdit)
+                {
                     return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
+                }
+
                 await tx.CommitAsync(ct);
                 return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime));
             }
             var input = request.Input;
             if (!request.OfflineLatestEdit && (target.Revision != input.ExpectedRevision || target.Revision == ProtocolBinary.MaxInteger))
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+            }
+
             if (input.Envelope.KeyEpoch != target.KeyEpoch
                 || input.Envelope != old && (input.Envelope.KeySalt == old.KeySalt || input.Envelope.Nonce == old.Nonce))
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
+            }
 
             if (request.OfflineLatestEdit)
             {
@@ -99,7 +140,10 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
                     return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime), "superseded");
                 }
                 if (target.Revision == ProtocolBinary.MaxInteger)
+                {
                     return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
+                }
+
                 input = input with { ExpectedRevision = target.Revision };
             }
             var replacement = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
@@ -139,7 +183,10 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
                 || result.Revision != target.Revision + 1 || !Safe(result.ServerSequence) || result.ServerSequence <= target.Sequence
                 || result.EditedAt != edited || result.KeyEpoch != target.KeyEpoch || result.ConcurrencyStamp != stamp
                 || !result.Envelope.AsSpan().SequenceEqual(replacement) || result.DeletedAt is not null || result.PurgeAt != target.PurgeAt)
+            {
                 return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
             return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(result.PublicId, result.Revision, result.ServerSequence, result.EditedAt));
         }

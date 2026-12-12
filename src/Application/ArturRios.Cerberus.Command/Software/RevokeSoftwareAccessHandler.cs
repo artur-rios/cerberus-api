@@ -16,25 +16,40 @@ public sealed class RevokeSoftwareAccessHandler(IValidator<RevokeSoftwareAccessC
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<RevokeSoftwareAccessOutput?>.New;
         if (command.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (command.VaultAccess is null)
+        {
             return output.WithError("vault_access_required");
+        }
+
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
 
         var result = await store.RevokeAsync(
             new SoftwareGrantRevocationRequest(command.Actor, verifier, command.GrantId, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         if (result.Error is not null)
+        {
             return output.WithError(SoftwareGrantRevocationMessages.SafeError(result.Error));
+        }
 
         var data = result.Data;
         if (data is null || data.GrantId != command.GrantId
             || data.Revision != command.ExpectedRevision + 1
             || data.Revision is <= 0 or > ProtocolBinary.MaxInteger)
+        {
             return output.WithError("persistence_unavailable");
+        }
 
         return output.WithData(new RevokeSoftwareAccessOutput
         {

@@ -52,9 +52,14 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         var account = invalid == "marker" ? foreign.InternalId : state.InternalId;
         var collection = invalid == "collection" ? other.Collection.Id : own.Collection.Id;
         if (kind == "record")
+        {
             db.CollectionRecords.Add(new CollectionRecord { AccountId = account, CollectionId = collection, RecordId = invalid == "target" ? other.Record.Id : own.Record.Id });
+        }
         else
+        {
             db.CollectionFolders.Add(new CollectionFolder { AccountId = account, CollectionId = collection, FolderId = invalid == "target" ? other.Folder.Id : own.Folder.Id });
+        }
+
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
         Assert.Equal(before, await Content(db, state.InternalId));
@@ -75,9 +80,13 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         void Add()
         {
             if (kind == "record")
+            {
                 db.CollectionRecords.Add(new CollectionRecord { AccountId = state.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+            }
             else
+            {
                 db.CollectionFolders.Add(new CollectionFolder { AccountId = state.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
+            }
         }
         Add();
         await db.SaveChangesAsync();
@@ -109,11 +118,20 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         await db.SaveChangesAsync();
         var otherBefore = JsonSerializer.Serialize(new { other.Record, other.Folder, other.Collection });
         if (kind == "record")
+        {
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteDeleteAsync();
+        }
+
         if (kind == "folder")
+        {
             await db.Folders.Where(x => x.Id == items.Folder.Id).ExecuteDeleteAsync();
+        }
+
         if (kind == "collection")
+        {
             await db.Collections.Where(x => x.Id == items.Collection.Id).ExecuteDeleteAsync();
+        }
+
         Assert.Equal(kind != "record", await db.Records.AnyAsync(x => x.Id == items.Record.Id));
         Assert.Equal(kind != "folder", await db.Folders.AnyAsync(x => x.Id == items.Folder.Id));
         Assert.Equal(kind != "collection", await db.Collections.AnyAsync(x => x.Id == items.Collection.Id));
@@ -137,7 +155,10 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         await admin.OpenAsync();
         var name = "membership_upgrade_" + Guid.NewGuid().ToString("N");
         await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", admin))
+        {
             await create.ExecuteNonQueryAsync();
+        }
+
         try
         {
             connection.Database = name;

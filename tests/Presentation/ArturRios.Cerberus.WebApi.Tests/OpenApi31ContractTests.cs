@@ -31,15 +31,23 @@ public sealed class OpenApi31ContractTests
         foreach (var (name, schema) in document["components"]!["schemas"]!.AsObject())
         {
             if (schema!["properties"] is not JsonObject properties)
+            {
                 continue;
+            }
+
             foreach (var (property, value) in properties)
             {
                 if (!s_compositions.Any(keyword => value![keyword] is JsonArray branches && branches.Any(b => b!["$ref"] is not null)))
+                {
                     continue;
+                }
+
                 composed++;
                 // A single reference that can be null, or SyncChangeItem.data's resource union, which also can.
                 if (!IsReferenceOrNull(value!) && !(name == "SyncChangeItem" && property == "data" && IsUnionOrNull(value!)))
+                {
                     violations.Add(name + "." + property + ": " + value!.ToJsonString());
+                }
             }
         }
         Assert.True(composed >= 4, composed.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -85,7 +93,9 @@ public sealed class OpenApi31ContractTests
             for (var index = 0; index < array.Count; index++)
             {
                 foreach (var keyword in Keywords(array[index], path + "/" + index))
+                {
                     yield return keyword;
+                }
             }
         }
         else if (node is JsonObject members)
@@ -94,9 +104,14 @@ public sealed class OpenApi31ContractTests
             {
                 var child = path + "/" + name.Replace("~", "~0").Replace("/", "~1");
                 if (!names)
+                {
                     yield return (name, child, value);
+                }
+
                 foreach (var keyword in Keywords(value, child, !names && name == "properties"))
+                {
                     yield return keyword;
+                }
             }
         }
     }

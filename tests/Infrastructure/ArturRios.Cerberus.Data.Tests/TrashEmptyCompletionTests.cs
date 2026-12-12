@@ -21,7 +21,10 @@ public partial class TrashEmptyStoreTests
         var claim = await jobs.TryClaimAsync(work.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5), default);
         Assert.NotNull(claim);
         if (!futureLive)
+        {
             await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+        }
+
         var before = DateTimeOffset.UtcNow;
         var result = await jobs.TryCompleteAsync(claim, DateTimeOffset.UtcNow.AddHours(futureLive ? 1 : -1), default);
         Assert.Equal(futureLive, result);
@@ -29,7 +32,9 @@ public partial class TrashEmptyStoreTests
         if (futureLive)
         { Assert.NotNull(after.CompletedAt); Assert.True(after.CompletedAt >= before); Assert.True(after.CompletedAt <= DateTimeOffset.UtcNow); }
         else
+        {
             Assert.Null(after.CompletedAt);
+        }
     }
     [FunctionalFact]
     public async Task GivenLeaseExpiresDuringActualJobRowWait_WhenCompletingTrashPurge_ThenPastCallerClockCannotAcknowledgeIt()

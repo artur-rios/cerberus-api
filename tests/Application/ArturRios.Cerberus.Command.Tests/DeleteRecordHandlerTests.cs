@@ -33,7 +33,10 @@ public class DeleteRecordHandlerTests
     {
         var c = Command();
         if (kind == "largestRevision")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger - 1;
+        }
+
         var time = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero) : DateTimeOffset.UnixEpoch;
         var d = new RecordTrashDetails(_target, _operation, c.ExpectedRevision + 1, 7, time, time.AddDays(30));
         using var ct = new CancellationTokenSource();

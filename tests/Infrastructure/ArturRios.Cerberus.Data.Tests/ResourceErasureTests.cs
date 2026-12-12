@@ -31,17 +31,26 @@ public partial class ResourceErasureTests(PostgresFixture fixture) : IClassFixtu
         Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
         var before = new Dictionary<string, string>();
         foreach (var k in s_kinds.Where(x => x != kind))
+        {
             before[k] = (await Read(k, id)).GetRawText();
+        }
+
         var protectedState = await TrashRestoreSetup.Protected(fixture, s);
         var store = new TerminalErasureStore(fixture);
         await store.ReapplyAsync(new ErasureEntry(id, kind, s_deleted), default);
         Assert.False(await Exists(kind, id));
         foreach (var pair in before)
+        {
             Assert.Equal(pair.Value, (await Read(pair.Key, id)).GetRawText());
+        }
+
         Assert.Equal(protectedState, await TrashRestoreSetup.Protected(fixture, s));
         Assert.True(await store.IsErasedAsync(kind, id, default));
         foreach (var k in s_kinds.Where(x => x != kind))
+        {
             Assert.False(await store.IsErasedAsync(k, id, default));
+        }
+
         await store.ReapplyAsync(new ErasureEntry(id, kind, s_deleted.AddMinutes(1)), default);
         await using var db = fixture.CreateContext();
         Assert.Equal(s_deleted, (await db.TerminalErasures.SingleAsync(x => x.ResourceKind == kind && x.ResourceId == id)).DeletedAt);
@@ -60,7 +69,10 @@ public partial class ResourceErasureTests(PostgresFixture fixture) : IClassFixtu
             db.Folders.Add(child);
             await db.Records.Where(x => x.Id == a.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, a.Folder.Id));
             if (childTerminal)
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = a.Record.PublicId, DeletedAt = s_deleted });
+            }
+
             await db.SaveChangesAsync();
         }
         var recordBefore = await Read("record", a.Record.PublicId);
@@ -75,7 +87,9 @@ public partial class ResourceErasureTests(PostgresFixture fixture) : IClassFixtu
         if (childTerminal)
         { await store.ReapplyAsync(new ErasureEntry(a.Record.PublicId, "record", s_deleted), default); Assert.False(await Exists("record", a.Record.PublicId)); }
         else
+        {
             Assert.False(await store.IsErasedAsync("record", a.Record.PublicId, default));
+        }
     }
     [FunctionalTheory]
     [InlineData(false)]
@@ -139,9 +153,14 @@ public partial class ResourceErasureTests(PostgresFixture fixture) : IClassFixtu
         var hook = new AfterDelete(kind, () => { if (cancel) { ct.Cancel(); throw new OperationCanceledException(ct.Token); } throw new TimeoutException("fixture post-delete failure"); });
         var store = new TerminalErasureStore(new ProfileSetup.Factory(fixture, hook));
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ReapplyAsync(new ErasureEntry(root.ResourceId, kind, s_deleted), ct.Token));
+        }
         else
+        {
             await Assert.ThrowsAsync<TimeoutException>(() => store.ReapplyAsync(new ErasureEntry(root.ResourceId, kind, s_deleted), default));
+        }
+
         Assert.True(hook.Reached);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
         await using var check = fixture.CreateContext();
@@ -153,7 +172,15 @@ public partial class ResourceErasureTests(PostgresFixture fixture) : IClassFixtu
     private async Task<JsonElement> Read(string kind, Guid id) => await TrashRestoreSetup.Resource(fixture, new TrashRestoreSetup.Root(kind, id, 0, Guid.Empty, 0, 0, default, default, default));
     private async Task<bool> Exists(string kind, Guid id) { await using var db = fixture.CreateContext(); return kind switch { "record" => await db.Records.AnyAsync(x => x.PublicId == id), "folder" => await db.Folders.AnyAsync(x => x.PublicId == id), "collection" => await db.Collections.AnyAsync(x => x.PublicId == id), _ => await db.Profiles.AnyAsync(x => x.PublicId == id) }; }
     private static void PreservedChild(JsonElement before, JsonElement after, string parent)
-    { Assert.Equal(JsonValueKind.Null, after.GetProperty(parent).ValueKind); Assert.Equal(before.GetProperty("revision").GetInt64() + 1, after.GetProperty("revision").GetInt64()); Assert.True(after.GetProperty("server_sequence").GetInt64() > before.GetProperty("server_sequence").GetInt64()); foreach (var p in before.EnumerateObject().Where(x => x.Name != parent && x.Name is not ("revision" or "server_sequence" or "concurrency_stamp"))) Assert.Equal(p.Value.GetRawText(), after.GetProperty(p.Name).GetRawText()); }
+    {
+        Assert.Equal(JsonValueKind.Null, after.GetProperty(parent).ValueKind);
+        Assert.Equal(before.GetProperty("revision").GetInt64() + 1, after.GetProperty("revision").GetInt64());
+        Assert.True(after.GetProperty("server_sequence").GetInt64() > before.GetProperty("server_sequence").GetInt64());
+        foreach (var p in before.EnumerateObject().Where(x => x.Name != parent && x.Name is not ("revision" or "server_sequence" or "concurrency_stamp")))
+        {
+            Assert.Equal(p.Value.GetRawText(), after.GetProperty(p.Name).GetRawText());
+        }
+    }
     private sealed class AfterDelete(string kind, Action action) : DbCommandInterceptor
     {
         internal bool Reached { get; private set; }

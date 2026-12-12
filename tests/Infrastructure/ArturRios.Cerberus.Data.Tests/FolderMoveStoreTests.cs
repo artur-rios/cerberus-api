@@ -44,14 +44,18 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var s = await ProfileSetup.Create(fixture, owner);
         var target = await Folder(s);
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "terminal") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; if (kind == "selection") v.ProfileId = long.MaxValue; await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") { a.State = AccountState.ClosurePending; } if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); } if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "future") { v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "zeroPolicy") { v.PolicyRevision = 0; } if (kind == "zeroGeneration") { v.RevocationGeneration = 0; } if (kind is "noExpiry" or "disabledExpiry") { a.RenewalEnabled = false; } if (kind is "nullExpiry" or "noExpiry") { v.ExpiresAt = null; } if (kind == "selection") { v.ProfileId = long.MaxValue; } await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         var r = await Store().MoveAsync(new FolderMoveRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, target.PublicId, 1, null), default);
         Assert.Equal(error, r.Error);
         if (error is null)
+        {
             await Success(target, null, null, null, r);
+        }
         else
+        {
             Assert.Equal(before, await Snapshot(s));
+        }
     }
 
     [FunctionalTheory]
@@ -84,11 +88,16 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await using (var db = fixture.CreateContext())
         {
             if (kind is "trash" or "ancestorTrash" or "hiddenCycle")
+            {
                 await db.Folders.Where(x => x.Id == (kind == "trash" ? to.Id : root.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind is "terminal" or "ancestorTerminal")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "terminal" ? to.PublicId : root.PublicId, ResourceKind = "folder", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (kind is "cycle" or "hiddenCycle")
+            {
                 await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, to.Id));
+            }
         }
         var before = await Snapshot(s);
         Assert.Equal(error, (await Move(s, target, kind == "missing" ? Guid.NewGuid() : to.PublicId, 99)).Error);
@@ -110,7 +119,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var target = await Folder(s);
         var to = await Folder(s);
         await using (var db = fixture.CreateContext())
-        { var row = await db.Folders.SingleAsync(x => x.Id == target.Id); if (kind == "cipher") row.Envelope = "bad"u8.ToArray(); if (kind == "zeroRevision") row.Revision = 0; if (kind == "maxRevision") row.Revision = ProtocolBinary.MaxInteger; if (kind == "zeroSequence") row.ServerSequence = 0; if (kind == "unsafeSequence") row.ServerSequence = ProtocolBinary.MaxInteger + 1; if (kind == "purge") row.PurgeAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); }
+        { var row = await db.Folders.SingleAsync(x => x.Id == target.Id); if (kind == "cipher") { row.Envelope = "bad"u8.ToArray(); } if (kind == "zeroRevision") { row.Revision = 0; } if (kind == "maxRevision") { row.Revision = ProtocolBinary.MaxInteger; } if (kind == "zeroSequence") { row.ServerSequence = 0; } if (kind == "unsafeSequence") { row.ServerSequence = ProtocolBinary.MaxInteger + 1; } if (kind == "purge") { row.PurgeAt = DateTimeOffset.UtcNow; } await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         Assert.Equal(error, (await Move(s, target, to.PublicId, kind == "stale" ? 99 : kind == "maxRevision" ? ProtocolBinary.MaxInteger : 1)).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -131,7 +140,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var to = await Folder(s);
         var target = await Folder(s, from.Id);
         await using (var db = fixture.CreateContext())
-        { var row = await db.Folders.SingleAsync(x => x.Id == (destination ? to.Id : from.Id)); if (kind == "zeroRevision") row.Revision = 0; if (kind == "zeroSequence") row.ServerSequence = 0; if (kind == "maxRevision") row.Revision = ProtocolBinary.MaxInteger; await db.SaveChangesAsync(); }
+        { var row = await db.Folders.SingleAsync(x => x.Id == (destination ? to.Id : from.Id)); if (kind == "zeroRevision") { row.Revision = 0; } if (kind == "zeroSequence") { row.ServerSequence = 0; } if (kind == "maxRevision") { row.Revision = ProtocolBinary.MaxInteger; } await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         Assert.Equal(error, (await Move(s, target, to.PublicId)).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -144,7 +153,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var s = await ProfileSetup.Create(fixture, owner);
         var to = await Folder(s);
         await using (var db = fixture.CreateContext())
+        {
             await db.Folders.Where(x => x.Id == to.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, ProtocolBinary.MaxInteger));
+        }
+
         var beforeParent = await FolderRow(to.Id);
         var target = await Folder(s, to.Id);
         await Success(target, to, beforeParent, beforeParent, await Move(s, target, to.PublicId));
@@ -176,15 +188,26 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await using (var db = fixture.CreateContext())
         {
             if (kind == "grantRevision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 2));
+            }
+
             if (kind is "signature" or "unknown" or "duplicate" or "wrongIdentity")
             { var raw = JsonSerializer.Deserialize<RecipientEnvelope>(g.RecipientKeyEnvelope, ProtectionFixture.Json)!; var bytes = kind == "signature" ? Bytes(raw with { Signature = ProtocolBinary.Encode(new byte[64]) }) : kind == "wrongIdentity" ? Bytes(raw with { RecipientIdentityId = Guid.NewGuid() }) : Malformed(g.RecipientKeyEnvelope, kind); await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, bytes)); }
             if (kind is "recipientPins" or "ownerPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "recipientPins" ? c.InternalId : s.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray()));
+            }
+
             if (kind == "collectionEpoch")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyEpoch, 2));
+            }
+
             if (kind == "quotedEpoch")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, Malformed(a.Collection.Envelope, "numericString")));
+            }
         }
         var before = await Snapshot(s);
         var recipient = await Snapshot(c);
@@ -205,7 +228,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await Members(s, a.Collection, [], [a.Folder.Id]);
         var g = await AssociationSetup.Grant(fixture, s, owner, c, client, a.Collection);
         await using (var db = fixture.CreateContext())
+        {
             await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+        }
+
         await Success(target, null, a.Folder, null, await Move(s, target, null));
         Assert.Equal("not_found", (await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(c.Actor, c.Verifier, target.PublicId), default)).Error);
     }
@@ -338,7 +364,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         async Task Reset()
         { await using var other = fixture.CreateContext(); await other.Database.ExecuteSqlRawAsync(regression ? "SELECT setval('cerberus.server_sequence',1,false)" : "SELECT setval('cerberus.server_sequence',9007199254740991,true)"); }
         try
-        { var store = parent ? new FolderMoveStore(new ProfileSetup.Factory(fixture, new BeforeParent(Reset))) : Store(); if (!parent) await Reset(); Assert.Equal(regression ? "persistence_unavailable" : "revision_conflict", (await store.MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, target.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(before, await Snapshot(s)); }
+        { var store = parent ? new FolderMoveStore(new ProfileSetup.Factory(fixture, new BeforeParent(Reset))) : Store(); if (!parent) { await Reset(); } Assert.Equal(regression ? "persistence_unavailable" : "revision_conflict", (await store.MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, target.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(before, await Snapshot(s)); }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{previous},true)"); }
     }
 
@@ -347,13 +373,13 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("trash")]
     [InlineData("terminal")]
     public async Task GivenInvalidSelectedProfile_WhenMoving_Then403WithoutBroadening(string kind)
-    { using var owner = new ProtectionFixture(); using var key = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Folder(s); var p = await Profile(kind == "foreign" ? await ProfileSetup.Create(fixture, owner) : s, owner, key); s = s with { Verifier = await Selected(s, p.Id) }; await using (var db = fixture.CreateContext()) { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "profile", ResourceId = p.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); Assert.Equal("vault_access_denied", (await Move(s, target, null, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var key = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Folder(s); var p = await Profile(kind == "foreign" ? await ProfileSetup.Create(fixture, owner) : s, owner, key); s = s with { Verifier = await Selected(s, p.Id) }; await using (var db = fixture.CreateContext()) { if (kind == "trash") { await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "profile", ResourceId = p.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } } var before = await Snapshot(s); Assert.Equal("vault_access_denied", (await Move(s, target, null, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
 
     [FunctionalTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task GivenUnsafeImmediateParentSequence_WhenMoving_Then503WithNoPartialChanges(bool destination)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var to = await Folder(s); var target = await Folder(s, from.Id); await using (var db = fixture.CreateContext()) await db.Folders.Where(x => x.Id == (destination ? to.Id : from.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, ProtocolBinary.MaxInteger + 1)); var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, target, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var to = await Folder(s); var target = await Folder(s, from.Id); await using (var db = fixture.CreateContext()) { await db.Folders.Where(x => x.Id == (destination ? to.Id : from.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, ProtocolBinary.MaxInteger + 1)); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, target, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
 
     [FunctionalFact]
     public async Task GivenExpiryAfterAllLocksBeforeFinalStatement_WhenMoving_Then403WithoutCommit()
@@ -383,7 +409,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         { var p = await Profile(s, client, key, collections: [a.Collection.PublicId]); s = s with { Verifier = await Selected(s, p.Id) }; }
         Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, s.Verifier, target.PublicId), default)).Error);
         await using (var db = fixture.CreateContext())
+        {
             await db.Folders.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "damaged"u8.ToArray()));
+        }
+
         var before = await Snapshot(o);
         var recipient = await Snapshot(s);
         Assert.Equal("vault_access_denied", (await Move(s, target, Guid.NewGuid(), 99)).Error);
@@ -444,28 +473,51 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await Members(o, a.Collection, [], [target.Id]);
         CollectionGrant? g = null;
         if (kind != "foreign" && s.InternalId != o.InternalId)
+        {
             g = await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, CollectionGrantAccess.ReadWrite);
+        }
+
         if (kind == "unselected")
         { var p = await Profile(s, owner, scoped); s = s with { Verifier = await Selected(s, p.Id) }; }
         await using (var db = fixture.CreateContext())
         {
             await db.Folders.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray()));
             if (g is not null)
+            {
                 await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "trash")
+            {
                 await db.Folders.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "ancestorTrash")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind.EndsWith("Terminal"))
             { var id = kind == "folderTerminal" ? target.PublicId : kind == "ancestorTerminal" ? a.Folder.PublicId : o.AccountId; db.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = kind == "folderTerminal" ? "folder" : kind == "ancestorTerminal" ? "folder" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (kind == "ownerClosing")
+            {
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
+            }
+
             if (kind == "grantRevoked")
+            {
                 await db.CollectionGrants.Where(x => x.Id == g!.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked));
+            }
+
             if (kind == "collectionTrash")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "removedMembership")
+            {
                 await db.CollectionFolders.Where(x => x.FolderId == target.Id).ExecuteDeleteAsync();
+            }
         }
         var before = await Snapshot(o);
         Assert.Equal("not_found", (await Store().MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : target.PublicId, 99, null), default)).Error);
@@ -493,15 +545,29 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await using (var db = fixture.CreateContext())
         {
             if (kind == "signature")
+            {
                 await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "revision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 2));
+            }
+
             if (kind == "epoch")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyEpoch, 2));
+            }
+
             if (kind is "numericString" or "unknown" or "duplicate")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, Malformed(a.Collection.Envelope, kind)));
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? o.InternalId : s.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray()));
+            }
         }
         var before = await Snapshot(o);
         Assert.Equal("persistence_unavailable", (await Move(s, a.Folder, null, 99)).Error);
@@ -524,7 +590,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, invalidReadWrite ? CollectionGrantAccess.ReadOnly : CollectionGrantAccess.ReadWrite);
         var bad = await AssociationSetup.Grant(fixture, o, owner, s, client, b.Collection, invalidReadWrite ? CollectionGrantAccess.ReadWrite : CollectionGrantAccess.ReadOnly);
         await using (var db = fixture.CreateContext())
+        {
             await db.CollectionGrants.Where(x => x.Id == bad.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+        }
+
         var before = await Snapshot(o);
         Assert.Equal("persistence_unavailable", (await Move(s, a.Folder, null)).Error);
         Assert.Equal(before, await Snapshot(o));
@@ -598,7 +667,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var record = await Record(s, child.Id);
         var a = await AssociationSetup.Items(fixture, s);
         if (route.StartsWith("collection"))
+        {
             await Members(s, a.Collection, [], route == "collection" ? [root.Id, to.Id] : [common.Id]);
+        }
+
         var p = await Profile(s, owner, key, folders: route == "direct" ? [root.PublicId, to.PublicId] : route == "ancestor" ? [common.PublicId] : [], collections: route.StartsWith("collection") ? [a.Collection.PublicId] : []);
         s = s with { Verifier = await Selected(s, p.Id) };
         var stable = await Stable(s, root.Id, from.Id, to.Id);
@@ -630,17 +702,27 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var p = await Profile(s, owner, key, folders: [root.PublicId, to.PublicId]);
         var a = await AssociationSetup.Items(fixture, s);
         if (kind == "profile")
+        {
             await Profile(s, owner, other, folders: member == "child" ? [child.PublicId, to.PublicId] : [to.PublicId], records: member == "record" ? [record.PublicId] : []);
+        }
         else
+        {
             await Members(s, a.Collection, member == "record" ? [record.Id] : [], member == "child" ? [child.Id, to.Id] : [to.Id]);
+        }
+
         if (!wide)
+        {
             s = s with { Verifier = await Selected(s, p.Id) };
+        }
+
         Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, s.Verifier, root.PublicId), default)).Error);
         Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, s.Verifier, to.PublicId), default)).Error);
         var before = await Snapshot(s);
         var result = await Move(s, root, to.PublicId);
         if (wide)
+        {
             await Success(root, to, from, to, result);
+        }
         else
         { Assert.Equal("not_found", result.Error); Assert.Equal(before, await Snapshot(s)); }
     }
@@ -663,9 +745,27 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var p = await Profile(s, owner, key, folders: [root.PublicId, to.PublicId]);
         var a = await AssociationSetup.Items(fixture, s);
         if (kind == "profile")
-        { var q = await Profile(s, owner, other, folders: inactive ? [to.PublicId] : [root.PublicId, to.PublicId], records: inactive ? [] : [record.PublicId]); if (inactive) await using (var db = fixture.CreateContext()) await db.Profiles.Where(x => x.Id == q.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); }
+        {
+            var q = await Profile(s, owner, other, folders: inactive ? [to.PublicId] : [root.PublicId, to.PublicId], records: inactive ? [] : [record.PublicId]);
+            if (inactive)
+            {
+                await using (var db = fixture.CreateContext())
+                {
+                    await db.Profiles.Where(x => x.Id == q.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+                }
+            }
+        }
         else
-        { await Members(s, a.Collection, inactive ? [] : [record.Id], inactive ? [to.Id] : [root.Id, child.Id, to.Id]); if (inactive) await using (var db = fixture.CreateContext()) await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); }
+        {
+            await Members(s, a.Collection, inactive ? [] : [record.Id], inactive ? [to.Id] : [root.Id, child.Id, to.Id]);
+            if (inactive)
+            {
+                await using (var db = fixture.CreateContext())
+                {
+                    await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+                }
+            }
+        }
         s = s with { Verifier = await Selected(s, p.Id) };
         var stable = await Stable(s, root.Id, from.Id, to.Id);
         await Success(root, to, from, to, await Move(s, root, to.PublicId));
@@ -675,19 +775,19 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData(false)]
     [InlineData(true)]
     public async Task GivenSelectedMoveToRootRemovingAncestorScope_WhenMoving_ThenNarrowWithoutRevokingTheDirectSelectedRoute(bool collection)
-    { using var owner = new ProtectionFixture(); using var key = new ProtectionFixture(); using var other = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var root = await Folder(s, from.Id); await Folder(s, root.Id); var p = await Profile(s, owner, key, folders: [root.PublicId]); if (collection) { var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [from.Id]); } else await Profile(s, owner, other, folders: [from.PublicId]); s = s with { Verifier = await Selected(s, p.Id) }; await Success(root, null, from, null, await Move(s, root, null)); Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, s.Verifier, root.PublicId), default)).Error); }
+    { using var owner = new ProtectionFixture(); using var key = new ProtectionFixture(); using var other = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var root = await Folder(s, from.Id); await Folder(s, root.Id); var p = await Profile(s, owner, key, folders: [root.PublicId]); if (collection) { var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [from.Id]); } else { await Profile(s, owner, other, folders: [from.PublicId]); } s = s with { Verifier = await Selected(s, p.Id) }; await Success(root, null, from, null, await Move(s, root, null)); Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, s.Verifier, root.PublicId), default)).Error); }
     [FunctionalTheory]
     [InlineData("self", "validation_failed")]
     [InlineData("child", "validation_failed")]
     [InlineData("deep", "validation_failed")]
     [InlineData("hiddenChild", "not_found")]
     public async Task GivenPotentialCycleDestination_WhenMovingWithStaleRevision_ThenRejectVisibleCycleWithoutHiddenTopologyOracle(string kind, string error)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var child = await Folder(s, root.Id); var leaf = await Folder(s, child.Id); if (kind == "hiddenChild") await using (var db = fixture.CreateContext()) await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); var destination = kind == "self" ? root : kind == "deep" ? leaf : child; var before = await Snapshot(s); Assert.Equal(error, (await Move(s, root, destination.PublicId, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var child = await Folder(s, root.Id); var leaf = await Folder(s, child.Id); if (kind == "hiddenChild") { await using (var db = fixture.CreateContext()) { await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } } var destination = kind == "self" ? root : kind == "deep" ? leaf : child; var before = await Snapshot(s); Assert.Equal(error, (await Move(s, root, destination.PublicId, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task GivenCorruptSourceCycle_WhenMoving_ThenRelevantActiveCycle503OrHidden404(bool hidden)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var parent = await Folder(s); var root = await Folder(s, parent.Id); await using (var db = fixture.CreateContext()) await db.Folders.Where(x => x.Id == parent.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, root.Id).SetProperty(v => v.DeletedAt, hidden ? DateTimeOffset.UtcNow : null)); var before = await Snapshot(s); Assert.Equal(hidden ? "not_found" : "persistence_unavailable", (await Move(s, root, null, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var parent = await Folder(s); var root = await Folder(s, parent.Id); await using (var db = fixture.CreateContext()) { await db.Folders.Where(x => x.Id == parent.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, root.Id).SetProperty(v => v.DeletedAt, hidden ? DateTimeOffset.UtcNow : null)); } var before = await Snapshot(s); Assert.Equal(hidden ? "not_found" : "persistence_unavailable", (await Move(s, root, null, 99)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("folder")]
     [InlineData("record")]
@@ -695,7 +795,22 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("collection")]
     [InlineData("account")]
     public async Task GivenSameGuidTerminalForAnotherResourceKind_WhenMoving_ThenTypedIdentityDoesNotHideTheFolder(string kind)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var to = await Folder(s); await using (var db = fixture.CreateContext()) { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = root.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } var before = await Snapshot(s); var r = await Move(s, root, to.PublicId); if (kind == "folder") { Assert.Equal("not_found", r.Error); Assert.Equal(before, await Snapshot(s)); } else await Success(root, to, null, to, r); }
+    {
+        using var owner = new ProtectionFixture();
+        var s = await ProfileSetup.Create(fixture, owner);
+        var root = await Folder(s);
+        var to = await Folder(s);
+        await using (var db = fixture.CreateContext())
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = root.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        var before = await Snapshot(s);
+        var r = await Move(s, root, to.PublicId);
+        if (kind == "folder")
+        { Assert.Equal("not_found", r.Error); Assert.Equal(before, await Snapshot(s)); }
+        else
+        {
+            await Success(root, to, null, to, r);
+        }
+    }
     [FunctionalTheory]
     [InlineData(CollectionGrantAccess.ReadOnly, false)]
     [InlineData(CollectionGrantAccess.ReadWrite, false)]
@@ -750,14 +865,14 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("directRecord")]
     [InlineData("nestedFolder")]
     public async Task GivenCorruptRequiredNativeGrantOnlyOnDescendant_WhenMoving_Then503WithoutRootOrParentChange(string kind)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var child = await Folder(s, root.Id); var record = await Record(s, child.Id); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, kind == "directRecord" ? [record.Id] : [], kind == "nestedFolder" ? [child.Id] : []); var grant = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); await using (var db = fixture.CreateContext()) await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var child = await Folder(s, root.Id); var record = await Record(s, child.Id); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, kind == "directRecord" ? [record.Id] : [], kind == "nestedFolder" ? [child.Id] : []); var grant = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); await using (var db = fixture.CreateContext()) { await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("irrelevant")]
     [InlineData("revoked")]
     [InlineData("inactiveRecipient")]
     [InlineData("inactiveCollection")]
     public async Task GivenInvalidNativeGrantOutsideActiveResultRoutes_WhenMoving_ThenIgnoreNoncontributor(string kind)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); if (kind != "irrelevant") await Members(s, a.Collection, [], [to.Id]); var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); await using (var db = fixture.CreateContext()) { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()).SetProperty(v => v.State, kind == "revoked" ? CollectionGrantState.Revoked : CollectionGrantState.Active)); if (kind == "inactiveRecipient") await db.Accounts.Where(x => x.Id == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "inactiveCollection") await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } await Success(root, to, null, to, await Move(s, root, to.PublicId)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); if (kind != "irrelevant") { await Members(s, a.Collection, [], [to.Id]); } var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); await using (var db = fixture.CreateContext()) { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()).SetProperty(v => v.State, kind == "revoked" ? CollectionGrantState.Revoked : CollectionGrantState.Active)); if (kind == "inactiveRecipient") { await db.Accounts.Where(x => x.Id == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); } if (kind == "inactiveCollection") { await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } } await Success(root, to, null, to, await Move(s, root, to.PublicId)); }
     [FunctionalTheory]
     [InlineData("folder")]
     [InlineData("record")]
@@ -771,7 +886,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("valid", "revision_conflict")]
     [InlineData("corrupt", "persistence_unavailable")]
     public async Task GivenNewResultNativeGrantBeforeCapturedContentLocks_WhenMoving_ThenCurrentBindingAndInventoryWin(string kind, string error)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [to.Id]); string? winning = null; var hook = new BeforeContent(async () => { var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); if (kind == "corrupt") await using (var db = fixture.CreateContext()) await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); winning = await Snapshot(s); }); Assert.Equal(error, (await new FolderMoveStore(new ProfileSetup.Factory(fixture, hook)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, root.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(winning, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [to.Id]); string? winning = null; var hook = new BeforeContent(async () => { var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); if (kind == "corrupt") { await using (var db = fixture.CreateContext()) { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); } } winning = await Snapshot(s); }); Assert.Equal(error, (await new FolderMoveStore(new ProfileSetup.Factory(fixture, hook)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, root.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(winning, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("root")]
     [InlineData("firstParent")]
@@ -788,14 +903,14 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("record", "time")]
     [InlineData("record", "purge")]
     public async Task GivenInvalidActiveMemberMetadata_WhenMoving_Then503BeforeAnyMutation(string kind, string field)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var child = await Folder(s, root.Id); var record = await Record(s, root.Id); var to = await Folder(s); await using (var db = fixture.CreateContext()) { if (kind == "folder") { var row = await db.Folders.SingleAsync(x => x.Id == child.Id); if (field == "revision") row.Revision = 0; if (field == "sequence") row.ServerSequence = ProtocolBinary.MaxInteger + 1; if (field == "time") row.EditedAt = DateTimeOffset.MinValue; if (field == "purge") row.PurgeAt = DateTimeOffset.UtcNow; } else { var row = await db.Records.SingleAsync(x => x.Id == record.Id); if (field == "revision") row.Revision = 0; if (field == "sequence") row.ServerSequence = ProtocolBinary.MaxInteger + 1; if (field == "time") row.EditedAt = DateTimeOffset.MinValue; if (field == "purge") row.PurgeAt = DateTimeOffset.UtcNow; } await db.SaveChangesAsync(); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var child = await Folder(s, root.Id); var record = await Record(s, root.Id); var to = await Folder(s); await using (var db = fixture.CreateContext()) { if (kind == "folder") { var row = await db.Folders.SingleAsync(x => x.Id == child.Id); if (field == "revision") { row.Revision = 0; } if (field == "sequence") { row.ServerSequence = ProtocolBinary.MaxInteger + 1; } if (field == "time") { row.EditedAt = DateTimeOffset.MinValue; } if (field == "purge") { row.PurgeAt = DateTimeOffset.UtcNow; } } else { var row = await db.Records.SingleAsync(x => x.Id == record.Id); if (field == "revision") { row.Revision = 0; } if (field == "sequence") { row.ServerSequence = ProtocolBinary.MaxInteger + 1; } if (field == "time") { row.EditedAt = DateTimeOffset.MinValue; } if (field == "purge") { row.PurgeAt = DateTimeOffset.UtcNow; } } await db.SaveChangesAsync(); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData(false, "time")]
     [InlineData(true, "time")]
     [InlineData(false, "purge")]
     [InlineData(true, "purge")]
     public async Task GivenChangedParentInvalidTimeOrActivePurge_WhenMoving_Then503AndRollbackBothParents(bool destination, string field)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var to = await Folder(s); var root = await Folder(s, from.Id); await using (var db = fixture.CreateContext()) { var row = await db.Folders.SingleAsync(x => x.Id == (destination ? to.Id : from.Id)); if (field == "time") row.EditedAt = DateTimeOffset.MinValue; else row.PurgeAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var from = await Folder(s); var to = await Folder(s); var root = await Folder(s, from.Id); await using (var db = fixture.CreateContext()) { var row = await db.Folders.SingleAsync(x => x.Id == (destination ? to.Id : from.Id)); if (field == "time") { row.EditedAt = DateTimeOffset.MinValue; } else { row.PurgeAt = DateTimeOffset.UtcNow; } await db.SaveChangesAsync(); } var before = await Snapshot(s); Assert.Equal("persistence_unavailable", (await Move(s, root, to.PublicId)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalFact]
     public async Task GivenDamagedDescendantOpaqueBytes_WhenMoving_ThenRetainThemExactlyWithoutParsingOrChangingMetadata()
     { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var root = await Folder(s); var child = await Folder(s, root.Id); var record = await Record(s, child.Id); var to = await Folder(s); await using (var db = fixture.CreateContext()) { await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "opaque-child"u8.ToArray())); await db.Records.Where(x => x.Id == record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "opaque-record"u8.ToArray())); } var stable = await Stable(s, root.Id, to.Id); await Success(root, to, null, to, await Move(s, root, to.PublicId)); Assert.Equal(stable, await Stable(s, root.Id, to.Id)); }
@@ -856,7 +971,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     [InlineData("descendantTerminal", "revision_conflict")]
     [InlineData("recipientPins", "persistence_unavailable")]
     public async Task GivenCurrentLifecycleOrNativePinChangeImmediatelyBeforeRootWrite_WhenMoving_ThenDenyWithoutPartialGraph(string kind, string error)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); using var next = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var child = await Folder(s, root.Id); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [to.Id]); await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); var before = await Snapshot(s); var hook = new BeforeWrite(async command => { if (kind == "expiry") { await using var c = command.Connection!.CreateCommand(); c.Transaction = command.Transaction; c.CommandText = "UPDATE cerberus.vault_access_session SET expires_at=statement_timestamp()-interval '1 second' WHERE handle_verifier=@v"; c.Parameters.Add(new NpgsqlParameter("v", s.Verifier)); await c.ExecuteNonQueryAsync(); return; } await using var db = fixture.CreateContext(); if (kind == "recipientPins") await db.VaultProtections.Where(x => x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, Bytes(next.Material))); else { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "actorTerminal" ? "account" : "folder", ResourceId = kind == "actorTerminal" ? s.AccountId : kind == "rootTerminal" ? root.PublicId : kind == "destinationTerminal" ? to.PublicId : child.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }); Assert.Equal(error, (await new FolderMoveStore(new ProfileSetup.Factory(fixture, hook)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, root.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); using var next = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var recipient = await ProfileSetup.Create(fixture, client); var root = await Folder(s); var child = await Folder(s, root.Id); var to = await Folder(s); var a = await AssociationSetup.Items(fixture, s); await Members(s, a.Collection, [], [to.Id]); await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); var before = await Snapshot(s); var hook = new BeforeWrite(async command => { if (kind == "expiry") { await using var c = command.Connection!.CreateCommand(); c.Transaction = command.Transaction; c.CommandText = "UPDATE cerberus.vault_access_session SET expires_at=statement_timestamp()-interval '1 second' WHERE handle_verifier=@v"; c.Parameters.Add(new NpgsqlParameter("v", s.Verifier)); await c.ExecuteNonQueryAsync(); return; } await using var db = fixture.CreateContext(); if (kind == "recipientPins") { await db.VaultProtections.Where(x => x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, Bytes(next.Material))); } else { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "actorTerminal" ? "account" : "folder", ResourceId = kind == "actorTerminal" ? s.AccountId : kind == "rootTerminal" ? root.PublicId : kind == "destinationTerminal" ? to.PublicId : child.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }); Assert.Equal(error, (await new FolderMoveStore(new ProfileSetup.Factory(fixture, hook)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, root.PublicId, 1, to.PublicId), default)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("folder")]
     [InlineData("child")]
@@ -930,7 +1045,9 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         Assert.Equal(writer == "trash" ? "revision_conflict" : null, await pending);
         Assert.Equal(to.Id, (await Row(root.Id)).ParentFolderId);
         if (writer == "recordMove")
+        {
             Assert.Equal(root.Id, (await RecordRow(outside.Id)).FolderId);
+        }
     }
     [FunctionalTheory]
     [InlineData(false)]
@@ -962,7 +1079,15 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var destUpper = await Folder(s);
         var to = await Folder(s, destUpper.Id);
         foreach (var account in new[] { s, foreign })
-        { long? prior = null; for (var i = 0; i < 50; i++) { var f = await Folder(account, prior); prior = f.Id; } for (var i = 0; i < 50; i++) await Folder(account); }
+        {
+            long? prior = null;
+            for (var i = 0; i < 50; i++)
+            { var f = await Folder(account, prior); prior = f.Id; }
+            for (var i = 0; i < 50; i++)
+            {
+                await Folder(account);
+            }
+        }
         var capture = new Capture(fixture, true);
         await Success(root, to, from, to, await new FolderMoveStore(new ProfileSetup.Factory(fixture, capture)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, root.PublicId, 1, to.PublicId), default));
         Assert.NotNull(capture.Plan);
@@ -994,7 +1119,10 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         var hidden = await Folder(s);
         var target = await Folder(s, from.Id);
         await using (var db = fixture.CreateContext())
+        {
             await db.Folders.Where(x => x.Id == hidden.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         var hook = new BeforeWrite(async () => { await using var db = fixture.CreateContext(); if (kind == "ownerTerminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } else if (kind == "destinationCycle") {/* The store already holds the destination FOR UPDATE, and pointing a parent at it would take FOR KEY SHARE on it for the foreign key, waiting on the store that waits on this hook until the command timed out. Without the foreign key triggers (this transaction only) the cycle is committed before the write. */await using var tx = await db.Database.BeginTransactionAsync(); await db.Database.ExecuteSqlRawAsync("SET LOCAL session_replication_role = replica"); await db.Folders.Where(x => x.Id == destinationRoot.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, to.Id)); await tx.CommitAsync(); } else { var id = kind == "sourceHidden" ? sourceRoot.Id : destinationRoot.Id; await db.Folders.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, hidden.Id)); } });
         Assert.Equal(error, (await new FolderMoveStore(new ProfileSetup.Factory(fixture, hook)).MoveAsync(new FolderMoveRequest(s.Actor, s.Verifier, target.PublicId, 1, to.PublicId), default)).Error);
         Assert.Equal(Bytes(target), Bytes(await Row(target.Id)));
@@ -1043,7 +1171,7 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
     }
     private Task<VaultFolder> FolderRow(long id) => Row(id);
     private async Task<VaultRecord> RecordRow(long id) { await using var db = fixture.CreateContext(); return await db.Records.AsNoTracking().SingleAsync(x => x.Id == id); }
-    private async Task<string> Stable(ProfileSetup.State s, params long[] ignored) { var node = System.Text.Json.Nodes.JsonNode.Parse(await Snapshot(s))!.AsObject(); var array = node["Folders"]!.AsArray(); foreach (var row in array.ToArray()) if (ignored.Contains(row!["Id"]!.GetValue<long>())) array.Remove(row); return node.ToJsonString(); }
+    private async Task<string> Stable(ProfileSetup.State s, params long[] ignored) { var node = System.Text.Json.Nodes.JsonNode.Parse(await Snapshot(s))!.AsObject(); var array = node["Folders"]!.AsArray(); foreach (var row in array.ToArray()) { if (ignored.Contains(row!["Id"]!.GetValue<long>())) { array.Remove(row); } } return node.ToJsonString(); }
     private static bool IsWrite(DbCommand c) => c.CommandText.Contains("UPDATE cerberus.folder AS root");
     private sealed class BeforeWrite : DbCommandInterceptor
     {
@@ -1063,20 +1191,33 @@ public class FolderMoveStoreTests(PostgresFixture fixture) : IClassFixture<Postg
         public bool Triggered { get; private set; }
         private bool _rootDone; private int _parentsDone;
         private void Check() { if (!Triggered && (stage == "root" && _rootDone || stage == "firstParent" && _parentsDone >= 1 || stage == "secondParent" && _parentsDone >= 2)) { Triggered = true; throw new TimeoutException("controlled folder move outage after actual mutation"); } }
-        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (r > 0 && IsWrite(c)) _rootDone = true; if (r > 0 && c.CommandText.StartsWith("UPDATE cerberus.folder SET")) _parentsDone++; return ValueTask.FromResult(r); }
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (r > 0 && IsWrite(c)) { _rootDone = true; } if (r > 0 && c.CommandText.StartsWith("UPDATE cerberus.folder SET")) { _parentsDone++; } return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(); return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(); return ValueTask.FromResult(r); }
     }
     private sealed class Signal(TaskCompletionSource reached, string table) : DbCommandInterceptor
-    { private void Check(DbCommand c) { if (c.CommandText.Contains("cerberus." + table) && c.CommandText.Contains("FOR ")) reached.TrySetResult(); } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } }
+    { private void Check(DbCommand c) { if (c.CommandText.Contains("cerberus." + table) && c.CommandText.Contains("FOR ")) { reached.TrySetResult(); } } public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); } }
     private sealed class Capture(PostgresFixture fixture, bool analyze = false) : DbCommandInterceptor
     {
         public List<string> Locks { get; } = []; public List<long[]> FolderIds { get; } = []; public List<long[]> RecordIds { get; } = []; public string? Plan { get; private set; }
-        private void Note(DbCommand c) { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE") || c.CommandText.Contains("FOR SHARE")) { Locks.Add(c.CommandText); if (c.CommandText.Contains("FROM cerberus.folder") && c.CommandText.Contains("FOR UPDATE")) FolderIds.Add(c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Value).OfType<long[]>().Single()); if (c.CommandText.Contains("FROM cerberus.record") && c.CommandText.Contains("FOR UPDATE")) RecordIds.Add(c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Value).OfType<long[]>().Single()); } }
+        private void Note(DbCommand c) { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE") || c.CommandText.Contains("FOR SHARE")) { Locks.Add(c.CommandText); if (c.CommandText.Contains("FROM cerberus.folder") && c.CommandText.Contains("FOR UPDATE")) { FolderIds.Add(c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Value).OfType<long[]>().Single()); } if (c.CommandText.Contains("FROM cerberus.record") && c.CommandText.Contains("FOR UPDATE")) { RecordIds.Add(c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Value).OfType<long[]>().Single()); } } }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Note(c); return ValueTask.FromResult(r); }
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Note(c); if (analyze && Plan is null && c.CommandText.StartsWith("WITH RECURSIVE")) { await using var db = fixture.CreateContext(); await db.Database.OpenConnectionAsync(ct); await using var cmd = db.Database.GetDbConnection().CreateCommand(); cmd.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + c.CommandText; foreach (var p in c.Parameters.Cast<NpgsqlParameter>()) cmd.Parameters.Add(p.Clone()); Plan = (string)(await cmd.ExecuteScalarAsync(ct))!; await File.WriteAllTextAsync("/tmp/cerberus-uc28-explain.json", Plan, ct); } return r; }
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Note(c); if (analyze && Plan is null && c.CommandText.StartsWith("WITH RECURSIVE")) { await using var db = fixture.CreateContext(); await db.Database.OpenConnectionAsync(ct); await using var cmd = db.Database.GetDbConnection().CreateCommand(); cmd.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + c.CommandText; foreach (var p in c.Parameters.Cast<NpgsqlParameter>()) { cmd.Parameters.Add(p.Clone()); } Plan = (string)(await cmd.ExecuteScalarAsync(ct))!; await File.WriteAllTextAsync("/tmp/cerberus-uc28-explain.json", Plan, ct); } return r; }
     }
-    private static IEnumerable<JsonElement> Nodes(JsonElement n) { yield return n; if (n.TryGetProperty("Plans", out var ps)) foreach (var p in ps.EnumerateArray()) foreach (var x in Nodes(p)) yield return x; }
+    private static IEnumerable<JsonElement> Nodes(JsonElement n)
+    {
+        yield return n;
+        if (n.TryGetProperty("Plans", out var ps))
+        {
+            foreach (var p in ps.EnumerateArray())
+            {
+                foreach (var x in Nodes(p))
+                {
+                    yield return x;
+                }
+            }
+        }
+    }
     private sealed class ThrowingFactory(Exception exception) : IDbContextFactory<AppDbContext> { public AppDbContext CreateDbContext() => throw exception; public Task<AppDbContext> CreateDbContextAsync(CancellationToken ct = default) => Task.FromException<AppDbContext>(exception); }
 
     private async Task<string> Snapshot(ProfileSetup.State s) { await using var db = fixture.CreateContext(); return JsonSerializer.Serialize(new { Accounts = await db.Accounts.AsNoTracking().Where(x => x.Id == s.InternalId).ToArrayAsync(), Protection = await db.VaultProtections.AsNoTracking().Where(x => x.AccountId == s.InternalId).ToArrayAsync(), ProfileFolders = await db.ProfileFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileCollections = await db.ProfileCollections.AsNoTracking().Where(x => db.Profiles.Any(p => p.Id == x.ProfileId && p.AccountId == s.InternalId)).OrderBy(x => x.ProfileId).ThenBy(x => x.CollectionId).ToArrayAsync(), CollectionFolders = await db.CollectionFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.FolderId).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => x.RecipientAccountId == s.InternalId || db.Collections.Any(c => c.Id == x.CollectionId && c.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Links = await db.ProfileRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.RecordId).ToArrayAsync(), Members = await db.CollectionRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.RecordId).ToArrayAsync(), Operations = await db.TrashOperations.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Entries = await db.TrashEntries.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.Id == x.OperationId && o.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Queue = await db.RetentionWorkItems.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.AccountId == s.InternalId && x.OperationKey == "trash/" + o.PublicId)).OrderBy(x => x.Id).ToArrayAsync(), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync() }); }

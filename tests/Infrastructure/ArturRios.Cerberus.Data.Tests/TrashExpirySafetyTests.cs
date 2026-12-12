@@ -30,9 +30,14 @@ public partial class TrashExpiryHandlerTests
             await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='1s'");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
             if (stolen)
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimToken, Guid.NewGuid()));
+            }
             else
+            {
                 await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            }
+
             await tx.CommitAsync();
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => Executor(ledger).ExecuteAsync(claim, default));
@@ -60,13 +65,25 @@ public partial class TrashExpiryHandlerTests
         {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(w => w.DueAt, DateTimeOffset.UtcNow.AddDays(-1)));
             if (damage == "dates")
+            {
                 await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow.AddDays(-31)));
+            }
+
             if (damage == "revision")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Revision, 0));
+            }
+
             if (damage == "active")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, (DateTimeOffset?)null).SetProperty(r => r.PurgeAt, (DateTimeOffset?)null));
+            }
+
             if (damage == "rootEntry")
+            {
                 await db.TrashEntries.Where(x => x.ResourceKind == "record" && x.ResourceId == root.ResourceId).ExecuteDeleteAsync();
+            }
+
             if (damage == "foreign")
             { using var foreignKeys = new ProtectionFixture(); var other = await ProfileSetup.Create(fixture, foreignKeys); await db.TrashOperations.Where(x => x.PublicId == root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.AccountId, other.InternalId)); }
         }

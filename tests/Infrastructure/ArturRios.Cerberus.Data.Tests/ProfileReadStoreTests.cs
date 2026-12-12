@@ -48,7 +48,10 @@ public class ProfileReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await using (var db = fixture.CreateContext())
         {
             if (kind == "trash")
+            {
                 await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "erased")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
@@ -90,9 +93,14 @@ public class ProfileReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var r = await Store().ReadAsync(new ProfileReadRequest(s.Actor, s.Verifier, kind == "otherTarget" ? two.ProfileId : one.ProfileId), default);
         Assert.Equal(error, r.Error);
         if (error is null)
+        {
             Assert.Equal(one.ProfileId, r.Data!.Profile.ProfileId);
+        }
         else
+        {
             Assert.Null(r.Data);
+        }
+
         await using var check = fixture.CreateContext();
         Assert.Equal(2, await check.Profiles.CountAsync(x => x.AccountId == s.InternalId));
     }
@@ -123,33 +131,69 @@ public class ProfileReadStoreTests(PostgresFixture fixture) : IClassFixture<Post
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (kind == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (kind == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (kind == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (kind is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (kind is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var r = await Store().ReadAsync(new ProfileReadRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, input.ProfileId), default);
         Assert.Equal(error, r.Error);
         if (error is not null)
+        {
             Assert.Null(r.Data);
+        }
+
         await using var check = fixture.CreateContext();
         var p = await check.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         Assert.Equal(1, p.Revision);

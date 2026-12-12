@@ -46,7 +46,10 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var input = Input(mode == "empty" ? [] : mode == "promote" ? [a.Folder.PublicId, child.PublicId] : mode is "retain" or "sameEnvelope" ? [a.Folder.PublicId] : [b.Folder.PublicId],
             mode == "empty" ? [] : mode == "promote" ? [a.Record.PublicId, descendant.PublicId] : mode is "retain" or "sameEnvelope" ? [a.Record.PublicId] : [b.Record.PublicId]);
         if (mode == "sameEnvelope")
+        {
             input = input with { Envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(a.Collection.Envelope, ProtectionFixture.Json)! };
+        }
+
         var before = await Snapshot(s);
         await Success(s, a.Collection, input, before, await Set(s, a.Collection, input));
     }
@@ -71,11 +74,20 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var profile = await AssociationSetup.Profile(fixture, s, owner);
         await Routes(s, profile, a.Collection.Id, route == "PF" ? [a.Folder.Id] : [], route == "PR" ? [record.Id] : []);
         if (route is "CF" or "CR")
+        {
             await Routes(s, profile, other.Collection.Id, [], []);
+        }
+
         if (route is "CF" or "targetFolder" or "descendant" or "typed")
+        {
             await Members(s, route == "CF" ? other.Collection.Id : a.Collection.Id, [a.Folder.Id], route == "typed" ? [a.Record.Id] : []);
+        }
+
         if (route is "CR" or "targetRecord")
+        {
             await Members(s, route == "CR" ? other.Collection.Id : a.Collection.Id, [], [record.Id]);
+        }
+
         s = s with { Verifier = await Selected(s, profile) };
         var input = Input(route is "PR" or "CR" or "targetRecord" ? [] : [route == "descendant" ? child.PublicId : a.Folder.PublicId],
             route is "PR" or "CR" or "targetRecord" or "descendant" ? [record.PublicId] : route == "typed" ? [a.Record.PublicId] : []);
@@ -104,11 +116,20 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var r = await Record(s, child.Id);
         var profile = await AssociationSetup.Profile(fixture, s, owner);
         if (mode != "missingPC")
+        {
             await Routes(s, profile, a.Collection.Id, mode is "parent" or "sibling" ? [child.Id] : [], mode == "PRContainer" ? [r.Id] : []);
+        }
+
         if (mode == "CRContainer")
+        {
             await Members(s, a.Collection.Id, [], [r.Id]);
+        }
+
         if (mode == "privateCycle")
+        {
             await Sql("UPDATE cerberus.folder SET parent_folder_id={0},revision=0 WHERE id={1}", child.Id, a.Folder.Id);
+        }
+
         s = s with { Verifier = await Selected(s, profile) };
         await Denied(s, a.Collection, Input(mode == "privateRecord" ? [] : [mode == "sibling" ? sibling.PublicId : a.Folder.PublicId], mode == "privateRecord" ? [r.PublicId] : []) with { ExpectedRevision = 77 }, "not_found");
     }
@@ -135,9 +156,15 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var b = await AssociationSetup.Items(fixture, foreign);
         var id = state == "missing" ? Guid.NewGuid() : kind == "collection" ? (state == "foreign" ? b.Collection.PublicId : a.Collection.PublicId) : kind == "folder" ? (state == "foreign" ? b.Folder.PublicId : a.Folder.PublicId) : state == "foreign" ? b.Record.PublicId : a.Record.PublicId;
         if (state == "trash")
+        {
             await Sql("UPDATE cerberus." + kind + " SET deleted_at=statement_timestamp() WHERE public_id={0}", id);
+        }
+
         if (state == "terminal")
+        {
             await Terminal(kind, id);
+        }
+
         var target = kind == "collection" ? new VaultCollection { PublicId = id } : a.Collection;
         var other = await Snapshot(foreign);
         await Denied(s, target, Input(kind == "folder" ? [id] : [], kind == "record" ? [id] : []) with { ExpectedRevision = 77 }, "not_found");
@@ -165,11 +192,20 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var child = await Folder(s, a.Folder.Id);
         var r = await Record(s, child.Id);
         if (mode is "cycle" or "hiddenCycle")
+        {
             await Sql("UPDATE cerberus.folder SET parent_folder_id={0} WHERE id={1}", child.Id, a.Folder.Id);
+        }
+
         if (mode is "trash" or "hiddenCycle")
+        {
             await Sql("UPDATE cerberus.folder SET deleted_at=statement_timestamp() WHERE id={0}", a.Folder.Id);
+        }
+
         if (mode == "terminal")
+        {
             await Terminal("folder", a.Folder.PublicId);
+        }
+
         if (mode is "missing" or "foreign")
         {
             var foreign = await ProfileSetup.Create(fixture, owner);
@@ -185,7 +221,13 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         // reference to no folder makes a later dump fail to restore (RestoreReconcilerTests).
         try
         { await Denied(s, a.Collection, Input(record ? [] : [child.PublicId], record ? [r.PublicId] : []), error); }
-        finally { if (mode is "missing" or "foreign") await Sql("UPDATE cerberus.folder SET parent_folder_id=NULL WHERE id={0}", a.Folder.Id); }
+        finally
+        {
+            if (mode is "missing" or "foreign")
+            {
+                await Sql("UPDATE cerberus.folder SET parent_folder_id=NULL WHERE id={0}", a.Folder.Id);
+            }
+        }
     }
 
     [FunctionalTheory]
@@ -202,15 +244,30 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var b = await AssociationSetup.Items(fixture, s);
         await Members(s, a.Collection.Id, [a.Folder.Id], [a.Record.Id]);
         if (mode == "unrelatedCycle")
+        {
             await Sql("UPDATE cerberus.folder SET parent_folder_id=id WHERE id={0}", b.Folder.Id);
+        }
+
         if (mode == "otherTerminalType")
+        {
             await Terminal("record", a.Folder.PublicId);
+        }
+
         if (mode == "retainedExhausted")
+        {
             await Sql("UPDATE cerberus.folder SET revision=9007199254740991 WHERE id={0}", a.Folder.Id);
+        }
+
         if (mode == "removedInactive")
+        {
             await Sql("UPDATE cerberus.folder SET deleted_at=statement_timestamp(),revision=0 WHERE id={0}", a.Folder.Id);
+        }
+
         if (mode == "opaqueMember")
+        {
             await Sql("UPDATE cerberus.folder SET envelope='bad'::bytea WHERE id={0}", b.Folder.Id);
+        }
+
         var input = Input(mode == "removedInactive" ? [] : mode == "opaqueMember" ? [b.Folder.PublicId] : [a.Folder.PublicId], [a.Record.PublicId]);
         var before = await Snapshot(s);
         await Success(s, a.Collection, input, before, await Set(s, a.Collection, input));
@@ -264,11 +321,20 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var old = JsonSerializer.Deserialize<EncryptedEnvelope>(a.Collection.Envelope, ProtectionFixture.Json)!;
         var input = Input();
         if (mode == "stale")
+        {
             input = input with { ExpectedRevision = 9 };
+        }
+
         if (mode is "epoch" or "nonce" or "salt")
+        {
             input = input with { Envelope = mode == "epoch" ? input.Envelope with { KeyEpoch = 2 } : mode == "nonce" ? input.Envelope with { Nonce = old.Nonce } : input.Envelope with { KeySalt = old.KeySalt } };
+        }
+
         if (mode == "storedEpoch")
+        {
             await Sql("UPDATE cerberus.collection SET key_epoch=2 WHERE id={0}", a.Collection.Id);
+        }
+
         if (mode is "bad" or "duplicate" or "unknown" or "case" or "number")
         {
             var text = Encoding.UTF8.GetString(a.Collection.Envelope);
@@ -300,27 +366,60 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
             var account = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var session = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (mode == "closing")
+            {
                 account.State = AccountState.ClosurePending;
+            }
+
             if (mode == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (mode == "revoked")
+            {
                 session.Revoked = true;
+            }
+
             if (mode == "expired")
+            {
                 session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (mode == "future")
+            {
                 session.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (mode == "policy")
+            {
                 session.PolicyRevision++;
+            }
+
             if (mode == "generation")
+            {
                 session.RevocationGeneration++;
+            }
+
             if (mode == "zeroPolicy")
+            {
                 session.PolicyRevision = 0;
+            }
+
             if (mode == "nullExpiry")
+            {
                 session.ExpiresAt = null;
+            }
+
             if (mode == "disabledExpiry")
+            {
                 account.RenewalEnabled = false;
+            }
+
             if (mode == "selection")
+            {
                 session.ProfileId = long.MaxValue;
+            }
+
             await db.SaveChangesAsync();
         }
         await Denied(s, a.Collection, Input() with { ExpectedRevision = 77 }, error);
@@ -397,23 +496,50 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection);
         var bad = await AssociationSetup.Grant(fixture, s, owner, r2, second, a.Collection);
         if (mode == "wrapper")
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", bad.Id);
+        }
+
         if (mode == "revision")
+        {
             await Sql("UPDATE cerberus.collection_grant SET revision=2 WHERE id={0}", bad.Id);
+        }
+
         if (mode == "access")
+        {
             await Sql("UPDATE cerberus.collection_grant SET access=99 WHERE id={0}", bad.Id);
+        }
+
         if (mode is "ownerPins" or "recipientPins")
+        {
             await Sql("UPDATE cerberus.vault_protection SET material='bad'::bytea WHERE account_id={0}", mode == "ownerPins" ? s.InternalId : r2.InternalId);
+        }
+
         if (mode is "missingOwner" or "missingRecipient")
+        {
             await Sql("DELETE FROM cerberus.vault_protection WHERE account_id={0}", mode == "missingOwner" ? s.InternalId : r2.InternalId);
+        }
+
         if (mode == "ownerRevision")
+        {
             await Sql("UPDATE cerberus.vault_protection SET revision=0 WHERE account_id={0}", s.InternalId);
+        }
+
         if (mode == "recipientEpoch")
+        {
             await Sql("UPDATE cerberus.vault_protection SET key_epoch=2 WHERE account_id={0}", r2.InternalId);
+        }
+
         if (mode == "recipientGeneration")
+        {
             await Sql("UPDATE cerberus.vault_protection SET recovery_generation=2 WHERE account_id={0}", r2.InternalId);
+        }
+
         if (mode == "identity")
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope={0} WHERE id={1}", Bytes(owner.WrapGrant(s.AccountId, a.Collection.PublicId, bad.PublicId, Guid.NewGuid(), second.Material.RecipientKey)), bad.Id);
+        }
+
         await Denied(s, a.Collection, Input([a.Folder.PublicId], [a.Record.PublicId]), "persistence_unavailable");
     }
 
@@ -432,9 +558,15 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var grant = await AssociationSetup.Grant(fixture, s, owner, r, client, mode == "unrelated" ? b.Collection : a.Collection);
         await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", grant.Id);
         if (mode == "revoked")
+        {
             await Sql("UPDATE cerberus.collection_grant SET state={0} WHERE id={1}", (int)CollectionGrantState.Revoked, grant.Id);
+        }
+
         if (mode == "terminal")
+        {
             await Terminal("grant", grant.PublicId);
+        }
+
         var input = Input([a.Folder.PublicId]);
         var before = await Snapshot(s);
         await Success(s, a.Collection, input, before, await Set(s, a.Collection, input));
@@ -454,7 +586,10 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var a = await AssociationSetup.Items(fixture, s);
         var grant = await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection, write ? CollectionGrantAccess.ReadWrite : CollectionGrantAccess.ReadOnly);
         if (malformed)
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", grant.Id);
+        }
+
         var before = await Snapshot(s);
         await Denied(r, a.Collection, Input() with { ExpectedRevision = 77 }, malformed ? "persistence_unavailable" : "vault_access_denied");
         Assert.Equal(before, await Snapshot(s));
@@ -647,9 +782,14 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         if (membership.Result.Error is null)
         { Assert.Equal(2, (await check.Collections.SingleAsync(x => x.Id == a.Collection.Id)).Revision); Assert.True(await check.CollectionFolders.AnyAsync(x => x.CollectionId == a.Collection.Id && x.FolderId == a.Folder.Id)); Assert.True(await check.CollectionRecords.AnyAsync(x => x.CollectionId == a.Collection.Id && x.RecordId == a.Record.Id)); }
         if (writer == "recordMove")
+        {
             Assert.Equal(membershipFirst ? null : destination.Id, (await check.Records.SingleAsync(x => x.Id == a.Record.Id)).FolderId);
+        }
+
         if (writer == "folderMove")
+        {
             Assert.Equal(membershipFirst ? null : destination.Id, (await check.Folders.SingleAsync(x => x.Id == a.Folder.Id)).ParentFolderId);
+        }
     }
 
     [FunctionalTheory]
@@ -740,7 +880,10 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
             write.Transaction = c.Transaction;
             write.CommandText = sql;
             foreach (var (name, value) in new (string, object)[] { ("owner", s.InternalId), ("target", a.Collection.Id), ("folder", b.Folder.Id), ("record", b.Record.Id), ("grant", newId), ("recipient", other.InternalId), ("wrapper", wrapper), ("existing", grant.Id), ("oldRecord", a.Record.Id), ("profile", p) })
+            {
                 write.Parameters.Add(new NpgsqlParameter(name, value));
+            }
+
             await write.ExecuteNonQueryAsync();
         });
         var before = await Snapshot(s);
@@ -822,10 +965,25 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         await using var explain = check.Database.GetDbConnection().CreateCommand();
         explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + capture.Sql;
         foreach (var parameter in capture.Parameters)
+        {
             explain.Parameters.Add(parameter.Clone());
+        }
+
         using var plan = JsonDocument.Parse((string)(await explain.ExecuteScalarAsync())!);
         static IEnumerable<JsonElement> Nodes(JsonElement n)
-        { yield return n; if (n.TryGetProperty("Plans", out var children)) foreach (var c in children.EnumerateArray()) foreach (var item in Nodes(c)) yield return item; }
+        {
+            yield return n;
+            if (n.TryGetProperty("Plans", out var children))
+            {
+                foreach (var c in children.EnumerateArray())
+                {
+                    foreach (var item in Nodes(c))
+                    {
+                        yield return item;
+                    }
+                }
+            }
+        }
         var target = Assert.Single(Nodes(plan.RootElement[0].GetProperty("Plan")), x => x.TryGetProperty("Subplan Name", out var name) && name.GetString() == "CTE target");
         Assert.Equal(1d, target.GetProperty("Actual Rows").GetDouble());
     }
@@ -876,7 +1034,10 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
             write.Transaction = c.Transaction;
             write.CommandText = sql;
             foreach (var (name, value) in new[] { ("target", a.Collection.Id), ("newFolder", b.Folder.Id), ("oldFolder", a.Folder.Id), ("grant", grant.Id) })
+            {
                 write.Parameters.Add(new NpgsqlParameter(name, value));
+            }
+
             await write.ExecuteNonQueryAsync();
         }, kind == "count");
         var input = Input([a.Folder.PublicId, b.Folder.PublicId], [b.Record.PublicId]);
@@ -1003,7 +1164,9 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         DbCommandInterceptor hook = after ? new AfterMutation("UPDATE cerberus.collection AS", async _ => await Past(deadline), false) : new Hook("UPDATE cerberus.collection AS", async _ => await Past(deadline));
         var result = await new CollectionMembershipStore(new ProfileSetup.Factory(fixture, hook)).SetAsync(new CollectionMembershipRequest(s.Actor, s.Verifier, a.Collection.PublicId, input), default);
         if (after)
+        {
             await Success(s, a.Collection, input, before, result);
+        }
         else
         { Assert.Equal("vault_access_denied", result.Error); Assert.Equal(before, await Snapshot(s)); }
     }
@@ -1069,7 +1232,10 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
         var s = await ProfileSetup.Create(fixture, owner);
         var a = await AssociationSetup.Items(fixture, s);
         if (kind != "target")
+        {
             await Members(s, a.Collection.Id, kind == "record" ? [] : [a.Folder.Id], kind == "folder" ? [] : [a.Record.Id]);
+        }
+
         var stage = kind == "target" ? "UPDATE cerberus.collection AS" : kind == "folder" ? "UPDATE cerberus.folder SET" : "UPDATE cerberus.record SET";
         var hook = new AfterMutation(stage, async c =>
         {
@@ -1160,24 +1326,37 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
             {
                 var id = row!["id"]!.GetValue<long>();
                 if (previousIds.Contains(id) == currentIds.Contains(id) || row["deleted_at"] is not null)
+                {
                     continue;
+                }
+
                 var prior = old[table]!.AsArray().Single(x => x!["id"]!.GetValue<long>() == id)!;
                 Assert.Equal(prior["revision"]!.GetValue<long>() + 1, row["revision"]!.GetValue<long>());
                 Assert.True(row["server_sequence"]!.GetValue<long>() > prior["server_sequence"]!.GetValue<long>());
                 Assert.NotEqual(prior["concurrency_stamp"]!.ToJsonString(), row["concurrency_stamp"]!.ToJsonString());
                 foreach (var name in new[] { "revision", "server_sequence", "concurrency_stamp" })
+                {
                     row[name] = prior[name]!.DeepClone();
+                }
             }
             foreach (var link in previousLinks)
+            {
                 old[links]!.AsArray().Remove(link);
+            }
+
             foreach (var link in currentLinks)
+            {
                 now[links]!.AsArray().Remove(link);
+            }
         }
         var oldTarget = old["collections"]!.AsArray().Single(x => x!["id"]!.GetValue<long>() == target.Id)!;
         var newTarget = now["collections"]!.AsArray().Single(x => x!["id"]!.GetValue<long>() == target.Id)!;
         Assert.NotEqual(oldTarget["concurrency_stamp"]!.ToJsonString(), newTarget["concurrency_stamp"]!.ToJsonString());
         foreach (var name in new[] { "envelope", "edited_at", "revision", "server_sequence", "concurrency_stamp" })
+        {
             newTarget[name] = oldTarget[name]!.DeepClone();
+        }
+
         Assert.Equal(old.ToJsonString(), now.ToJsonString());
     }
 
@@ -1185,15 +1364,21 @@ public class CollectionMembershipStoreTests(PostgresFixture fixture) : IClassFix
     {
         public bool Triggered { get; private set; }
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default)
-        { if (!Triggered && r > 0 && c.CommandText.Contains(text)) { Triggered = true; await action(c); if (wrongCount) return 0; } return r; }
+        { if (!Triggered && r > 0 && c.CommandText.Contains(text)) { Triggered = true; await action(c); if (wrongCount) { return 0; } } return r; }
     }
     private sealed class ReaderSignal(string text, TaskCompletionSource reached) : DbCommandInterceptor
     {
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains(text)) reached.TrySetResult(); return ValueTask.FromResult(r); }
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains(text)) { reached.TrySetResult(); } return ValueTask.FromResult(r); }
     }
     private sealed class Signal(string table, TaskCompletionSource reached) : DbCommandInterceptor
     {
-        private void Check(DbCommand c) { if (c.CommandText.Contains("FROM cerberus." + table + " ") && c.CommandText.Contains("FOR ")) reached.TrySetResult(); }
+        private void Check(DbCommand c)
+        {
+            if (c.CommandText.Contains("FROM cerberus." + table + " ") && c.CommandText.Contains("FOR "))
+            {
+                reached.TrySetResult();
+            }
+        }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Check(c); return ValueTask.FromResult(r); }
     }

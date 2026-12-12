@@ -105,9 +105,15 @@ public class UpdateCollectionHandlerTests
             : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19)
             : DateTimeOffset.UnixEpoch.AddTicks(19);
         if (kind == "laterEpoch")
+        {
             command.Envelope = command.Envelope with { KeyEpoch = 7 };
+        }
+
         if (kind == "maximumRevision")
+        {
             command.ExpectedRevision = 9007199254740990;
+        }
+
         using var cancellation = new CancellationTokenSource();
         CollectionUpdateRequest? received = null;
         CancellationToken token = default;
@@ -212,7 +218,10 @@ public class UpdateCollectionHandlerTests
     {
         var command = Command();
         if (kind == "exhaustedRevision")
+        {
             command.ExpectedRevision = 9007199254740991;
+        }
+
         CollectionCreateDetails? details = new(_target, 2, 7, Normalize(command.EditedAt));
         details = kind switch
         {

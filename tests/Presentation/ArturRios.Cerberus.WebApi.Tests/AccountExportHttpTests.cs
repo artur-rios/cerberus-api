@@ -172,28 +172,60 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var before = await ExportSnapshot(s);
         using var request = ExportRequest(s, kind == "revision" ? "{\"expectedRevision\":2}" : "{\"expectedRevision\":1}");
         if (kind == "query")
+        {
             request.RequestUri = new Uri(ExportPath + "?ownerId=forged", UriKind.Relative);
+        }
+
         if (kind == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation(AccessHeader, s.Handle);
+        }
+
         if (kind is "noAccess" or "badHandle" or "emptyHandle")
-        { request.Headers.Remove(AccessHeader); if (kind != "noAccess") request.Headers.TryAddWithoutValidation(AccessHeader, kind == "badHandle" ? "invalid" : " "); }
+        {
+            request.Headers.Remove(AccessHeader);
+            if (kind != "noAccess")
+            {
+                request.Headers.TryAddWithoutValidation(AccessHeader, kind == "badHandle" ? "invalid" : " ");
+            }
+        }
         if (kind == "noToken")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "badToken")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        }
+
         if (kind == "scope")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (kind is "emptyBody" or "oversized" or "bom" or "utf8")
         { request.Content = new ByteArrayContent(kind switch { "emptyBody" => [], "oversized" => Encoding.UTF8.GetBytes(new string(' ', 65537)), "bom" => [239, 187, 191, .. Encoding.UTF8.GetBytes("{\"expectedRevision\":1}")], _ => [0xc3, 0x28] }); request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); }
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind is "noMedia" or "text" or "parameter" or "charset" or "duplicateCharset")
-        { request.Content!.Headers.Remove("Content-Type"); if (kind != "noMedia") request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch { "text" => "text/plain", "parameter" => "application/json; boundary=forged", "charset" => "application/json; charset=utf-16", _ => "application/json; charset=utf-8; charset=utf-8" }); }
+        {
+            request.Content!.Headers.Remove("Content-Type");
+            if (kind != "noMedia")
+            {
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch { "text" => "text/plain", "parameter" => "application/json; boundary=forged", "charset" => "application/json; charset=utf-16", _ => "application/json; charset=utf-8; charset=utf-8" });
+            }
+        }
         using var response = await Gateway.Client.SendAsync(request);
         await ExportFailure(response, status);
         Assert.Equal(before, await ExportSnapshot(s));
         if (status != 413)
+        {
             await SaveExportBody("error-" + status, await response.Content.ReadAsStringAsync());
+        }
     }
 
     [FunctionalTheory]
@@ -209,9 +241,15 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         using var request = ExportRequest(s);
         var claims = new List<Claim> { new("id", s.Actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (kind != "missing")
+        {
             claims.Add(new Claim("iat", kind == "malformed" ? "invalid" : (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (kind == "old" ? -120 : kind == "future" ? 120 : 0)).ToString(System.Globalization.CultureInfo.InvariantCulture), kind == "malformed" ? ClaimValueTypes.String : ClaimValueTypes.Integer64));
+        }
+
         if (kind == "duplicate")
+        {
             claims.Add(new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        }
+
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SignedExportToken(claims));
         using var response = await Gateway.Client.SendAsync(request);
         await ExportFailure(response, status);
@@ -257,9 +295,15 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var record = new VaultRecord { AccountId = owner.Id, PublicId = recordId, Envelope = recordBytes, EditedAt = edited };
         db.Records.Add(record);
         for (var i = 0; i < extraRecords; i++)
+        {
             db.Records.Add(new VaultRecord { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [21, 23, 29], EditedAt = edited });
+        }
+
         if (state == "terminal")
+        {
             db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = accountId, DeletedAt = edited });
+        }
+
         await db.SaveChangesAsync();
         long foreignId = 0;
         var foreignProfile = Guid.Empty;
@@ -302,7 +346,10 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
             await db.SaveChangesAsync();
         }
         if (state == "missing")
+        {
             await db.Accounts.Where(x => x.Id == owner.Id).ExecuteDeleteAsync();
+        }
+
         return new ExportState(actor, accountId, owner.Id, handle, verifier, recordId, recordBytes, root, foreignId, foreignProfile, canary);
     }
     private static HttpRequestMessage ExportRequest(ExportState s, string body = "{\"expectedRevision\":1}")
@@ -327,7 +374,7 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         }, s_exportJson);
     }
     private static async Task ExportFailure(HttpResponseMessage response, int status, string? error = null)
-    { Assert.Equal(status, (int)response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); Assert.False(response.Headers.Contains("ETag")); if (status == 413) return; var raw = await response.Content.ReadAsStringAsync(); using var doc = JsonDocument.Parse(raw); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); Assert.False(doc.RootElement.TryGetProperty("data", out _)); Assert.False(doc.RootElement.TryGetProperty("entries", out _)); if (error is not null) Assert.Contains(error, doc.RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString())); Assert.DoesNotContain("fixture-password", raw); }
+    { Assert.Equal(status, (int)response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); Assert.False(response.Headers.Contains("ETag")); if (status == 413) { return; } var raw = await response.Content.ReadAsStringAsync(); using var doc = JsonDocument.Parse(raw); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); Assert.False(doc.RootElement.TryGetProperty("data", out _)); Assert.False(doc.RootElement.TryGetProperty("entries", out _)); if (error is not null) { Assert.Contains(error, doc.RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString())); } Assert.DoesNotContain("fixture-password", raw); }
     private static string SignedExportToken(IEnumerable<Claim> claims, string audience = "fixture-audience") => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", audience, claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
     private static byte[] EncryptContent(byte[] root, Guid owner, Guid resource)
     {
@@ -335,7 +382,10 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var encodedSalt = ProtocolBinary.Encode(salt);
         var key = ContentKey(root, owner, resource, 1, salt);
         using (var aead = new AesGcm(key, 16))
+        {
             aead.Encrypt(nonce, plain, cipher, tag, ContentAad(owner, resource, 1, encodedSalt));
+        }
+
         CryptographicOperations.ZeroMemory(key);
         return JsonSerializer.SerializeToUtf8Bytes(new EncryptedEnvelope("cerberus-content-v1", 1, encodedSalt, ProtocolBinary.Encode(nonce), ProtocolBinary.Encode(cipher), ProtocolBinary.Encode(tag)), s_exportJson);
     }

@@ -63,26 +63,49 @@ public partial class AccountClosureCancellationHttpTests
         await using (var db = fixture.Context())
         {
             if (kind == "missing")
+            {
                 await db.Accounts.Where(x => x.Id == s.Account.Id).ExecuteDeleteAsync();
+            }
+
             if (kind == "expired")
+            {
                 await ExpireHttp(db, s.Account);
+            }
         }
         if (kind == "active")
         { using var first = CancelRequest(s.Actor, "{\"expectedRevision\":2}"); using var success = await Gateway.Client.SendAsync(first); Assert.Equal(HttpStatusCode.OK, success.StatusCode); }
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Email] = fixture.Users[s.Email] with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" };
+        }
+
         var before = await Snapshot(s.Account);
         using var request = CancelRequest(s.Actor, kind == "revision" ? "{\"expectedRevision\":1}" : "{\"expectedRevision\":2}");
         if (kind == "query")
+        {
             request.RequestUri = new Uri("/api/accounts/me/closure/cancel?expectedRevision=2", UriKind.Relative);
+        }
+
         if (kind == "duplicateHeader")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", ["one", "two"]);
+        }
+
         if (kind == "noToken")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "badToken")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
+        }
+
         if (kind == "scope")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (kind is "empty" or "oversized" or "bom" or "utf8")
         {
             request.Content = new ByteArrayContent(kind switch
@@ -95,11 +118,15 @@ public partial class AccountClosureCancellationHttpTests
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind is "noMedia" or "text" or "parameter" or "charset" or "duplicateCharset")
         {
             request.Content!.Headers.Remove("Content-Type");
             if (kind != "noMedia")
+            {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch
                 {
                     "text" => "text/plain",
@@ -107,6 +134,7 @@ public partial class AccountClosureCancellationHttpTests
                     "charset" => "application/json; charset=utf-16",
                     _ => "application/json; charset=utf-8; charset=utf-8"
                 });
+            }
         }
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, (int)response.StatusCode);
@@ -128,7 +156,10 @@ public partial class AccountClosureCancellationHttpTests
         if (kind == "expired")
         { await using var db = fixture.Context(); await ExpireHttp(db, s.Account); }
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Email] = fixture.Users[s.Email] with { Deleted = kind == "deleted", IdentityUnavailable = kind == "unavailable" };
+        }
+
         var before = await Snapshot(s.Account);
         using var response = await Send("/api/auth/closure/login", JsonSerializer.Serialize(new { email = s.Email, password = kind == "password" ? "wrong" : "fixture-password" }));
         Assert.Equal(status, (int)response.StatusCode);
@@ -166,7 +197,10 @@ public partial class AccountClosureCancellationHttpTests
         await db.SaveChangesAsync();
         Authorize(RegistrationApiFixture.Token(actor));
         using (var close = await Send("/api/accounts/me/closure", "{\"expectedRevision\":1}"))
+        {
             Assert.Equal(HttpStatusCode.OK, close.StatusCode);
+        }
+
         Gateway.Client.DefaultRequestHeaders.Authorization = null;
         return (actor, email, account);
     }

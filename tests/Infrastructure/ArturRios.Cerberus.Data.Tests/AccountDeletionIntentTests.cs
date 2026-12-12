@@ -64,7 +64,10 @@ public partial class AccountDeletionStoreTests
             var db = (AppDbContext)eventData.Context!;
             var key = "account-erase/" + w.Owner.AccountId;
             if (Reached || !await db.RetentionWorkItems.AsNoTracking().AnyAsync(x => x.OperationKey == key, ct))
+            {
                 return result;
+            }
+
             Reached = true;
             switch (kind)
             {

@@ -30,9 +30,15 @@ public partial class TrashRestoreHttpTests
         };
         var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : kind + "s");
         using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))
+        {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
         using (var trashed = await Send(s, route + "/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 })))
+        {
             await Success(trashed);
+        }
+
         using var response = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = 1 }));
         var data = await Success(response);
         CheckEmptyResult(data, s.AccountId, 1, kind);
@@ -41,11 +47,19 @@ public partial class TrashRestoreHttpTests
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == kind && x.ResourceId == id));
         Assert.False(await db.TrashOperations.AnyAsync(x => x.AccountId == s.Id));
         using (var read = await Send(s, route + "/" + id))
+        {
             await Failure(read, 404, "not_found");
+        }
+
         using (var retry = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = 1 })))
+        {
             CheckEmptyResult(await Success(retry), s.AccountId, 0, null);
+        }
+
         if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC52_JSON") == "1")
+        {
             await File.WriteAllTextAsync("/tmp/cerberus-uc52-http-" + kind + ".json", data.GetRawText());
+        }
     }
     [FunctionalTheory]
     [InlineData("{}")]
@@ -85,19 +99,43 @@ public partial class TrashRestoreHttpTests
         var before = await Snapshot(s);
         using var request = Request(s, "/api/trash" + (kind == "query" ? "?ownerId=x" : ""), HttpMethod.Delete, kind is "oversized" or "noBearerOversized" ? new byte[65537] : Bytes(new { expectedRevision = 1 }));
         if (kind is "missingAccess" or "badAccess")
-        { request.Headers.Remove("X-Cerberus-Vault-Access"); if (kind == "badAccess") request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", "bad"); }
+        {
+            request.Headers.Remove("X-Cerberus-Vault-Access");
+            if (kind == "badAccess")
+            {
+                request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", "bad");
+            }
+        }
         if (kind == "duplicateAccess")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "authority")
+        {
             request.Headers.Add("X-Cerberus-Owner", Guid.NewGuid().ToString());
+        }
+
         if (kind == "media")
+        {
             request.Content!.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        }
+
         if (kind is "noBearer" or "noBearerOversized")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "wrongScope")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -116,11 +154,20 @@ public partial class TrashRestoreHttpTests
         await CreateTrashRecord(s, []);
         await using var db = fixture.Context();
         if (kind == "revoked")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == Hash(s.Access)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "expiredSession")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == Hash(s.Access)).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+
         if (kind == "missingAccount")
+        {
             await db.Accounts.Where(x => x.Id == s.Id).ExecuteUpdateAsync(x => x.SetProperty(a => a.HeimdallPublicId, Guid.NewGuid()));
+        }
+
         var before = await Snapshot(s);
         using var response = await Send(s, "/api/trash", HttpMethod.Delete, Bytes(new { expectedRevision = kind == "stale" ? 99 : 1 }));
         await Failure(response, status, error);
@@ -134,7 +181,10 @@ public partial class TrashRestoreHttpTests
         var s = await Setup(keys);
         var id = Guid.NewGuid();
         using (var created = await Send(s, "/api/profiles", HttpMethod.Post, Bytes(new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], []))))
+        {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
         await CreateTrashRecord(s, [id]);
         await using var db = fixture.Context();
         var p = await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == id);

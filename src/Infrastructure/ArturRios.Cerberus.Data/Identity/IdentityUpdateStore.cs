@@ -46,8 +46,11 @@ public sealed class IdentityUpdateStore(IDbContextFactory<AppDbContext> factory)
                   ) THEN 403 ELSE 200 END AS "Value"
                 """).SingleAsync(cancellationToken);
             if (decision != 200)
+            {
                 return new IdentityUpdateResult(Error: decision switch
                 { 404 => "not_found", 403 => "vault_access_denied", _ => "persistence_unavailable" });
+            }
+
             var result = await update(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return result;

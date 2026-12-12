@@ -73,7 +73,10 @@ public class ListProfilesHandlerTests
         { var b = Convert.FromBase64String(cursor.Replace('-', '+').Replace('_', '/') + new string('=', (4 - cursor.Length % 4) % 4)); b[^1] ^= 1; cursor = ProtocolBinary.Encode(b); }
         var options = Options();
         if (kind == "key")
+        {
             options.RegistrationFingerprintKey = new string('z', 40);
+        }
+
         var store = new Mock<IProfileListStore>(MockBehavior.Strict);
         var r = await new ListProfilesHandler(store.Object, options, new ProfileListCursor(options)).HandleAsync(new ListProfilesQuery(kind == "actor" ? Guid.NewGuid() : s_actor, kind == "access" ? ProtocolBinary.Encode([.. new byte[32].Select(_ => (byte)1)]) : Access, kind == "size" ? 2 : 1, cursor));
         Assert.Contains("validation_failed", r.Errors);

@@ -130,7 +130,10 @@ public class ProfileRotationTests(PostgresFixture fixture) : IClassFixture<Postg
         Assert.Equal("persistence_unavailable", (await store.ChangeAsync(request, default)).Error);
         Assert.Equal(before, JsonSerializer.Serialize(await Snapshot(s)));
         await using (var db = fixture.CreateContext())
+        {
             Assert.False((await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == request.ChallengeId)).Consumed);
+        }
+
         Assert.Null((await new VaultProtectionChangeStore(fixture).ChangeAsync(request, default)).Error);
     }
     [FunctionalTheory]
@@ -178,6 +181,6 @@ public class ProfileRotationTests(PostgresFixture fixture) : IClassFixture<Postg
     private sealed class FailProtection : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("UPDATE cerberus.vault_protection")) throw new TimeoutException("synthetic final protection failure"); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("UPDATE cerberus.vault_protection")) { throw new TimeoutException("synthetic final protection failure"); } return ValueTask.FromResult(result); }
     }
 }

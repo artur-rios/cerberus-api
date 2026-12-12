@@ -19,7 +19,7 @@ public partial class AccountClosureCancellationStoreTests
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var count = 0;
-        var hook = new CancelBefore(c => Root(c), async _ => { if (Interlocked.Increment(ref count) == 2) ready.TrySetResult(); await release.Task.WaitAsync(ct.Token); });
+        var hook = new CancelBefore(c => Root(c), async _ => { if (Interlocked.Increment(ref count) == 2) { ready.TrySetResult(); } await release.Task.WaitAsync(ct.Token); });
         var store = new AccountClosureCancellationStore(new ProfileSetup.Factory(fixture, hook));
         var a = store.CancelAsync(Request(s), ct.Token);
         var b = store.CancelAsync(Request(s), ct.Token);
@@ -54,9 +54,14 @@ public partial class AccountClosureCancellationStoreTests
         }
         await using var tx = await held.Database.BeginTransactionAsync();
         if (table == "root")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.retention_work_item WHERE operation_key={"account-purge/" + s.AccountId} FOR UPDATE");
+        }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var hook = new CancelBefore(c => table == "root" ? Root(c) : c.CommandText.Contains("FROM cerberus.retention_work_item") && c.CommandText.Contains("FOR UPDATE"), _ => { ready.TrySetResult(); return Task.CompletedTask; });
@@ -65,12 +70,28 @@ public partial class AccountClosureCancellationStoreTests
         { var fresh = RealTime.StaleSoon(60); request = request with { AuthenticationIssuedAt = fresh.IssuedAt }; bound = fresh.StaleAt; }
         var pending = new AccountClosureCancellationStore(new ProfileSetup.Factory(fixture, hook)).CancelAsync(request, ct.Token);
         try
-        { await ready.Task.WaitAsync(ct.Token); Assert.False(pending.IsCompleted); if (change == "cancel") ct.Cancel(); else await RealTime.Past(bound, ct.Token); }
+        {
+            await ready.Task.WaitAsync(ct.Token);
+            Assert.False(pending.IsCompleted);
+            if (change == "cancel")
+            {
+                ct.Cancel();
+            }
+            else
+            {
+                await RealTime.Past(bound, ct.Token);
+            }
+        }
         finally { await tx.CommitAsync(); }
         if (change == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
         else
+        {
             Assert.Equal(change == "deadline" ? "closure_expired" : "fresh_authentication_required", (await pending).Error);
+        }
+
         await using var db = fixture.CreateContext();
         Assert.Equal(AccountState.ClosurePending, await db.Accounts.Where(x => x.Id == s.InternalId).Select(x => x.State).SingleAsync());
         Assert.Null(await db.RetentionWorkItems.Where(x => x.OperationKey == "account-purge/" + s.AccountId).Select(x => x.CompletedAt).SingleAsync());
@@ -94,7 +115,13 @@ public partial class AccountClosureCancellationStoreTests
     private static bool Root(DbCommand c) => c.CommandText.Contains("FROM cerberus.account") && c.CommandText.Contains("FOR UPDATE");
     private sealed class CancelBefore(Func<DbCommand, bool> match, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
-        private async Task Check(DbCommand c) { if (match(c)) await action(c); }
+        private async Task Check(DbCommand c)
+        {
+            if (match(c))
+            {
+                await action(c);
+            }
+        }
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { await Check(c); return r; }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { await Check(c); return r; }
     }

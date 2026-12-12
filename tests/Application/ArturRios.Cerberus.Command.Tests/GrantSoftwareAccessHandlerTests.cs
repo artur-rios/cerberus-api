@@ -28,11 +28,19 @@ public class GrantSoftwareAccessHandlerTests
     public static IEnumerable<object[]> RequiredMembers()
     {
         foreach (var member in new[] { "grantId", "softwareIdentityId", "expectedRevision", "recipientKey", "targets" })
+        {
             yield return ["body", member];
+        }
+
         foreach (var member in new[] { "crv", "kty", "x", "y" })
+        {
             yield return ["key", member];
+        }
+
         foreach (var member in new[] { "kind", "id", "keyEnvelope" })
+        {
             yield return ["target", member];
+        }
     }
 
     [UnitTheory]
@@ -46,9 +54,15 @@ public class GrantSoftwareAccessHandlerTests
             var value = node[member]?.DeepClone();
             node.Remove(member);
             if (mutation == "case")
+            {
                 node[char.ToUpperInvariant(member[0]) + member[1..]] = value;
+            }
+
             if (mutation == "duplicate")
+            {
                 node[member] = value;
+            }
+
             var json = body.ToJsonString();
             if (mutation == "duplicate")
             {
@@ -303,7 +317,10 @@ public class GrantSoftwareAccessHandlerTests
     {
         var command = Command();
         if (mutation is "actor" or "missingAccess" or "input")
+        {
             command.Targets = null!;
+        }
+
         command.SetContext(mutation == "actor" ? Guid.Empty : s_actor, mutation switch
         {
             "actor" or "missingAccess" => null,
@@ -461,8 +478,10 @@ public class GrantSoftwareAccessHandlerTests
             command.SetContext(Guid.Empty, null);
         }
         else if (origin == "heimdall")
+        {
             heimdall.Setup(x => x.VerifyApplicationAsync(s_identity, cancellation.Token))
                 .ThrowsAsync(new OperationCanceledException(cancellation.Token));
+        }
         else
         {
             heimdall.Setup(x => x.VerifyApplicationAsync(s_identity, cancellation.Token)).ReturnsAsync(HeimdallApplicationStatus.Active);

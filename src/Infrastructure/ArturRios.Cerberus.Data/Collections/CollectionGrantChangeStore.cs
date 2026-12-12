@@ -21,11 +21,20 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionGrantChangeDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
+        {
             return new VaultResult<CollectionGrantChangeDetails>(Error: "vault_access_required");
+        }
+
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid(request.GrantId) != true)
+        {
             return new VaultResult<CollectionGrantChangeDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -34,7 +43,10 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
             var initial = await SnapshotAsync(db, request, ct);
             var error = OwnerError(initial);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+            }
+
             var accounts = new[] { initial.OwnerPublicId, initial.RecipientPublicId!.Value };
             // Strong, canonical pair locking also serializes recipient session issuance,
             // lifecycle and protection writers without a reciprocal owner-first cycle.
@@ -42,16 +54,28 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
             var locked = await SnapshotAsync(db, request, ct);
             error = OwnerError(locked);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+            }
+
             if (locked.OwnerId != initial.OwnerId || locked.RecipientId != initial.RecipientId || locked.Selection != initial.Selection)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "revision_conflict");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={locked.OwnerId} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var captured = await SnapshotAsync(db, request, ct);
             error = OwnerError(captured);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+            }
+
             if (captured.Stable != locked.Stable || captured.Grants != locked.Grants || captured.RecipientGeneration != locked.RecipientGeneration)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "revision_conflict");
+            }
+
             var item = JsonSerializer.Deserialize<Item>(captured.Item!, s_json)!;
             var grant = JsonSerializer.Deserialize<GrantRow[]>(captured.Rows, s_json)!.Single();
             async Task<string?> Recheck()
@@ -65,16 +89,23 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={captured.OwnerId} AND id={profile} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
+                {
                     return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+                }
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={captured.OwnerId} AND id={item.Id} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id={grant.Id} AND collection_id={item.Id} AND public_id={request.GrantId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+            }
 
             var protections = await db.VaultProtections.AsNoTracking().Where(x => x.AccountId == captured.OwnerId || x.AccountId == captured.RecipientId).ToArrayAsync(ct);
             if (!CollectionGrantBinding.TryReadPins(protections.SingleOrDefault(x => x.AccountId == captured.OwnerId), out var ownerPins)
@@ -84,16 +115,24 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
                 || !CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = grant.PublicId, Revision = grant.Revision, RecipientKeyEnvelope = Convert.FromHexString(grant.Envelope) },
                     new VaultCollection { PublicId = item.PublicId, KeyEpoch = item.KeyEpoch, Envelope = Convert.FromHexString(item.Envelope) },
                     captured.OwnerPublicId, captured.RecipientIdentity!.Value, ownerPins!, recipientPins!))
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "persistence_unavailable");
+            }
+
             var input = request.Input;
             var access = input.Access == "read-only" ? CollectionGrantAccess.ReadOnly : CollectionGrantAccess.ReadWrite;
             if (grant.Revision != input.ExpectedRevision || grant.Revision == ProtocolBinary.MaxInteger
                 || grant.Access == (int)access || captured.RecipientGeneration == ProtocolBinary.MaxInteger)
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "revision_conflict");
+            }
+
             var revision = input.ExpectedRevision + 1;
             if (!input.KeyEnvelope.Verify(captured.OwnerPublicId, "collection", request.CollectionId, item.KeyEpoch,
                 request.GrantId, revision, captured.RecipientIdentity.Value, recipientPins!.RecipientKey, ownerPins!.AuthorKey))
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "validation_failed");
+            }
 
             var bytes = JsonSerializer.SerializeToUtf8Bytes(input.KeyEnvelope, s_json);
             var stamp = Guid.NewGuid();
@@ -126,11 +165,17 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
                 // A suppressed account update after our successful grant CAS is a
                 // persistence fault, not an optimistic conflict. Disposal rolls it back.
                 if (await db.CollectionGrants.AsNoTracking().AnyAsync(x => x.Id == grant.Id && x.ConcurrencyStamp == stamp, ct))
+                {
                     return new VaultResult<CollectionGrantChangeDetails>(Error: "persistence_unavailable");
+                }
+
                 var current = await SnapshotAsync(db, request, ct);
                 error = OwnerError(current);
                 if (error is not null)
+                {
                     return new VaultResult<CollectionGrantChangeDetails>(Error: error);
+                }
+
                 return new VaultResult<CollectionGrantChangeDetails>(Error: current.Stable == captured.Stable && current.Grants == captured.Grants
                                                                                                               && current.RecipientGeneration == captured.RecipientGeneration ? "persistence_unavailable" : "revision_conflict");
             }
@@ -141,12 +186,18 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
             if (post.Stable != captured.Stable || post.RecipientGeneration != captured.RecipientGeneration + 1
                 || post.CorruptAncestry || post.Item is null || !CollectionMembershipInput.ValidIds(post.RecordIds)
                 || !CollectionMembershipInput.ValidIds(post.FolderIds))
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "persistence_unavailable");
+            }
+
             var saved = await db.CollectionGrants.AsNoTracking().SingleOrDefaultAsync(x => x.PublicId == request.GrantId, ct);
             if (saved is null || saved.Id != grant.Id || saved.CollectionId != item.Id || saved.RecipientAccountId != captured.RecipientId
                 || saved.State != CollectionGrantState.Active || saved.Access != access || saved.Revision != revision
                 || saved.ConcurrencyStamp != stamp || !saved.RecipientKeyEnvelope.AsSpan().SequenceEqual(bytes))
+            {
                 return new VaultResult<CollectionGrantChangeDetails>(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
             return new VaultResult<CollectionGrantChangeDetails>(new CollectionGrantChangeDetails(request.CollectionId, request.GrantId, revision, input.Access, [.. post.RecordIds.Order()], [.. post.FolderIds.Order()]));
         }
@@ -166,13 +217,25 @@ public sealed class CollectionGrantChangeStore(IDbContextFactory<AppDbContext> f
     private static string? AuthorityError(Snapshot s)
     {
         if (!s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.Allowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.Item is null)
+        {
             return "not_found";
+        }
+
         if (!s.ForeignTarget)
+        {
             return null;
+        }
+
         var item = JsonSerializer.Deserialize<Item>(s.Item, s_json)!;
         var g = s.Native is null ? null : JsonSerializer.Deserialize<Native>(s.Native, s_json);
         return g is not null && !s.CorruptAccounts && g.Access is (int)CollectionGrantAccess.ReadOnly or (int)CollectionGrantAccess.ReadWrite

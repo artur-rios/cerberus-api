@@ -29,7 +29,9 @@ public class ApplicationAuthenticationOptionsTests
         Assert.True(r.Failed);
         Assert.Contains("Invalid or missing CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS.", r.Failures!);
         if (secret.Length > 0)
+        {
             Assert.DoesNotContain(secret, string.Join(';', r.Failures!), StringComparison.Ordinal);
+        }
     }
     [UnitFact]
     public void GivenRegistrationFingerprintKeyReusesPreviousSigningKey_WhenValidating_ThenRejectCrossPurposeReuse()
@@ -47,7 +49,10 @@ public class ApplicationAuthenticationOptionsTests
     {
         var o = ApplicationAuthFixture.Options();
         if (!previous)
+        {
             o.AuthValidationSecretPrevious = null;
+        }
+
         Assert.True(new CerberusOptionsValidator().Validate(null, o).Succeeded);
     }
 }

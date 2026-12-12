@@ -67,11 +67,18 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
         var identityCalls = fixture.IdentityCalls;
         var node = JsonSerializer.SerializeToNode(command, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
         if (invalid == "badEnvelope")
+        {
             node["details"]!["nonce"] = "bad";
+        }
         else if (invalid == "missingGuid")
+        {
             node["accountId"] = Guid.Empty.ToString();
+        }
         else
+        {
             node[invalid] = "untrusted";
+        }
+
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", node);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.False(fixture.Users.ContainsKey(command.Identity.Email));
@@ -171,7 +178,13 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
             await using var context = fixture.Context();
             Assert.Equal(1, await context.Accounts.CountAsync(x => x.PublicId == command.AccountId));
         }
-        finally { foreach (var response in responses) response.Dispose(); }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
     }
 
     private static RegisterAccountCommand Request(string prefix = "owner") => new()

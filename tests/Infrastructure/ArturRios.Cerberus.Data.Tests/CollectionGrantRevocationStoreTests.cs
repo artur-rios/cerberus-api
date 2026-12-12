@@ -94,31 +94,67 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     {
         using var s = await Setup();
         if (state == "missing")
+        {
             s.PathGrant = Guid.NewGuid();
+        }
+
         if (state == "revoked")
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", s.Grant.Id);
+        }
+
         if (state == "terminal")
+        {
             await Terminal("grant", s.Grant.PublicId);
+        }
+
         if (state == "crossCollection")
         { var other = await AssociationSetup.Items(fixture, s.Owner); s.PathCollection = other.Collection.PublicId; }
         if (state.EndsWith("Closing"))
+        {
             await Sql("UPDATE cerberus.account SET state={0} WHERE id={1}", (int)AccountState.ClosurePending, state.StartsWith("owner") ? s.Owner.InternalId : s.Recipient.InternalId);
+        }
+
         if (state is "ownerTerminal" or "recipientTerminal")
+        {
             await Terminal("account", state.StartsWith("owner") ? s.Owner.AccountId : s.Recipient.AccountId);
+        }
+
         if (state == "recipientUnprotected")
+        {
             await Sql("DELETE FROM cerberus.vault_protection WHERE account_id={0}", s.Recipient.InternalId);
+        }
+
         if (state == "collectionTrash")
+        {
             await Sql("UPDATE cerberus.collection SET deleted_at=statement_timestamp() WHERE id={0}", s.Items.Collection.Id);
+        }
+
         if (state == "collectionTerminal")
+        {
             await Terminal("collection", s.Items.Collection.PublicId);
+        }
+
         if (state.StartsWith("session"))
+        {
             await Sql("UPDATE cerberus.vault_access_session SET " + (state switch { "sessionRevoked" => "revoked=true", "sessionExpired" => "expires_at=statement_timestamp()", "sessionFuture" => "issued_at=statement_timestamp()+interval '1 hour'", "sessionPolicy" => "policy_revision=2", _ => "revocation_generation=2" }) + " WHERE handle_verifier={0}", s.Owner.Verifier);
+        }
+
         if (state == "stale")
+        {
             s.Expected = 2;
+        }
+
         if (state == "exhausted")
+        {
             await Rebind(s, ProtocolBinary.MaxInteger);
+        }
+
         if (state == "generationExhausted")
+        {
             await Sql("UPDATE cerberus.account SET revocation_generation={0} WHERE id={1}", ProtocolBinary.MaxInteger, s.Recipient.InternalId);
+        }
+
         await Outcome(s, error);
     }
 
@@ -134,14 +170,26 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     {
         using var s = await Setup(state == "write");
         if (state is "corrupt" or "hidden")
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", s.Grant.Id);
+        }
+
         if (state is "hidden" or "revoked")
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", s.Grant.Id);
+        }
+
         if (state == "terminal")
+        {
             await Terminal("grant", s.Grant.PublicId);
+        }
+
         var actor = s.Recipient;
         if (state == "unselected")
+        {
             actor = actor with { Verifier = await Selected(actor, await AssociationSetup.Profile(fixture, actor, s.RecipientKey)) };
+        }
+
         var capture = new Capture();
         var before = await All(s);
         var result = await Store(new ProfileSetup.Factory(fixture, capture)).RevokeAsync(new CollectionGrantRevocationRequest(actor.Actor, actor.Verifier, s.PathCollection, Guid.NewGuid(), s.Input), default);
@@ -168,7 +216,10 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         var hook = new After(Write, async c =>
         {
             if (stage == "failure")
+            {
                 throw new TimeoutException("controlled post-write failure");
+            }
+
             if (stage == "cancel")
             { ct.Cancel(); ct.Token.ThrowIfCancellationRequested(); }
             await Execute(c, stage switch
@@ -182,9 +233,14 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
             }, new NpgsqlParameter("grant", s.Grant.Id), new NpgsqlParameter("recipient", s.Recipient.InternalId), new NpgsqlParameter("collection", s.Items.Collection.Id));
         });
         if (stage == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Revoke(s, factory: new ProfileSetup.Factory(fixture, hook), ct: ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await Revoke(s, factory: new ProfileSetup.Factory(fixture, hook))).Error);
+        }
+
         Assert.Equal(before, await All(s));
         Assert.Null((await Revoke(s)).Error);
     }
@@ -357,7 +413,10 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         var id = owner ? s.Owner.InternalId : s.Recipient.InternalId;
         await Sql("UPDATE cerberus.account SET " + column + "={0} WHERE id={1}", value, id);
         if (owner && column != "revision")
+        {
             await Sql("UPDATE cerberus.vault_access_session SET " + column + "={0} WHERE account_id={1}", value, id);
+        }
+
         await Outcome(s, "persistence_unavailable");
     }
 
@@ -374,11 +433,18 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     {
         using var s = await Setup();
         if (state is "bad" or "empty")
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope={0} WHERE id={1}", state == "bad" ? [255, 0, 1] : Array.Empty<byte>(), s.Grant.Id);
+        }
         else if (state.StartsWith("grant"))
+        {
             await Sql("UPDATE cerberus.collection_grant SET revision={0} WHERE id={1}", state == "grantZero" ? 0L : 9007199254740992L, s.Grant.Id);
+        }
         else
+        {
             await Sql("UPDATE cerberus.account SET revocation_generation={0} WHERE id={1}", state == "generationZero" ? 0L : 9007199254740992L, s.Recipient.InternalId);
+        }
+
         await Outcome(s, error);
         if (error is null)
         { await using var db = fixture.CreateContext(); Assert.Empty((await db.CollectionGrants.SingleAsync(x => x.Id == s.Grant.Id)).RecipientKeyEnvelope); }
@@ -399,18 +465,27 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     {
         using var s = await Setup();
         if (state.EndsWith("Pins"))
+        {
             await Sql("UPDATE cerberus.vault_protection SET material='bad'::bytea WHERE account_id={0}", state == "ownerPins" ? s.Owner.InternalId : s.Recipient.InternalId);
+        }
         else if (state == "collection")
+        {
             await Sql("UPDATE cerberus.collection SET envelope='bad'::bytea WHERE id={0}", s.Items.Collection.Id);
+        }
         else if (state == "access")
+        {
             await Sql("UPDATE cerberus.collection_grant SET access=99 WHERE id={0}", s.Grant.Id);
+        }
         else
         {
             var envelope = s.OwnerKey.WrapGrant(state == "owner" ? Guid.NewGuid() : s.Owner.AccountId, s.PathCollection,
                 state == "grant" ? Guid.NewGuid() : s.PathGrant, state == "identity" ? Guid.NewGuid() : s.Recipient.Actor,
                 s.RecipientKey.Material.RecipientKey, state == "epoch" ? 2 : 1, state == "revision" ? 2 : 1);
             if (state == "signature")
+            {
                 envelope = envelope with { Signature = ProtectionFixture.Encode(new byte[64]) };
+            }
+
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope={0} WHERE id={1}", Bytes(envelope), s.Grant.Id);
         }
         var before = await All(s);
@@ -556,7 +631,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     private static bool Lock(DbCommand c, string table) => c.CommandText.Contains("FROM cerberus." + table + " ") && (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE"));
     private static bool Write(DbCommand c) => c.CommandText.Contains("UPDATE cerberus.collection_grant AS g");
     private static async Task Execute(DbCommand c, string sql, params NpgsqlParameter[] parameters)
-    { await using var command = c.Connection!.CreateCommand(); command.Transaction = c.Transaction; command.CommandText = sql; foreach (var p in parameters) command.Parameters.Add(p); await command.ExecuteNonQueryAsync(); }
+    { await using var command = c.Connection!.CreateCommand(); command.Transaction = c.Transaction; command.CommandText = sql; foreach (var p in parameters) { command.Parameters.Add(p); } await command.ExecuteNonQueryAsync(); }
     private sealed class Before(Func<DbCommand, bool> match, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         private bool _used;
@@ -572,7 +647,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         public List<string> Reads { get; } = [];
         public string Snapshot { get; private set; } = ""; public NpgsqlParameter[] Parameters { get; private set; } = [];
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
-        { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE")) { Locks.Add(c.CommandText); Values.Add([.. c.Parameters.Cast<DbParameter>().Select(x => x.Value!)]); } if (Write(c)) Writes++; return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE")) { Locks.Add(c.CommandText); Values.Add([.. c.Parameters.Cast<DbParameter>().Select(x => x.Value!)]); } if (Write(c)) { Writes++; } return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
         { Reads.Add(c.CommandText); if (Snapshot.Length == 0 && c.CommandText.StartsWith("WITH RECURSIVE")) { Snapshot = c.CommandText; Parameters = [.. c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Clone())]; } return ValueTask.FromResult(r); }
     }

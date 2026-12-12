@@ -43,7 +43,10 @@ public sealed class PermanentlyDeleteRecordHandlerTests
     {
         var c = Command();
         if (kind == "largestRevision")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger;
+        }
+
         var time = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero) : kind == "maximumTime" ? new DateTimeOffset(DateTimeOffset.MaxValue.Ticks - 9, TimeSpan.Zero) : DateTimeOffset.UnixEpoch;
         using var ct = new CancellationTokenSource();
         RecordPermanentDeleteRequest? received = null;

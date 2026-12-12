@@ -16,7 +16,7 @@ namespace ArturRios.Cerberus.Data.Tests;
 public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "cerberus-account-erasure-" + Guid.NewGuid().ToString("N"));
-    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
+    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) { throw new PlatformNotSupportedException(); } Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
     private AccountDeletionStore Store(IDbContextFactory<AppDbContext>? factory = null, IErasureLedger? ledger = null) => new(factory ?? fixture, ledger ?? Ledger, new CerberusOptions { RetentionInterval = "00:01:00" }, TimeProvider.System);
     [FunctionalFact]
     public async Task GivenOwnedAndForeignSharedData_WhenDeletingAccount_ThenPurgeOnlyOwnedDataAndReserveTypedIdentifiers()
@@ -33,7 +33,10 @@ public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClass
         Assert.Equal(2, await db.Accounts.Where(x => x.Id == w.Recipient.InternalId).Select(x => x.RevocationGeneration).SingleAsync());
         Assert.Equal(1, await db.Accounts.Where(x => x.Id == w.Other.InternalId).Select(x => x.RevocationGeneration).SingleAsync());
         foreach (var (kind, id) in new[] { ("account", w.Owner.AccountId), ("record", w.Owned.Record.PublicId), ("folder", w.Owned.Folder.PublicId), ("collection", w.Owned.Collection.PublicId), ("grant", w.Incoming.PublicId), ("grant", w.Outgoing.PublicId) })
+        {
             Assert.True(await new TerminalErasureStore(fixture).IsErasedAsync(kind, id, default));
+        }
+
         Assert.Equal("not_found", (await Store().DeleteAsync(Request(w.Owner), default)).Error);
         Assert.True(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "account-erase/" + w.Owner.AccountId && x.CompletedAt != null));
     }
@@ -71,9 +74,15 @@ public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClass
         await using var db = fixture.CreateContext();
         var request = Request(w.Owner);
         if (kind == "revoked")
+        {
             await db.VaultAccessSessions.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "selected")
+        {
             await db.VaultAccessSessions.Where(x => x.AccountId == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, w.Profile));
+        }
+
         request = kind switch { "revision" => request with { ExpectedRevision = 2 }, "missing" => request with { Actor = Guid.NewGuid() }, "access" => request with { AccessVerifier = new string('0', 64) }, "old" => request with { AuthenticationIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60 }, "future" => request with { AuthenticationIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120 }, _ => request };
         var before = await Snapshot(db, w.Owner);
         var result = await Store().DeleteAsync(request, default);
@@ -179,5 +188,11 @@ public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClass
         { if (c.CommandText.Contains("INSERT INTO cerberus.terminal_erasure")) { Reached = true; throw new TimeoutException("fixture intent failure"); } return ValueTask.FromResult(result); }
     }
     private sealed class RestorePermit : IRestoreAuthorizationVerifier { public Task<bool> VerifyAsync(CancellationToken ct) => Task.FromResult(true); }
-    public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+        {
+            Directory.Delete(_directory, true);
+        }
+    }
 }

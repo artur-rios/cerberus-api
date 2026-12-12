@@ -37,9 +37,15 @@ public sealed class OfflinePolicyReadStore(IDbContextFactory<AppDbContext> facto
                                  Generation = allowed ? account.RevocationGeneration : 0
                              }).SingleOrDefaultAsync(cancellationToken);
             if (row is null || row.State != AccountState.Active || row.Erased)
+            {
                 return new OfflinePolicyReadResult(Error: "not_found");
+            }
+
             if (row.Enabled is null)
+            {
                 return new OfflinePolicyReadResult(Error: "vault_access_denied");
+            }
+
             return new OfflinePolicyReadResult(new OfflinePolicySnapshot(row.Enabled.Value, row.Interval, row.Revision, row.Generation));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException

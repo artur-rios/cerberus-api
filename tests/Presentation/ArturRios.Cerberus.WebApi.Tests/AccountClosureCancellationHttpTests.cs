@@ -28,7 +28,9 @@ public partial class AccountClosureCancellationHttpTests(RegistrationApiFixture 
         using (var denied = await Send("/api/auth/login", JsonSerializer.Serialize(new { email, password = "fixture-password" })))
         {
             if (!mfa)
+            {
                 Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            }
             else
             {
                 using var ordinary = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());

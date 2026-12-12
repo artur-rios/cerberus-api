@@ -116,7 +116,10 @@ public class GetSoftwareSecretHandlerTests
         if (data)
         { live.Setup(x => x.AuthenticateAsync("original-bearer", ct.Token)).ReturnsAsync(new HeimdallApplicationAuthentication(c.Identity)); store.Setup(x => x.ReadAsync(new SoftwareSecretRequest(c.Identity, c.Input), ct.Token)).Returns(() => { ct.Cancel(); throw new OperationCanceledException(ct.Token); }); }
         else
+        {
             live.Setup(x => x.AuthenticateAsync("original-bearer", ct.Token)).Returns(() => { ct.Cancel(); throw new OperationCanceledException(ct.Token); });
+        }
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store, live, c.Identity.ScopeId).HandleAsync(new GetSoftwareSecretQuery(c.Identity, "original-bearer", c.Input), ct.Token));
     }
     [UnitFact]
@@ -144,7 +147,10 @@ public class GetSoftwareSecretHandlerTests
         if (data)
         { live.Setup(x => x.AuthenticateAsync("original-bearer", It.IsAny<CancellationToken>())).ReturnsAsync(new HeimdallApplicationAuthentication(c.Identity)); store.Setup(x => x.ReadAsync(new SoftwareSecretRequest(c.Identity, c.Input), It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException()); }
         else
+        {
             live.Setup(x => x.AuthenticateAsync("original-bearer", It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
+        }
+
         var r = await Handler(store, live, c.Identity.ScopeId).HandleAsync(new GetSoftwareSecretQuery(c.Identity, "original-bearer", c.Input));
         Assert.Equal(new[] { data ? "persistence_unavailable" : "identity_unavailable" }, r.Errors);
         Assert.Null(r.Data);

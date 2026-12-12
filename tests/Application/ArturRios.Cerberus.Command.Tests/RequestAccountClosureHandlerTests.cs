@@ -21,7 +21,10 @@ public class RequestAccountClosureHandlerTests
         c.SetContext(invalid == "actor" ? Guid.Empty : s_actor,
             invalid == "old" ? s_now.AddMinutes(-1).ToUnixTimeSeconds() : invalid == "future" ? s_now.AddSeconds(1).ToUnixTimeSeconds() : s_now.ToUnixTimeSeconds());
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         var result = await new RequestAccountClosureHandler(new Mock<IAccountClosureStore>(MockBehavior.Strict).Object, new Clock()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);

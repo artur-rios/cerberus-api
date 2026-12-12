@@ -11,7 +11,10 @@ public sealed partial class HeimdallTokenValidator(CerberusOptions options)
     {
         var principal = ValidateSigned(token);
         if (principal is null || !Guid.TryParse(principal.FindFirst("scopeId")?.Value, out var scope) || scope != options.HeimdallScopeId)
+        {
             return Task.FromResult<ClaimsPrincipal?>(null);
+        }
+
         return Task.FromResult<ClaimsPrincipal?>(principal);
     }
 
@@ -21,14 +24,20 @@ public sealed partial class HeimdallTokenValidator(CerberusOptions options)
         var owned = principal?.FindFirst("ownedScopeIds")?.Value.Split(',', StringSplitOptions.RemoveEmptyEntries);
         if (principal?.FindFirst("roleId")?.Value != "2" || owned is not { Length: 1 }
             || !Guid.TryParse(owned[0], out var scope) || scope != options.HeimdallScopeId)
+        {
             return Task.FromResult<ClaimsPrincipal?>(null);
+        }
+
         return Task.FromResult<ClaimsPrincipal?>(principal);
     }
 
     private ClaimsPrincipal? ValidateSigned(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
+        {
             return null;
+        }
+
         try
         {
             var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
@@ -49,7 +58,10 @@ public sealed partial class HeimdallTokenValidator(CerberusOptions options)
             if (validated is not JwtSecurityToken signed || signed.Payload.ContainsKey("tokenKind")
                 || !Guid.TryParse(principal.FindFirst("id")?.Value, out var id) || id == Guid.Empty
                 || principal.FindFirst("mfaPending") is not null)
+            {
                 return null;
+            }
+
             return principal;
         }
         catch (Exception exception) when (exception is SecurityTokenException or ArgumentException)

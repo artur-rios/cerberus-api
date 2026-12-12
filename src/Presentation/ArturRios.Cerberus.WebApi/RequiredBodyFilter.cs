@@ -13,6 +13,8 @@ internal sealed class RequiredBodyFilter : IOperationFilter
     {
         if (operation.RequestBody is OpenApiRequestBody body
             && context.ApiDescription.ParameterDescriptions.Any(p => p.Source == BindingSource.Body))
+        {
             body.Required = true;
+        }
     }
 }

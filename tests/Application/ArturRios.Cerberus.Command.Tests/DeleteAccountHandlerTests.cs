@@ -23,7 +23,10 @@ public class DeleteAccountHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : s_actor, s_now.ToUnixTimeSeconds() + (kind == "old" ? -60 : kind == "future" ? 1 : 0), kind == "missing" ? null : kind == "malformed" ? "invalid" : s_access);
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         var result = await new DeleteAccountHandler(new Mock<IAccountDeletionStore>(MockBehavior.Strict).Object, new Clock()).HandleAsync(c);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);

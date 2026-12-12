@@ -66,7 +66,10 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         Assert.Equal(beforeSecond, await Snapshot(s));
         Assert.Null((await Store().RecoverAsync(second, default)).Error);
         await using (var db = fixture.CreateContext())
+        {
             Assert.False(await db.VaultUnlockChallenges.AnyAsync(x => x.PublicId == r.ChallengeId));
+        }
+
         var before = await Snapshot(s);
         var replay = await new VaultRecoveryStore(fixture).RecoverAsync(r with { Proof = Malleate(r.Proof), IdentityIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, default);
         Assert.Equal(first, replay.Data);
@@ -110,13 +113,25 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var r = await Request(s, old, Replacement(old, next));
         Assert.Null((await Store().RecoverAsync(r, default)).Error);
         if (invalid == "changedBytes")
+        {
             r = r with { RawBody = [.. r.RawBody, (byte)' '] };
+        }
+
         if (invalid == "changedPayload")
+        {
             r = r with { Replacement = r.Replacement with { PasswordWrapper = r.Replacement.PasswordWrapper with { Ciphertext = "CgsM" } }, RawBody = Encoding.UTF8.GetBytes("{\"changed\":true}") };
+        }
+
         if (invalid == "actor")
+        {
             r = r with { Actor = Guid.NewGuid() };
+        }
+
         if (invalid == "staleAuth")
+        {
             r = r with { IdentityIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60 };
+        }
+
         if (invalid == "corruptResult")
         { await using var db = fixture.CreateContext(); await db.Set<VaultRecoveryOperation>().Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(o => o.Generation, 0)); }
         var before = await Snapshot(s);
@@ -152,30 +167,60 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await Setup(old);
         var p = Replacement(old, next);
         if (invalid == "revision")
+        {
             p = p with { ExpectedRevision = 2 };
+        }
+
         if (invalid == "generation")
+        {
             p = p with { RecoveryWrapper = p.RecoveryWrapper with { Generation = 3 } };
+        }
+
         if (invalid == "reusedKey")
+        {
             p = p with { NewRecoveryVerifier = old.Material.UnlockVerifier, RecoveryWrapper = p.RecoveryWrapper with { ProofKeyFingerprint = old.Material.UnlockVerifier.Fingerprint() } };
+        }
+
         if (invalid == "salt")
+        {
             p = p with { PasswordWrapper = p.PasswordWrapper with { Nonce = old.Material.PasswordWrapper.Nonce } };
+        }
+
         var r = await Request(s, old, p, invalid == "purpose" ? "change-protection" : "recover");
         await using (var db = fixture.CreateContext())
         {
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var c = await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == r.ChallengeId);
             if (invalid == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (invalid == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (invalid == "missingProtection")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == a.Id).ExecuteDeleteAsync();
+            }
+
             if (invalid == "policy")
+            {
                 a.PolicyRevision++;
+            }
+
             if (invalid == "consumed")
+            {
                 c.Consumed = true;
+            }
+
             if (invalid == "overflow")
+            {
                 a.RevocationGeneration = 9007199254740991;
+            }
+
             if (invalid == "expired")
             {
                 var issued = JsonSerializer.Deserialize<VaultProofChallenge>(c.Challenge, ProtectionFixture.Json)! with { IssuedAt = 1, ExpiresAt = 61 };
@@ -186,17 +231,35 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
             await db.SaveChangesAsync();
         }
         if (invalid == "oldAuth")
+        {
             r = r with { IdentityIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60 };
+        }
+
         if (invalid == "futureAuth")
+        {
             r = r with { IdentityIssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60 };
+        }
+
         if (invalid == "wrongKey")
+        {
             r = r with { Proof = old.Sign(await Challenge(r.ChallengeId)) };
+        }
+
         if (invalid == "newKey")
+        {
             r = r with { Proof = next.SignRecovery(await Challenge(r.ChallengeId)) };
+        }
+
         if (invalid == "body")
+        {
             r = r with { RawBody = Encoding.UTF8.GetBytes(" " + Encoding.UTF8.GetString(r.RawBody)) };
+        }
+
         if (invalid == "parsedPayload")
+        {
             r = r with { Replacement = r.Replacement with { PasswordWrapper = r.Replacement.PasswordWrapper with { Ciphertext = "CgsM" } } };
+        }
+
         var before = await Snapshot(s);
         var result = await Store().RecoverAsync(r, default);
         Assert.Equal(error, result.Error);
@@ -215,7 +278,9 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var r = await Request(s, old, Replacement(old, next));
         var deadline = DateTimeOffset.FromUnixTimeSeconds(RealTime.SoonSeconds(RealTime.s_setupLead));
         if (expires == "identity")
+        {
             r = r with { IdentityIssuedAt = deadline.ToUnixTimeSeconds() - 60 };
+        }
         else
         {
             await using var db = fixture.CreateContext();
@@ -259,11 +324,20 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         Assert.False(pending.IsCompleted);
         var a = await holder.Accounts.SingleAsync(x => x.Id == s.InternalId);
         if (state == "closing")
+        {
             a.State = AccountState.ClosurePending;
+        }
+
         if (state == "policy")
+        {
             a.PolicyRevision++;
+        }
+
         if (state == "erased")
+        {
             holder.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+        }
+
         await holder.SaveChangesAsync();
         await tx.CommitAsync();
         var before = await Snapshot(s);
@@ -345,7 +419,7 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         public AppDbContext CreateDbContext() => new(_options);
     }
     private sealed class LockSignal(TaskCompletionSource reached) : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal)) reached.TrySetResult(); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal)) { reached.TrySetResult(); } return ValueTask.FromResult(r); } }
     private sealed class RejectWrite : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("INSERT INTO cerberus.vault_recovery_operation", StringComparison.Ordinal)) throw new TimeoutException("synthetic recovery write failure"); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (c.CommandText.Contains("INSERT INTO cerberus.vault_recovery_operation", StringComparison.Ordinal)) { throw new TimeoutException("synthetic recovery write failure"); } return ValueTask.FromResult(r); } }
 }

@@ -17,10 +17,16 @@ public sealed class VaultRecoveryStore(IDbContextFactory<AppDbContext> factory) 
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<RecoveryDetails>(Error: "authentication_required");
+        }
+
         var input = request.Replacement;
         if (input?.IsValid() != true || request.RawBody is not { Length: > 0 and <= 1048576 })
+        {
             return new VaultResult<RecoveryDetails>(Error: "validation_failed");
+        }
+
         var hash = ProtocolBinary.Encode(SHA256.HashData(request.RawBody));
         try
         {
@@ -30,37 +36,63 @@ public sealed class VaultRecoveryStore(IDbContextFactory<AppDbContext> factory) 
             var a = await db.Accounts.AsNoTracking().Where(x => x.HeimdallPublicId == request.Actor)
                 .Select(x => new { x.Id, x.PublicId, x.State, x.PolicyRevision, x.RevocationGeneration, x.RenewalEnabled }).SingleOrDefaultAsync(cancellationToken);
             if (a is null || a.State != AccountState.Active || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "account" && x.ResourceId == a.PublicId), cancellationToken))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "not_found");
+            }
+
             var now = await Now(db, cancellationToken);
             if (!Fresh(request.IdentityIssuedAt, now))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "fresh_authentication_required");
+            }
+
             var stored = await db.VaultRecoveryOperations.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == a.Id && x.IdempotencyKey == input.IdempotencyKey, cancellationToken);
             if (stored is not null)
             {
                 if (stored.RequestHash != hash)
+                {
                     return new VaultResult<RecoveryDetails>(Error: "revision_conflict");
+                }
+
                 if (!ProtocolBinary.TryDecode(stored.RequestHash, 32, out _) || stored.ProtectionRevision != input.ExpectedRevision + 1
                     || stored.ProtectionRevision > ProtocolBinary.MaxInteger || stored.Generation != input.RecoveryWrapper.Generation
                     || stored.RevocationGeneration is <= 0 or > ProtocolBinary.MaxInteger || !Matches(input, request.RawBody))
+                {
                     return new VaultResult<RecoveryDetails>(Error: "persistence_unavailable");
+                }
                 // Historical nonsecret result, before consumed/expired/current-state checks.
                 return new VaultResult<RecoveryDetails>(new RecoveryDetails("committed", stored.ProtectionRevision, stored.Generation, stored.RevocationGeneration));
             }
             var protection = await db.VaultProtections.SingleOrDefaultAsync(x => x.AccountId == a.Id, cancellationToken);
             if (protection is null)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "not_found");
+            }
+
             var current = JsonSerializer.Deserialize<ProtectionMaterial>(protection.Material, s_json);
             if (current?.IsValid() != true || protection.KeyEpoch != current.PasswordWrapper.KeyEpoch
                 || protection.RecoveryGeneration != current.RecoveryWrapper.Generation || protection.Revision <= 0
                 || a.PolicyRevision is <= 0 or > ProtocolBinary.MaxInteger || a.RevocationGeneration <= 0)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "persistence_unavailable");
+            }
+
             if (protection.Revision >= ProtocolBinary.MaxInteger || protection.KeyEpoch >= ProtocolBinary.MaxInteger
                 || protection.RecoveryGeneration >= ProtocolBinary.MaxInteger || a.RevocationGeneration >= ProtocolBinary.MaxInteger)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "revision_conflict");
+            }
+
             if (input.Operation == "recover" && input.RecoveryWrapper.Generation <= protection.RecoveryGeneration)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "recovery_credential_consumed");
+            }
+
             if (input.ExpectedRevision != protection.Revision)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "revision_conflict");
+            }
+
             var recover = input.Operation == "recover";
             var accessVerifier = request.AccessVerifier ?? string.Empty;
             VaultAccessSession? session = null;
@@ -74,30 +106,57 @@ public sealed class VaultRecoveryStore(IDbContextFactory<AppDbContext> factory) 
                 && session.IssuedAt <= at && (a.RenewalEnabled ? session.ExpiresAt > at : session.ExpiresAt is null);
             now = await Now(db, cancellationToken);
             if (!Fresh(request.IdentityIssuedAt, now))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "fresh_authentication_required");
+            }
+
             if (!Permitted(now))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "vault_access_denied");
+            }
+
             if (!input.IsValidTransition(current))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "validation_failed");
+            }
+
             var row = await db.VaultUnlockChallenges.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == a.Id && x.PublicId == request.ChallengeId, cancellationToken);
             if (row is null || row.Consumed)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "vault_proof_rejected");
+            }
+
             var challenge = JsonSerializer.Deserialize<VaultProofChallenge>(row.Challenge, s_json) ?? throw new JsonException();
             if (challenge.ChallengeId != row.PublicId || row.ExpiresAt != DateTimeOffset.FromUnixTimeSeconds(challenge.ExpiresAt))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "persistence_unavailable");
+            }
+
             if (row.PolicyRevision != a.PolicyRevision || row.RevocationGeneration != a.RevocationGeneration
                 || challenge.ProtectionRevision != protection.Revision || challenge.KeyEpoch != protection.KeyEpoch
                 || challenge.Operation == "recover" && challenge.Generation != protection.RecoveryGeneration)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "revision_conflict");
+            }
+
             now = await Now(db, cancellationToken);
             if (!Fresh(request.IdentityIssuedAt, now))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "fresh_authentication_required");
+            }
+
             var binding = new VaultProofBinding(input.Operation, request.Actor, a.PublicId, "account", a.PublicId, protection.KeyEpoch, protection.Revision, recover ? protection.RecoveryGeneration : null);
             if (!Permitted(now))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "vault_access_denied");
+            }
+
             if (!VaultProof.Verify(challenge, binding, request.RawBody, recover ? current.RecoveryVerifier : current.UnlockVerifier, request.Proof, now.ToUnixTimeSeconds())
                 || !Matches(input, request.RawBody))
+            {
                 return new VaultResult<RecoveryDetails>(Error: "vault_proof_rejected");
+            }
+
             var consumed = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE cerberus.vault_unlock_challenge SET consumed=TRUE
                 WHERE id={row.Id} AND NOT consumed AND expires_at>statement_timestamp()
@@ -121,7 +180,10 @@ public sealed class VaultRecoveryStore(IDbContextFactory<AppDbContext> factory) 
             protection.RecoveryGeneration++;
             var changed = await db.Accounts.Where(x => x.Id == a.Id).ExecuteUpdateAsync(set => set.SetProperty(x => x.RevocationGeneration, x => x.RevocationGeneration + 1), cancellationToken);
             if (changed != 1)
+            {
                 return new VaultResult<RecoveryDetails>(Error: "revision_conflict");
+            }
+
             var result = new RecoveryDetails("committed", protection.Revision, protection.RecoveryGeneration, a.RevocationGeneration + 1);
             db.VaultRecoveryOperations.Add(new VaultRecoveryOperation
             {

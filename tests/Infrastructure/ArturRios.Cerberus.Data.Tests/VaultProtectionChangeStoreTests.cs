@@ -74,50 +74,103 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (state == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (state == "erased")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (state == "noProtection")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync();
+            }
+
             if (state == "corruptMaterial")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, [1, 2, 3]));
+            }
+
             if (state == "overflow")
+            {
                 a.RevocationGeneration = 9007199254740991;
+            }
+
             if (state == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (state == "profile")
+            {
                 v.ProfileId = 123;
+            }
+
             if (state == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (state == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (state == "policy")
+            {
                 v.PolicyRevision = 2;
+            }
+
             if (state == "generation")
+            {
                 v.RevocationGeneration = 2;
+            }
+
             if (state == "noExpiry")
             { a.RenewalEnabled = false; v.ExpiresAt = null; }
             if (state == "badNullExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         if (state == "missing")
+        {
             request = request with { Actor = Guid.NewGuid() };
+        }
+
         if (state == "foreign")
+        {
             request = request with { Change = c with { AccountId = Guid.NewGuid() } };
+        }
+
         if (state == "staleProtection")
+        {
             request = request with { Change = c with { ExpectedProtectionRevision = 2 } };
+        }
+
         if (state == "staleAccount")
+        {
             request = request with { Change = c with { ExpectedAccountRevision = 2 } };
+        }
+
         if (state == "missingAccess")
+        {
             request = request with { AccessVerifier = new string('a', 64) };
+        }
+
         var before = await Snapshot(s);
         var result = await Store().ChangeAsync(request, default);
         Assert.Equal(error, result.Error);
         if (error is not null)
         { Assert.Null(result.Data); Assert.Equal(before, await Snapshot(s)); await Unconsumed(request.ChallengeId); }
         else
+        {
             Assert.Equal(2, result.Data!.ProtectionRevision);
+        }
     }
 
     [FunctionalTheory]
@@ -170,9 +223,15 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
         {
             var row = await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == request.ChallengeId);
             if (invalid == "consumed")
+            {
                 row.Consumed = true;
+            }
+
             if (invalid == "staleChallenge")
+            {
                 row.PolicyRevision = 2;
+            }
+
             if (invalid == "expired")
             {
                 var challenge = JsonSerializer.Deserialize<VaultProofChallenge>(row.Challenge, ProtectionFixture.Json)!;
@@ -184,11 +243,20 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
             await db.SaveChangesAsync();
         }
         if (invalid == "wrongKey")
+        {
             request = request with { Proof = other.Sign((await Challenge(request.ChallengeId))) };
+        }
+
         if (invalid == "body")
+        {
             request = request with { RawBody = Encoding.UTF8.GetBytes(" " + Encoding.UTF8.GetString(request.RawBody)) };
+        }
+
         if (invalid == "missing")
+        {
             request = request with { ChallengeId = Guid.NewGuid() };
+        }
+
         var before = await Snapshot(s);
         Assert.Equal(error, (await Store().ChangeAsync(request, default)).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -251,7 +319,9 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
         await using (var db = fixture.CreateContext())
         {
             if (expiry == "session")
+            {
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+            }
             else
             {
                 var row = await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == request.ChallengeId);
@@ -266,9 +336,14 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (locked == "account")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE handle_verifier={s.Verifier} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var store = new VaultProtectionChangeStore(new Factory(fixture, new LockSignal(reached, locked)));
         var pending = store.ChangeAsync(request, default);
@@ -301,13 +376,22 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
         Assert.False(pending.IsCompleted);
         var a = await holder.Accounts.SingleAsync(x => x.Id == s.InternalId);
         if (state == "closing")
+        {
             a.State = AccountState.ClosurePending;
+        }
+
         if (state == "policy")
+        {
             a.PolicyRevision++;
+        }
+
         if (state == "accountEdit")
         { a.Revision++; a.DetailsEnvelope = [7, 8, 9]; }
         if (state == "erased")
+        {
             holder.TerminalErasures.Add(new TerminalErasure { ResourceId = s.Id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+        }
+
         await holder.SaveChangesAsync();
         await tx.CommitAsync();
         var before = await Snapshot(s);
@@ -392,11 +476,11 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
     private sealed class LockSignal(TaskCompletionSource reached, string locked) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal) && command.CommandText.Contains(locked == "account" ? "cerberus.account" : "cerberus.vault_access_session", StringComparison.Ordinal)) reached.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal) && command.CommandText.Contains(locked == "account" ? "cerberus.account" : "cerberus.vault_access_session", StringComparison.Ordinal)) { reached.TrySetResult(); } return ValueTask.FromResult(result); }
     }
     private sealed class RejectWrite : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("UPDATE cerberus.vault_protection", StringComparison.Ordinal)) throw new TimeoutException("synthetic protection write failure"); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("UPDATE cerberus.vault_protection", StringComparison.Ordinal)) { throw new TimeoutException("synthetic protection write failure"); } return ValueTask.FromResult(result); }
     }
 }

@@ -14,7 +14,10 @@ public sealed class RecordPurgeHandler(IDbContextFactory<AppDbContext> factory, 
         var parts = claim.OperationKey.Split('/');
         if (parts.Length != 2 || parts[0] != Kind || !Guid.TryParseExact(parts[1], "D", out var id)
             || id == Guid.Empty || parts[1] != id.ToString("D"))
+        {
             throw new InvalidOperationException("Invalid record purge work.");
+        }
+
         DateTimeOffset deleted;
         await using (var db = await factory.CreateDbContextAsync(cancellationToken))
         {
@@ -22,7 +25,10 @@ public sealed class RecordPurgeHandler(IDbContextFactory<AppDbContext> factory, 
             await RecordErasure.RequireClaimAsync(db, claim, cancellationToken);
             var intent = await db.TerminalErasures.AsNoTracking().SingleOrDefaultAsync(x => x.ResourceKind == "record" && x.ResourceId == id, cancellationToken);
             if (intent is null)
+            {
                 throw new InvalidOperationException("Terminal record intent is required.");
+            }
+
             deleted = intent.DeletedAt;
             await tx.CommitAsync(cancellationToken);
         }

@@ -142,24 +142,48 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
     {
         var s = await Setup();
         if (invalid != "noIdentity")
+        {
             Authorize(RegistrationApiFixture.Token(s.Actor));
+        }
+
         using var request = Request(s, invalid == "empty" ? "" : invalid == "size" ? new string(' ', 65537) : (invalid == "bom" ? "\uFEFF" : "") + s.Body);
         if (invalid == "noHandle")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (invalid == "handle")
         { request.Headers.Remove("X-Cerberus-Vault-Access"); request.Headers.Add("X-Cerberus-Vault-Access", "invalid"); }
         if (invalid == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (invalid == "query")
+        {
             request.RequestUri = new Uri("/api/sync/edits?pageSize=1", UriKind.Relative);
+        }
+
         if (invalid == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid == "media")
+        {
             request.Content!.Headers.ContentType = new MediaTypeHeaderValue("application/cerberus+json");
+        }
+
         if (invalid == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (invalid == "parameter")
+        {
             request.Content!.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("extra", "value"));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -245,7 +269,10 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             Assert.DoesNotContain("ciphertext", raw);
             Assert.DoesNotContain("envelope", raw);
             if (n == 0)
+            {
                 await File.WriteAllTextAsync(Path.Combine(directory, "applied.json"), raw);
+            }
+
             using var json = JsonDocument.Parse(raw);
             var outcome = Assert.Single(json.RootElement.GetProperty("data").GetProperty("outcomes").EnumerateArray());
             Assert.Equal(operation, outcome.GetProperty("operationId").GetGuid());
@@ -253,9 +280,13 @@ public class SyncEditsHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             Assert.Equal("applied", outcome.GetProperty("status").GetString());
             Assert.Equal(1, outcome.GetProperty("revision").GetInt64());
             if (first is null)
+            {
                 first = outcome.GetRawText();
+            }
             else
+            {
                 Assert.Equal(first, outcome.GetRawText());
+            }
         }
         Assert.Equal(1, await db.Records.CountAsync(x => x.PublicId == id));
         var older = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(id, envelope, DateTimeOffset.FromUnixTimeSeconds(999)));

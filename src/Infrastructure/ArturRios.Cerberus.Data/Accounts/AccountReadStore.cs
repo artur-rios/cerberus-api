@@ -32,9 +32,15 @@ public sealed class AccountReadStore(IDbContextFactory<AppDbContext> factory) : 
                                   })
                 .SingleOrDefaultAsync(cancellationToken);
             if (snapshot is null || snapshot.State != AccountState.Active || snapshot.Erased)
+            {
                 return new AccountReadResult(Error: "not_found");
+            }
+
             if (snapshot.Details is null)
+            {
                 return new AccountReadResult(Error: "vault_access_denied");
+            }
+
             return new AccountReadResult(new AccountSnapshot(snapshot.PublicId, snapshot.Revision, snapshot.State, snapshot.Details));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException

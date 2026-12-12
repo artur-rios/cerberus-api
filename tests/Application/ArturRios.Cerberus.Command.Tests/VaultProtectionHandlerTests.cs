@@ -27,19 +27,40 @@ public class VaultProtectionHandlerTests
         using var client = new ProtectionFixture();
         var command = Init(client.Material);
         if (invalid == "actor")
+        {
             command.SetActor(Guid.Empty);
+        }
+
         if (invalid == "account")
+        {
             command.AccountId = Guid.Empty;
+        }
+
         if (invalid == "revision")
+        {
             command.ExpectedAccountRevision = 0;
+        }
+
         if (invalid == "unsafeRevision")
+        {
             command.ExpectedAccountRevision = 9007199254740992;
+        }
+
         if (invalid == "material")
+        {
             command.Material = null!;
+        }
+
         if (invalid == "epoch")
+        {
             command.Material = client.Material with { PasswordWrapper = client.Material.PasswordWrapper with { KeyEpoch = 2 } };
+        }
+
         if (invalid == "generation")
+        {
             command.Material = client.Material with { RecoveryWrapper = client.Material.RecoveryWrapper with { Generation = 2 } };
+        }
+
         var result = await new InitializeVaultHandler(new InitializeVaultValidator(), Strict()).HandleAsync(command);
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);

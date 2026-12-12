@@ -123,7 +123,10 @@ public class HeimdallApplicationTokenValidatorTests
         }
         var raw = JsonSerializer.Serialize(p);
         if (kind.StartsWith("duplicate", StringComparison.Ordinal))
+        {
             raw = raw[..^1] + "," + JsonSerializer.Serialize(kind == "duplicateId" ? "id" : kind == "duplicateKind" ? "tokenKind" : "aud") + ":" + JsonSerializer.Serialize(kind == "duplicateId" ? Guid.NewGuid().ToString() : kind == "duplicateKind" ? "application" : o.AuthApplicationAudience) + "}";
+        }
+
         var token = ApplicationAuthFixture.Raw(raw, kind == "signature" ? new string('z', 40) : o.AuthValidationSecret!, kind == "algorithm" ? SecurityAlgorithms.HmacSha384 : SecurityAlgorithms.HmacSha256);
         Assert.Null(await new HeimdallApplicationTokenValidator(o).ValidateAsync(token));
     }

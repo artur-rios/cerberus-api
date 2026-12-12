@@ -154,27 +154,60 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (damage == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (damage == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (damage == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (damage == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (damage == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (damage == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (damage == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (damage == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (damage == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (damage is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (damage is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
@@ -183,7 +216,9 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s)); }
         else
+        {
             await TrashRestoreSetup.NoOperation(fixture, root.OperationId);
+        }
     }
     [FunctionalTheory]
     [InlineData("snapshot")]
@@ -199,15 +234,29 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         await using (var db = fixture.CreateContext())
         {
             if (damage == "snapshot")
+            {
                 await db.TrashEntries.Where(x => x.ResourceKind == "record" && x.ResourceId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(e => e.AssociationSnapshot, "bad"u8.ToArray()));
+            }
+
             if (damage == "envelope")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+            }
+
             if (damage == "revision")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Revision, 0));
+            }
+
             if (damage == "sequence")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.ServerSequence, 0));
+            }
+
             if (damage == "dates")
+            {
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.PurgeAt, root.PurgeAt.AddHours(1)));
+            }
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
         var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
@@ -321,7 +370,9 @@ internal static class TrashRestoreSetup
         Assert.True(after.GetProperty("server_sequence").GetInt64() > root.Sequence);
         var excluded = new[] { "deleted_at", "purge_at", "revision", "server_sequence", "concurrency_stamp" };
         foreach (var field in before.EnumerateObject().Where(x => !excluded.Contains(x.Name)))
+        {
             Assert.Equal(field.Value.GetRawText(), after.GetProperty(field.Name).GetRawText());
+        }
     }
     internal static async Task NoOperation(PostgresFixture f, Guid id)
     { await using var db = f.CreateContext(); Assert.False(await db.TrashOperations.AnyAsync(x => x.PublicId == id)); Assert.False(await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == "trash/" + id)); }

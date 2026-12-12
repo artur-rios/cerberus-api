@@ -99,7 +99,10 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         await Members(s, a);
         var p = await Profile(s, owner, key, [a.Collection.PublicId]);
         await using (var db = fixture.CreateContext())
+        {
             await db.Database.ExecuteSqlRawAsync("UPDATE cerberus." + table + " SET " + (kind switch { "sequence" => "server_sequence=0", "unsafeSequence" => "server_sequence=9007199254740992", "time" => "edited_at='infinity'", _ => "purge_at=statement_timestamp()" }) + " WHERE id={0}", table == "profile" ? p.Id : table == "folder" ? a.Folder.Id : a.Record.Id);
+        }
+
         var before = await Snapshot(s);
         Assert.Equal("persistence_unavailable", (await Trash(s, await Row(a.Collection.Id))).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -181,7 +184,13 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
     private sealed class Tamper(string table, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         private bool _ready; public bool Triggered { get; private set; }
-        private void Note(DbCommand c) { if (c.CommandText.StartsWith("UPDATE cerberus." + table + " SET") || c.CommandText.Contains("INSERT INTO cerberus." + table)) _ready = true; }
+        private void Note(DbCommand c)
+        {
+            if (c.CommandText.StartsWith("UPDATE cerberus." + table + " SET") || c.CommandText.Contains("INSERT INTO cerberus." + table))
+            {
+                _ready = true;
+            }
+        }
         private async Task Check(DbCommand c) { if (_ready && !Triggered) { Triggered = true; await action(c); } }
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { Note(c); return ValueTask.FromResult(r); }
         public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData d, DbDataReader r, CancellationToken ct = default) { Note(c); return ValueTask.FromResult(r); }
@@ -213,7 +222,19 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         { var values = Assert.Single(capture.LockParameters, x => x.Sql.Contains("FROM cerberus." + pair.Item1 + " ")).Values; Assert.Equal(pair.Item2, Assert.Single(values.OfType<long[]>())); }
         using var plan = JsonDocument.Parse(capture.Plan!);
         static IEnumerable<JsonElement> Nodes(JsonElement n)
-        { yield return n; if (n.TryGetProperty("Plans", out var children)) foreach (var child in children.EnumerateArray()) foreach (var nested in Nodes(child)) yield return nested; }
+        {
+            yield return n;
+            if (n.TryGetProperty("Plans", out var children))
+            {
+                foreach (var child in children.EnumerateArray())
+                {
+                    foreach (var nested in Nodes(child))
+                    {
+                        yield return nested;
+                    }
+                }
+            }
+        }
         var candidate = Assert.Single(Nodes(plan.RootElement[0].GetProperty("Plan")), x => x.TryGetProperty("Subplan Name", out var name) && name.GetString() == "CTE target");
         Assert.Equal(1d, candidate.GetProperty("Actual Rows").GetDouble());
     }
@@ -232,13 +253,22 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var good = await AssociationSetup.Grant(fixture, s, owner, recipient, client, target);
         var bad = await AssociationSetup.Grant(fixture, s, owner, recipient, client, other);
         await using (var db = fixture.CreateContext())
-        { await db.CollectionGrants.Where(x => x.Id == bad.Id || (owned && x.Id == good.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); await db.Collections.Where(x => x.Id == other.Id || (owned && x.Id == target.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray())); if (owned) await db.VaultProtections.Where(x => x.AccountId == s.InternalId || x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray())); }
+        {
+            await db.CollectionGrants.Where(x => x.Id == bad.Id || (owned && x.Id == good.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            await db.Collections.Where(x => x.Id == other.Id || (owned && x.Id == target.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray()));
+            if (owned)
+            {
+                await db.VaultProtections.Where(x => x.AccountId == s.InternalId || x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray()));
+            }
+        }
         var before = await Snapshot(s);
         var actor = owned ? s : recipient;
         var original = await Row(target.Id);
         var result = await Trash(actor, original);
         if (owned)
+        {
             await Success(original, result);
+        }
         else
         { Assert.Equal("vault_access_denied", result.Error); Assert.Equal(before, await Snapshot(s)); }
     }
@@ -363,7 +393,10 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         s = s with { Verifier = await Selected(s, p.Id) };
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         var before = await Snapshot(s);
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
@@ -396,7 +429,7 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var a = await AssociationSetup.Items(fixture, s);
         var p = await Profile(s, owner, key, []);
         string? winning = null;
-        var hook = new Before(c => Lock(c, "collection"), async _ => { await using var db = fixture.CreateContext(); if (kind == "PC") db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = a.Collection.Id }); if (kind == "CF") db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id }); if (kind == "CR") db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }); if (kind == "grant") await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); await db.SaveChangesAsync(); winning = await Snapshot(s); });
+        var hook = new Before(c => Lock(c, "collection"), async _ => { await using var db = fixture.CreateContext(); if (kind == "PC") { db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = a.Collection.Id }); } if (kind == "CF") { db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id }); } if (kind == "CR") { db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }); } if (kind == "grant") { await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection); } await db.SaveChangesAsync(); winning = await Snapshot(s); });
         Assert.Equal("revision_conflict", (await new CollectionTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new CollectionTrashRequest(s.Actor, s.Verifier, a.Collection.PublicId, 1), default)).Error);
         Assert.True(hook.Triggered);
         Assert.NotNull(winning);
@@ -420,7 +453,7 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var p = await Profile(s, owner, key, [a.Collection.PublicId]);
         var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection);
         var target = await Row(a.Collection.Id);
-        var hook = new Before(c => Lock(c, "collection"), async _ => { await using var db = fixture.CreateContext(); if (kind == "PC") await db.ProfileCollections.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); if (kind == "CF") await db.CollectionFolders.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); if (kind == "CR") await db.CollectionRecords.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); if (kind == "grant") await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteDeleteAsync(); });
+        var hook = new Before(c => Lock(c, "collection"), async _ => { await using var db = fixture.CreateContext(); if (kind == "PC") { await db.ProfileCollections.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); } if (kind == "CF") { await db.CollectionFolders.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); } if (kind == "CR") { await db.CollectionRecords.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(); } if (kind == "grant") { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteDeleteAsync(); } });
         await Success(target, await new CollectionTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new CollectionTrashRequest(s.Actor, s.Verifier, target.PublicId, target.Revision), default));
         Assert.True(hook.Triggered);
         await using var read = fixture.CreateContext();
@@ -575,8 +608,8 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
     }
     private sealed class Signal(TaskCompletionSource reached, string table) : DbCommandInterceptor
     {
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (Lock(c, table)) reached.TrySetResult(); return ValueTask.FromResult(r); }
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (Lock(c, table)) reached.TrySetResult(); return ValueTask.FromResult(r); }
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (Lock(c, table)) { reached.TrySetResult(); } return ValueTask.FromResult(r); }
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (Lock(c, table)) { reached.TrySetResult(); } return ValueTask.FromResult(r); }
     }
     [FunctionalTheory]
     [InlineData(false, "Master")]
@@ -608,7 +641,10 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
             await db.SaveChangesAsync();
         }
         if (selected)
+        {
             s = s with { Verifier = await Selected(s, p.Id) };
+        }
+
         recipient = recipient with { Verifier = await Selected(recipient, rp.Id) };
         Assert.Null((await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(recipient.Actor, recipient.Verifier, a.Collection.PublicId), default)).Error);
         Assert.Null((await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(recipient.Actor, recipient.Verifier, a.Record.PublicId), default)).Error);
@@ -674,10 +710,15 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         {
             await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "damaged"u8.ToArray()));
             foreach (var item in new[] { ("profile", p.Id, p.PublicId), ("folder", a.Folder.Id, a.Folder.PublicId), ("record", a.Record.Id, a.Record.PublicId) })
+            {
                 if (terminal)
                 { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = item.Item1, ResourceId = item.Item3, DeletedAt = DateTimeOffset.UtcNow }); }
                 else
+                {
                     await db.Database.ExecuteSqlRawAsync("UPDATE cerberus." + item.Item1 + " SET deleted_at=statement_timestamp(),purge_at=statement_timestamp()+interval '720 hours',revision=0 WHERE id={0}", item.Item2);
+                }
+            }
+
             await db.SaveChangesAsync();
         }
         var states = await Task.WhenAll(Full("profile", p.Id), Full("folder", a.Folder.Id), Full("record", a.Record.Id));
@@ -725,24 +766,51 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         {
             var c = await db.Collections.SingleAsync(x => x.Id == target.Id);
             if (kind == "max")
+            {
                 c.Revision = ProtocolBinary.MaxInteger;
+            }
+
             if (kind == "revision")
+            {
                 c.Revision = 0;
+            }
+
             if (kind == "unsafeRevision")
+            {
                 c.Revision = ProtocolBinary.MaxInteger + 1;
+            }
+
             if (kind == "sequence")
+            {
                 c.ServerSequence = 0;
+            }
+
             if (kind == "unsafeSequence")
+            {
                 c.ServerSequence = ProtocolBinary.MaxInteger + 1;
+            }
+
             if (kind == "epoch")
+            {
                 c.KeyEpoch = 0;
+            }
+
             if (kind == "unsafeEpoch")
+            {
                 c.KeyEpoch = ProtocolBinary.MaxInteger + 1;
+            }
+
             if (kind == "purge")
+            {
                 c.PurgeAt = DateTimeOffset.UtcNow;
+            }
+
             await db.SaveChangesAsync();
             if (kind is "time" or "infinity")
+            {
                 await db.Database.ExecuteSqlRawAsync("UPDATE cerberus.collection SET edited_at=" + (kind == "time" ? "'0001-01-01 00:00:00+00'" : "'infinity'") + " WHERE id={0}", target.Id);
+            }
+
             if (kind == "entry")
             { var operation = new TrashOperation { AccountId = s.InternalId, RootResourceKind = "collection", RootResourceId = target.PublicId, DeletedAt = DateTimeOffset.UnixEpoch, PurgeAt = DateTimeOffset.UnixEpoch.AddDays(30) }; db.TrashOperations.Add(operation); await db.SaveChangesAsync(); db.TrashEntries.Add(new TrashEntry { OperationId = operation.Id, ResourceKind = "collection", ResourceId = target.PublicId, AssociationSnapshot = Bytes(new CollectionAssociationSnapshot([], [], [])) }); await db.SaveChangesAsync(); }
         }
@@ -772,7 +840,10 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var p = await Profile(s, owner, key, [a.Collection.PublicId]);
         var g = await AssociationSetup.Grant(fixture, s, owner, recipient, client, a.Collection);
         await using (var db = fixture.CreateContext())
+        {
             await db.Database.ExecuteSqlRawAsync("UPDATE cerberus." + (kind == "grant" ? "collection_grant" : kind) + " SET revision={0} WHERE id={1}", exhausted ? ProtocolBinary.MaxInteger : 0, kind == "profile" ? p.Id : kind == "folder" ? a.Folder.Id : kind == "record" ? a.Record.Id : g.Id);
+        }
+
         var before = await Snapshot(s);
         Assert.Equal(exhausted ? "revision_conflict" : "persistence_unavailable", (await Trash(s, await Row(a.Collection.Id))).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -873,22 +944,40 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var target = await Collection(o);
         CollectionGrant? grant = null;
         if (kind != "ungranted" && s.InternalId != o.InternalId)
+        {
             grant = await AssociationSetup.Grant(fixture, o, owner, s, client, target);
+        }
+
         if (kind.StartsWith("unselected"))
         { var p = await Profile(s, kind == "unselectedOwner" ? owner : client, key, []); s = s with { Verifier = await Selected(s, p.Id) }; }
         await using (var db = fixture.CreateContext())
         {
             await db.Collections.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, "bad"u8.ToArray()).SetProperty(c => c.DeletedAt, kind == "deleted" ? DateTimeOffset.UtcNow : null));
             if (grant is not null)
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "ownerClosing")
+            {
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "revoked")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+            }
+
             if (kind == "invalidAccess")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, (CollectionGrantAccess)99));
+            }
+
             if (kind is "zeroGrantRevision" or "unsafeGrantRevision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, kind == "zeroGrantRevision" ? 0 : ProtocolBinary.MaxInteger + 1));
+            }
+
             if (kind is "terminal" or "ownerTerminal" or "grantTerminal")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "terminal" ? "collection" : kind == "ownerTerminal" ? "account" : "grant", ResourceId = kind == "terminal" ? target.PublicId : kind == "ownerTerminal" ? o.AccountId : grant!.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
@@ -925,25 +1014,54 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         await using (var db = fixture.CreateContext())
         {
             if (kind == "signature")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "collectionEnvelope")
+            {
                 await db.Collections.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, "bad"u8.ToArray()));
+            }
+
             if (kind is "numericString" or "duplicate")
+            {
                 await db.Collections.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, Malformed(target.Envelope, kind)));
+            }
+
             if (kind == "grantRevision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, 2));
+            }
+
             if (kind == "epoch")
+            {
                 await db.Collections.Where(x => x.Id == target.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.KeyEpoch, 2));
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? o.InternalId : s.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, "bad"u8.ToArray()));
+            }
+
             if (kind is "ownerPinsMissing" or "recipientPinsMissing")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPinsMissing" ? o.InternalId : s.InternalId)).ExecuteDeleteAsync();
+            }
+
             if (kind == "ownerPinRevision")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Revision, 0));
+            }
+
             if (kind == "recipientPinEpoch")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.KeyEpoch, 2));
+            }
+
             if (kind == "identity")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, Bytes(owner.WrapGrant(o.AccountId, target.PublicId, grant.PublicId, Guid.NewGuid(), client.Material.RecipientKey))));
+            }
         }
         var before = await Snapshot(o);
         var recipient = await Snapshot(s);
@@ -981,29 +1099,65 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (kind == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (kind == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (kind is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (kind is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             if (kind == "selection")
+            {
                 v.ProfileId = long.MaxValue;
+            }
+
             if (kind == "actorTerminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -1013,7 +1167,9 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await Snapshot(s)); }
         else
+        {
             await Success(target, r);
+        }
     }
 
 
@@ -1032,7 +1188,10 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         await using (var db = fixture.CreateContext())
         {
             if (kind == "trash")
+            {
                 await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "terminal")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (kind == "foreign")
@@ -1090,9 +1249,13 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         var input = 1;
         var r = await Trash(s, target, input);
         if (kind == "collection")
+        {
             Assert.Equal("not_found", r.Error);
+        }
         else
+        {
             await Success(target, r);
+        }
     }
 
 
@@ -1157,8 +1320,8 @@ public class CollectionTrashStoreTests(PostgresFixture fixture) : IClassFixture<
         public string Sql { get; private set; } = ""; public NpgsqlParameter[] Parameters { get; private set; } = []; public List<string> Locks { get; } = []; public List<object> AccountLockValues { get; } = [];
         public string? Plan { get; private set; }
         public List<(string Sql, object[] Values)> LockParameters { get; } = [];
-        private void Note(DbCommand c) { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE") || c.CommandText.Contains("FOR SHARE")) { Locks.Add(c.CommandText); LockParameters.Add((c.CommandText, c.Parameters.Cast<DbParameter>().Select(p => p.Value!).ToArray())); if (c.CommandText.Contains("FROM cerberus.account ")) AccountLockValues.AddRange(c.Parameters.Cast<DbParameter>().Select(p => p.Value!)); } }
+        private void Note(DbCommand c) { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE") || c.CommandText.Contains("FOR SHARE")) { Locks.Add(c.CommandText); LockParameters.Add((c.CommandText, c.Parameters.Cast<DbParameter>().Select(p => p.Value!).ToArray())); if (c.CommandText.Contains("FROM cerberus.account ")) { AccountLockValues.AddRange(c.Parameters.Cast<DbParameter>().Select(p => p.Value!)); } } }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken ct = default) { Note(c); return ValueTask.FromResult(r); }
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Note(c); if (Sql.Length == 0 && c.CommandText.StartsWith("WITH actor")) { Sql = c.CommandText; Parameters = [.. c.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone())]; if (explain) { await using var query = c.Connection!.CreateCommand(); query.Transaction = c.Transaction; query.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + Sql; foreach (var p in Parameters) query.Parameters.Add(p.Clone()); Plan = (string)(await query.ExecuteScalarAsync(ct))!; } } return r; }
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { Note(c); if (Sql.Length == 0 && c.CommandText.StartsWith("WITH actor")) { Sql = c.CommandText; Parameters = [.. c.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone())]; if (explain) { await using var query = c.Connection!.CreateCommand(); query.Transaction = c.Transaction; query.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + Sql; foreach (var p in Parameters) { query.Parameters.Add(p.Clone()); } Plan = (string)(await query.ExecuteScalarAsync(ct))!; } } return r; }
     }
 }

@@ -55,7 +55,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var target = kind == "foreign" ? await ProfileSetup.Create(fixture, owner) : s;
         var i = await Add(target, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { if (kind == "trash") await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") { await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(i.ProfileId);
         var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : i.ProfileId, Input(22)), default);
         Assert.Equal("not_found", r.Error);
@@ -88,7 +88,9 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await Snapshot(target)); }
         else
+        {
             Assert.Equal(2, r.Data!.Revision);
+        }
     }
     [FunctionalTheory]
     [InlineData("missing", "not_found")]
@@ -112,7 +114,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, owner);
         var i = await Add(s, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "erased") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") { a.State = AccountState.ClosurePending; } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); } if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "future") { v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "zeroPolicy") { v.PolicyRevision = 0; } if (kind == "zeroGeneration") { v.RevocationGeneration = 0; } if (kind is "noExpiry" or "disabledExpiry") { a.RenewalEnabled = false; } if (kind is "nullExpiry" or "noExpiry") { v.ExpiresAt = null; } await db.SaveChangesAsync(); }
         var before = await Snapshot(i.ProfileId);
         var r = await Store().UpdateAsync(new ProfileUpdateRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal(error, r.Error);
@@ -170,11 +172,14 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, owner);
         var i = await Add(s, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var p = await db.Profiles.SingleAsync(x => x.PublicId == i.ProfileId); if (kind == "envelope") p.Envelope = [1]; if (kind == "wrapper") p.KeyWrappers = [1]; if (kind == "signature") p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = i.KeyWrappers.MasterKeyWrapper with { Signature = ProtectionFixture.Encode(new byte[64]) } }, ProtectionFixture.Json); if (kind == "recipient") p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.AccountId, "profile", i.ProfileId, Guid.NewGuid()) }, ProtectionFixture.Json); if (kind == "futureGrant") p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.AccountId, "profile", i.ProfileId, s.Actor, 1, 2) }, ProtectionFixture.Json); if (kind == "zeroRevision") p.Revision = 0; if (kind == "zeroSequence") p.ServerSequence = 0; if (kind == "maxRevision") p.Revision = ProtocolBinary.MaxInteger; if (kind == "noProtection") await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync(); if (kind == "pins") await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1])); await db.SaveChangesAsync(); }
+        { var p = await db.Profiles.SingleAsync(x => x.PublicId == i.ProfileId); if (kind == "envelope") { p.Envelope = [1]; } if (kind == "wrapper") { p.KeyWrappers = [1]; } if (kind == "signature") { p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = i.KeyWrappers.MasterKeyWrapper with { Signature = ProtectionFixture.Encode(new byte[64]) } }, ProtectionFixture.Json); } if (kind == "recipient") { p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.AccountId, "profile", i.ProfileId, Guid.NewGuid()) }, ProtectionFixture.Json); } if (kind == "futureGrant") { p.KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(i.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.AccountId, "profile", i.ProfileId, s.Actor, 1, 2) }, ProtectionFixture.Json); } if (kind == "zeroRevision") { p.Revision = 0; } if (kind == "zeroSequence") { p.ServerSequence = 0; } if (kind == "maxRevision") { p.Revision = ProtocolBinary.MaxInteger; } if (kind == "noProtection") { await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync(); } if (kind == "pins") { await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1])); } await db.SaveChangesAsync(); }
         var before = await Snapshot(i.ProfileId);
         var input = Input(kind == "maxRevision" ? ProtocolBinary.MaxInteger : 1);
         if (kind == "epoch")
+        {
             input = input with { Envelope = input.Envelope with { KeyEpoch = 2 } };
+        }
+
         var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, input), default);
         Assert.Equal(error, r.Error);
         Assert.Null(r.Data);
@@ -213,15 +218,25 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var before = await Snapshot(i.ProfileId);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         await using var holder = fixture.CreateContext();
         await using var tx = await holder.Database.BeginTransactionAsync();
         if (kind == "account")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
+        }
         else if (kind == "session")
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE handle_verifier={s.Verifier} FOR UPDATE");
+        }
         else
+        {
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE public_id={i.ProfileId} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -241,7 +256,10 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var before = await Snapshot(i.ProfileId);
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         var r = await new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Expire(deadline))).UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal("vault_access_denied", r.Error);
         Assert.Equal(before, await Snapshot(i.ProfileId));
@@ -305,9 +323,9 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
     private async Task<Profile> Row(Guid id) { await using var db = fixture.CreateContext(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == id); }
     private async Task<string> Snapshot(Guid id) => JsonSerializer.Serialize(await Row(id));
     private sealed class Signal(TaskCompletionSource reached, string kind) : DbCommandInterceptor
-    { public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE") && c.CommandText.Contains(kind switch { "account" => "cerberus.account", "session" => "cerberus.vault_access_session", _ => "cerberus.profile" })) reached.TrySetResult(); return ValueTask.FromResult(r); } }
+    { public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("FOR UPDATE") && c.CommandText.Contains(kind switch { "account" => "cerberus.account", "session" => "cerberus.vault_access_session", _ => "cerberus.profile" })) { reached.TrySetResult(); } return ValueTask.FromResult(r); } }
     private sealed class Expire(DateTimeOffset deadline) : DbCommandInterceptor
     { public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) { await RealTime.Past(deadline, ct); } return r; } }
     private sealed class Fail : DbCommandInterceptor
-    { private bool _written; public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) _written = true; return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (_written) throw new TimeoutException("synthetic post-update failure"); return ValueTask.FromResult(r); } }
+    { private bool _written; public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (c.CommandText.Contains("UPDATE cerberus.profile")) { _written = true; } return ValueTask.FromResult(r); } public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { if (_written) { throw new TimeoutException("synthetic post-update failure"); } return ValueTask.FromResult(r); } }
 }

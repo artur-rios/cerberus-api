@@ -73,7 +73,10 @@ public partial class CollectionGrantRevocationStoreTests
             protection = new ProtectionChangeRequest(s.Recipient.Actor, s.Recipient.Verifier, challenge.ChallengeId, s.RecipientKey.Sign(challenge), raw, input);
         }
         if (writer == "unlock")
+        {
             challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Recipient.Actor, ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
+        }
+
         var reached = Signal();
         var release = Signal();
         var waiting = Signal();
@@ -83,7 +86,10 @@ public partial class CollectionGrantRevocationStoreTests
         async Task<string?> Writer(IDbContextFactory<AppDbContext> factory)
         {
             if (writer == "protection")
+            {
                 return (await new VaultProtectionChangeStore(factory).ChangeAsync(protection!, ct.Token)).Error;
+            }
+
             if (writer == "unlock")
             {
                 var result = await new VaultProtectionStore(factory).UnlockAsync(s.Recipient.Actor, 1, challenge!.ChallengeId, s.RecipientKey.Sign(challenge), raw, ct.Token);
@@ -119,12 +125,19 @@ public partial class CollectionGrantRevocationStoreTests
             Assert.Equal(revocation.Error is null ? 2 : 1, saved.Revision);
             Assert.Equal(revocation.Error is null ? CollectionGrantState.Revoked : CollectionGrantState.Active, saved.State);
             if (revocation.Error is null)
+            {
                 Assert.Empty(saved.RecipientKeyEnvelope);
+            }
             else
+            {
                 Assert.Equal(s.Grant.RecipientKeyEnvelope, saved.RecipientKeyEnvelope);
+            }
         }
         if (issued is not null)
+        {
             Assert.Equal("vault_access_denied", (await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(s.Recipient.Actor, issued, s.PathCollection), default)).Error);
+        }
+
         if (writer == "unlock")
         {
             await using var db = fixture.CreateContext();
@@ -156,13 +169,18 @@ public partial class CollectionGrantRevocationStoreTests
         s.Owner = s.Owner with { Verifier = await Selected(s.Owner, profile) };
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         if (change == "expiry")
+        {
             await Sql("UPDATE cerberus.vault_access_session SET expires_at={0} WHERE handle_verifier={1}", deadline, s.Owner.Verifier);
+        }
+
         var before = await Grants(s);
         await using var blocker = fixture.CreateContext();
         await using var tx = await blocker.Database.BeginTransactionAsync();
         var id = table switch { "account" => s.Recipient.InternalId, "profile" => profile, "collection" => s.Items.Collection.Id, "collection_grant" => s.Grant.Id, _ => 0 };
         if (table == "vault_access_session")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE handle_verifier={s.Owner.Verifier} FOR UPDATE");
+        }
         else
         { var lockSql = "SELECT FROM cerberus." + table + " WHERE id={0} FOR UPDATE"; await blocker.Database.ExecuteSqlRawAsync(lockSql, id); }
         var holder = await blocker.Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"").SingleAsync();
@@ -175,8 +193,11 @@ public partial class CollectionGrantRevocationStoreTests
             await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Blocked(holder, waiter, ct.Token);
             if (change == "expiry")
+            {
                 await RealTime.Past(deadline, ct.Token);
+            }
             else
+            {
                 await blocker.Database.ExecuteSqlRawAsync(change switch
                 {
                     "recipient" => "UPDATE cerberus.account SET state=1 WHERE id={0}",
@@ -187,12 +208,15 @@ public partial class CollectionGrantRevocationStoreTests
                     "revoked" => "UPDATE cerberus.collection_grant SET state=1 WHERE id={0}",
                     _ => "UPDATE cerberus.collection_grant SET revision=revision+1 WHERE id={0}"
                 }, change == "policy" ? s.Owner.InternalId : id);
+            }
         }
         finally { await tx.CommitAsync(); }
         Assert.Equal(error, (await pending).Error);
         Assert.Equal(1, await Generation(s));
         if (table != "collection_grant" || change == "expiry")
+        {
             Assert.Equal(before, await Grants(s));
+        }
     }
 
     [FunctionalFact]
@@ -257,14 +281,29 @@ public partial class CollectionGrantRevocationStoreTests
         await using var explain = check.Database.GetDbConnection().CreateCommand();
         explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + capture.Snapshot;
         foreach (var p in capture.Parameters)
+        {
             explain.Parameters.Add(p.Clone());
+        }
+
         var planJson = (string)(await explain.ExecuteScalarAsync())!;
         using var plan = JsonDocument.Parse(planJson);
         output.WriteLine("PostgreSQL: " + await check.Database.SqlQuery<string>($"SELECT current_setting('server_version') AS \"Value\"").SingleAsync());
         output.WriteLine("EXPLAIN ANALYZE inventory=" + inventory + " SHA256=" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(planJson))));
         output.WriteLine(planJson);
         static IEnumerable<JsonElement> Nodes(JsonElement node)
-        { yield return node; if (node.TryGetProperty("Plans", out var children)) foreach (var child in children.EnumerateArray()) foreach (var descendant in Nodes(child)) yield return descendant; }
+        {
+            yield return node;
+            if (node.TryGetProperty("Plans", out var children))
+            {
+                foreach (var child in children.EnumerateArray())
+                {
+                    foreach (var descendant in Nodes(child))
+                    {
+                        yield return descendant;
+                    }
+                }
+            }
+        }
         foreach (var name in new[] { "CTE target", "CTE grant_rows", "CTE recipient" })
         { var node = Assert.Single(Nodes(plan.RootElement[0].GetProperty("Plan")), x => x.TryGetProperty("Subplan Name", out var n) && n.GetString() == name); Assert.Equal(1d, node.GetProperty("Actual Rows").GetDouble()); output.WriteLine(name + ": Actual Rows=1"); }
         Assert.Null((await Revoke(s)).Error);
@@ -306,9 +345,13 @@ public partial class CollectionGrantRevocationStoreTests
         Assert.Equal(2, saved.Revision);
         Assert.Equal(revokeFirst ? CollectionGrantState.Revoked : CollectionGrantState.Active, saved.State);
         if (revokeFirst)
+        {
             Assert.Empty(saved.RecipientKeyEnvelope);
+        }
         else
+        {
             Assert.Equal(Bytes(input.KeyEnvelope), saved.RecipientKeyEnvelope);
+        }
     }
 
     [FunctionalTheory]
@@ -394,7 +437,10 @@ public partial class CollectionGrantRevocationStoreTests
         var profileId = await AssociationSetup.Profile(fixture, actor, recipient ? s.RecipientKey : s.OwnerKey);
         await Sql("INSERT INTO cerberus.profile_collection(profile_id,collection_id) VALUES({0},{1})", profileId, s.Items.Collection.Id);
         if (!recipient)
+        {
             s.Owner = s.Owner with { Verifier = await Selected(s.Owner, profileId) };
+        }
+
         await using var inspect = fixture.CreateContext();
         var profile = await inspect.Profiles.AsNoTracking().SingleAsync(x => x.Id == profileId);
         var reached = Signal();
@@ -429,6 +475,8 @@ public partial class CollectionGrantRevocationStoreTests
     {
         await using var observer = fixture.CreateContext();
         while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct))
+        {
             await Task.Delay(20, ct);
+        }
     }
 }

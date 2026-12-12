@@ -10,6 +10,8 @@ internal static class HeimdallSigningKeys
     {
         yield return new SymmetricSecurityKey(Encoding.ASCII.GetBytes(options.AuthValidationSecret!));
         if (options.AuthValidationSecretPrevious is not null)
+        {
             yield return new SymmetricSecurityKey(Encoding.ASCII.GetBytes(options.AuthValidationSecretPrevious));
+        }
     }
 }

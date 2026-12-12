@@ -117,7 +117,10 @@ public sealed class RestoreReconcilerTests(PostgresFixture fixture) : IClassFixt
         public async Task<bool> VerifyAsync(CancellationToken cancellationToken)
         {
             if (Interlocked.Increment(ref _calls) != 1)
+            {
                 return true;
+            }
+
             Started.SetResult(true);
             return await Release.Task.WaitAsync(cancellationToken);
         }

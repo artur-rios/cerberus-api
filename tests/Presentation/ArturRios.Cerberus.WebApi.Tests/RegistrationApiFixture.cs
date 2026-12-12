@@ -56,7 +56,10 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
     {
         await _database.StartAsync();
         await using (var context = Context())
+        {
             await context.Database.MigrateAsync();
+        }
+
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         _identity = builder.Build();
@@ -69,13 +72,25 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         _identity.MapPost("/api/auth/login", (LoginInput input) =>
         {
             if (input.Email.StartsWith("unavailable-", StringComparison.Ordinal))
+            {
                 return Results.StatusCode(503);
+            }
+
             if (input.Email.StartsWith("forbidden-login-", StringComparison.Ordinal))
+            {
                 return Results.StatusCode(403);
+            }
+
             if (input.Email.StartsWith("malformed-", StringComparison.Ordinal))
+            {
                 return Envelope(new { token = "invalid" });
+            }
+
             if (input.ScopeId != Scope || !Users.TryGetValue(input.Email, out var user) || input.Password != user.Password)
+            {
                 return Results.StatusCode(401);
+            }
+
             if (user.Mfa)
             {
                 var challenge = Guid.NewGuid().ToString("N");
@@ -87,17 +102,29 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         _identity.MapPost("/api/auth/2fa/verify", (ChallengeInput input) =>
         {
             if ((input.Code != "123456" && input.RecoveryCode != "fixture-recovery-code") || !Challenges.TryRemove(input.ChallengeToken, out var id))
+            {
                 return Results.StatusCode(401);
+            }
+
             return Envelope(new { token = Token(id), expiresAt = DateTimeOffset.UtcNow.AddMinutes(5), emailVerified = true });
         });
         _identity.MapPost("/api/scopes/{scope:guid}/persons", (Guid scope, HeimdallRegistration input, HttpContext request) =>
         {
             if (scope != Scope || input.Email.StartsWith("missing-", StringComparison.Ordinal))
+            {
                 return Results.StatusCode(404);
+            }
+
             if (input.Email.StartsWith("forbidden-", StringComparison.Ordinal))
+            {
                 return Results.StatusCode(403);
+            }
+
             if (request.Request.Headers.Authorization != "Bearer " + _serviceToken)
+            {
                 return Results.StatusCode(403);
+            }
+
             var user = new User(Guid.NewGuid(), input.Password);
             return Users.TryAdd(input.Email, user) ? Person(user) : Results.StatusCode(409);
         });
@@ -116,21 +143,36 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
             var bearer = request.Request.Headers.Authorization.ToString();
             var principal = bearer.StartsWith("Bearer ", StringComparison.Ordinal) ? await _tokens.ValidateAsync(bearer[7..]) : null;
             if (principal?.FindFirst("id")?.Value != id.ToString() || principal.FindFirst("roleId")?.Value != "3")
+            {
                 return Results.StatusCode(403);
+            }
+
             if (input.EnumerateObject().Count() != 2 || !input.TryGetProperty("name", out var nameValue)
                 || !input.TryGetProperty("email", out var emailValue))
+            {
                 return Results.StatusCode(400);
+            }
+
             var name = nameValue.GetString()!;
             var email = emailValue.GetString()!;
             if (name.StartsWith("provider-", StringComparison.Ordinal) && int.TryParse(name[9..], out var failure))
+            {
                 return Results.Json(new { secret = "private-provider-error" }, statusCode: failure);
+            }
+
             lock (Users)
             {
                 var pair = Users.SingleOrDefault(x => x.Value.Id == id);
                 if (pair.Value is null || pair.Value.Deleted)
+                {
                     return Results.StatusCode(404);
+                }
+
                 if (Users.TryGetValue(email, out var existing) && existing.Id != id)
+                {
                     return Results.StatusCode(409);
+                }
+
                 var updated = pair.Value with
                 {
                     Name = name,
@@ -196,7 +238,10 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         await _identity.DisposeAsync();
         await _database.DisposeAsync();
         foreach (var (key, value) in _previous)
+        {
             Environment.SetEnvironmentVariable(key, value);
+        }
+
         Directory.Delete(_ledger, recursive: true);
     }
     public static string Token(Guid id, Guid? scope = null) => new JwtHandler().CreateToken(new JwtConfiguration(60, "fixture-issuer", "fixture-audience", Secret,

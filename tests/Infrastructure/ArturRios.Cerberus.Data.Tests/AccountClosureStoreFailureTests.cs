@@ -21,9 +21,14 @@ public partial class AccountClosureStoreTests
         var hook = new ReductionFailure(kind, ct);
         var store = new AccountClosureStore(new ProfileSetup.Factory(fixture, hook));
         if (kind == "cancel")
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.RequestAsync(Request(s), ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await store.RequestAsync(Request(s), ct.Token)).Error);
+        }
+
         await using var db = fixture.CreateContext();
         var a = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.InternalId);
         Assert.Equal(AccountState.Active, a.State);
@@ -40,12 +45,17 @@ public partial class AccountClosureStoreTests
             if (c.CommandText.Contains("UPDATE cerberus.account SET state="))
             {
                 if (kind == "suppressed")
+                {
                     return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(0));
+                }
             }
             if (c.CommandText.Contains("UPDATE cerberus.vault_access_session"))
             {
                 if (kind == "timeout")
+                {
                     throw new TimeoutException("private dependency detail");
+                }
+
                 if (kind == "cancel")
                 { source.Cancel(); ct.ThrowIfCancellationRequested(); }
             }

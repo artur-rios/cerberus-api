@@ -14,31 +14,52 @@ public sealed class ListRecordsHandler(IRecordListStore store, CerberusOptions o
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<RecordListOutput?>.New;
         if (query.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (query.Access is null)
+        {
             return output.WithError("vault_access_required");
+        }
+
         if (!OpaqueAccessHandle.TryHash(query.Access, out var verifier))
+        {
             return output.WithError("validation_failed");
+        }
+
         var size = query.RequestedPageSize ?? Math.Min(50, options.MaxPageSize);
         if (size <= 0 || size > options.MaxPageSize)
+        {
             return output.WithError("validation_failed");
+        }
+
         long after = 0;
         long? boundary = null;
         if (query.Cursor is not null)
         {
             if (!cursors.TryDecode(query.Cursor, out var cursor) || cursor!.Actor != query.Actor
                 || cursor.AccessVerifier != verifier || cursor.PageSize != size)
+            {
                 return output.WithError("validation_failed");
+            }
+
             after = cursor.After;
             boundary = cursor.Boundary;
         }
         var result = await store.ListAsync(new RecordListRequest(query.Actor, verifier, size, after, boundary), cancellationToken);
         if (result?.Error is not null)
+        {
             return output.WithError(result.Data is not null ? "persistence_unavailable" : RecordListMessages.SafeError(result.Error));
+        }
+
         var page = result?.Data;
         if (page?.Items is null || page.Items.Count > size || page.Boundary < after || page.Boundary > ProtocolBinary.MaxInteger
             || boundary is not null && page.Boundary != boundary || page.HasMore && page.Items.Count != size)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         var items = new List<RecordListItem>();
         var ids = new HashSet<Guid>();
         var previous = after;
@@ -46,12 +67,18 @@ public sealed class ListRecordsHandler(IRecordListStore store, CerberusOptions o
         {
             if (!RecordProjection.TryRead(row, out var item) || !ids.Add(item!.RecordId)
                 || item.ServerSequence <= previous || item.ServerSequence > page.Boundary)
+            {
                 return output.WithError("persistence_unavailable");
+            }
+
             items.Add(item);
             previous = item.ServerSequence;
         }
         if (page.HasMore && previous >= page.Boundary)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         var next = page.HasMore ? cursors.Encode(new RecordListContinuation(query.Actor, verifier, size, previous, page.Boundary)) : null;
         return output.WithData(new RecordListOutput(items, next)).WithMessage("records_found");
     }

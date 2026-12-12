@@ -12,7 +12,10 @@ public class ErasureLedgerTests : IDisposable
     public void GivenNonPrivateStorage_WhenOpeningLedger_ThenFailClosed()
     {
         if (!OperatingSystem.IsLinux())
+        {
             return;
+        }
+
         File.SetUnixFileMode(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead);
         Assert.Throws<IOException>(() => new FileErasureLedger(_directory));
     }
@@ -40,7 +43,9 @@ public class ErasureLedgerTests : IDisposable
         await new FileErasureLedger(_directory).RecordAsync(entry, default);
         var entries = new List<ErasureEntry>();
         await foreach (var recovered in new FileErasureLedger(_directory).ReadAsync(default))
+        {
             entries.Add(recovered);
+        }
 
         Assert.Single(entries);
         Assert.Equal(entry, entries[0]);
@@ -53,7 +58,9 @@ public class ErasureLedgerTests : IDisposable
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => new FileErasureLedger(_directory).RecordAsync(entry, default)));
         var entries = new List<ErasureEntry>();
         await foreach (var recovered in new FileErasureLedger(_directory).ReadAsync(default))
+        {
             entries.Add(recovered);
+        }
 
         Assert.Single(entries);
         Assert.Equal(entry, entries[0]);
@@ -77,7 +84,10 @@ public class ErasureLedgerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_directory, "interrupted.tmp"), "partial");
         var entries = new List<ErasureEntry>();
         await foreach (var entry in new FileErasureLedger(_directory).ReadAsync(default))
+        {
             entries.Add(entry);
+        }
+
         Assert.Empty(entries);
     }
 

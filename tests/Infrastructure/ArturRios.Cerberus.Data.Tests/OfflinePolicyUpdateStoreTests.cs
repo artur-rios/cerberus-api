@@ -86,11 +86,17 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
                 await setup.SaveChangesAsync();
                 profileId = profile.Id;
                 if (state == "erasedProfile")
+                {
                     setup.TerminalErasures.Add(new TerminalErasure { ResourceId = profile.PublicId, ResourceKind = "profile", DeletedAt = Now });
+                }
             }
             if (state == "missingProfile")
+            {
                 profileId = long.MaxValue;
+            }
+
             if (state != "missingSession")
+            {
                 setup.VaultAccessSessions.Add(new VaultAccessSession
                 {
                     AccountId = sessionAccountId,
@@ -102,8 +108,13 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
                     RevocationGeneration = state == "zeroGeneration" ? 0 : 1,
                     Revoked = state == "revoked"
                 });
+            }
+
             if (state == "erased")
+            {
                 setup.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = Now });
+            }
+
             await setup.SaveChangesAsync();
         }
         var result = await new OfflinePolicyUpdateStore(fixture).UpdateAsync(new OfflinePolicyUpdateRequest(state == "missingAccount" ? Guid.NewGuid() : identity, verifier, 1, true, TimeSpan.FromSeconds(1)), default);
@@ -116,7 +127,10 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
             Assert.Equal(1, result.Policy.RevocationGeneration);
         }
         else
+        {
             Assert.Null(result.Policy);
+        }
+
         await using var after = fixture.CreateContext();
         var unchanged = await after.Accounts.SingleAsync(x => x.PublicId == id);
         Assert.Equal(5, unchanged.Revision);

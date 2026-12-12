@@ -132,7 +132,10 @@ public class OfflinePolicyHttpTests(RegistrationApiFixture fixture, SharedApiHos
             request.Content = new UnspecifiedLengthContent();
         }
         if (invalid == "body")
+        {
             request.Content = new StringContent("{\"ownerId\":\"untrusted\"}", Encoding.UTF8, "application/json");
+        }
+
         if (invalid == "emptyHandle")
         {
             // HttpClient/TestServer omits zero-value headers. Inject the actual
@@ -238,7 +241,10 @@ public class OfflinePolicyHttpTests(RegistrationApiFixture fixture, SharedApiHos
                 RevocationGeneration = 1
             });
             if (state == "erased")
+            {
                 context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await context.SaveChangesAsync();
         }
         return (identity, id, handle, details);
@@ -248,7 +254,10 @@ public class OfflinePolicyHttpTests(RegistrationApiFixture fixture, SharedApiHos
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/accounts/me/offline-policy");
         if (handle is not null)
+        {
             request.Headers.Add(Header, handle);
+        }
+
         return await Gateway.Client.SendAsync(request);
     }
     private static async Task Failure(HttpResponseMessage response, HttpStatusCode status)

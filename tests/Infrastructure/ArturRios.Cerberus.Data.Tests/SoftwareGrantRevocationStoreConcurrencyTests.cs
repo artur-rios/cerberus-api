@@ -21,7 +21,10 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
     {
         using var s = await Setup();
         if (selectedProfile)
+        {
             await SelectProfile(s);
+        }
+
         var original = await Grant(s);
         var vault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
         var ready = Signal();
@@ -150,7 +153,9 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
             Assert.Equal(before, await SoftwareGrantSetup.Aggregate(fixture, s.Grant));
             vault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
             while (!await Expired())
+            {
                 await Task.Delay(20, ct.Token);
+            }
         }
         DbCommandInterceptor hook = after ? new After(Cas, Expire) : new Before(Cas, Expire);
         var store = Store(hook);
@@ -176,13 +181,22 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
             // Earlier authority rows are already held at later boundaries. Their row updates
             // are tested as blocked writers below; terminal markers remain independent rows.
             foreach (var change in new[] { "actorTerminal", "profileTerminal", "grantRevision", "grantRevoked", "grantTerminal", "recordDelete", "collectionDelete", "recordEnvelope", "collectionEnvelope" })
+            {
                 yield return [phase, change, change == "profileTerminal" ? "vault_access_denied" : "revision_conflict"];
+            }
+
             if (phase != "software_grant")
+            {
                 yield return [phase, "profileDeleted", "vault_access_denied"];
+            }
+
             if (phase is "account" or "vault_access_session")
             {
                 foreach (var change in new[] { "sessionRevoked", "sessionPolicy", "sessionGeneration", "sessionExpiry", "sessionFuture", "sessionMissing" })
+                {
                     yield return [phase, change, "vault_access_denied"];
+                }
+
                 yield return [phase, "selection", "revision_conflict"];
             }
             if (phase == "account")
@@ -374,7 +388,10 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
         command.Transaction = parent.Transaction;
         command.CommandText = sql;
         foreach (var parameter in ChangeParameters(s, profile))
+        {
             command.Parameters.Add(parameter);
+        }
+
         await command.ExecuteNonQueryAsync();
     }
     private static Task Hold(AppDbContext db, SoftwareGrantSetup s, long profile, string phase, bool nowait = false)
@@ -393,9 +410,9 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
     private sealed class AtLock(string table, Action<DbCommand> before, Func<Task> after) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (Lock(c, table)) before(c); return ValueTask.FromResult(result); }
+        { if (Lock(c, table)) { before(c); } return ValueTask.FromResult(result); }
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int result, CancellationToken ct = default)
-        { if (Lock(c, table)) await after(); return result; }
+        { if (Lock(c, table)) { await after(); } return result; }
     }
 
     private async Task<SoftwareGrantSetup> Setup()
@@ -440,17 +457,20 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
     {
         await using var observer = fixture.CreateContext();
         while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct))
+        {
             await Task.Delay(20, ct);
+        }
+
         Assert.True(await observer.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT FROM pg_locks WHERE pid={waiter} AND NOT granted) AS \"Value\"").SingleAsync(ct));
     }
     private sealed class Before(Func<DbCommand, bool> matches, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (matches(c)) await action(c); return result; }
+        { if (matches(c)) { await action(c); } return result; }
     }
     private sealed class After(Func<DbCommand, bool> matches, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         public override async ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int result, CancellationToken ct = default)
-        { if (matches(c)) await action(c); return result; }
+        { if (matches(c)) { await action(c); } return result; }
     }
 }

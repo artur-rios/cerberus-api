@@ -74,7 +74,9 @@ internal sealed class ErrorResponseFilter : IOperationFilter
                 if (status is ['4' or '5', ..] && status != PayloadTooLarge && response is OpenApiResponse { Content: { } content })
                 {
                     foreach (var media in content.Values.OfType<OpenApiMediaType>())
+                    {
                         media.Schema = Failure(media.Schema!, context);
+                    }
                 }
             }
         }
@@ -112,9 +114,13 @@ internal sealed class ErrorResponseFilter : IOperationFilter
         foreach (var (status, reason, cause) in s_server)
         {
             if (responses.TryGetValue(status, out var listed) && listed is OpenApiResponse known)
+            {
                 known.Description += ". Kestrel can also refuse the request before the API sees it, with no body: " + cause;
+            }
             else
+            {
                 responses[status] = new OpenApiResponse { Description = reason + ". " + KestrelRefused + cause, Content = new Dictionary<string, IOpenApiMediaType>() };
+            }
         }
         if (context.ApiDescription.ParameterDescriptions.Any(p => p.Source == BindingSource.Body))
         {
@@ -136,21 +142,31 @@ internal sealed class ErrorResponseFilter : IOperationFilter
         {
             if (context.MethodInfo.Name == action && context.MethodInfo.DeclaringType == typeof(Controllers.VaultController)
                 && responses.TryGetValue(status, out var noted) && noted is OpenApiResponse kept)
+            {
                 kept.Description += ". " + note;
+            }
         }
         foreach (var response in responses.Values.OfType<OpenApiResponse>())
+        {
             response.Content?.Remove(TextPlain);
+        }
+
         var ordered = responses.OrderBy(entry => entry.Key, StringComparer.Ordinal).ToArray();
         responses.Clear();
         foreach (var (status, response) in ordered)
+        {
             responses.Add(status, response);
+        }
     }
 
     // ActionResult<DataOutput<T>>, the return type of every action that answers through ToActionResult.
     private static bool Envelope(Type type)
     {
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+        {
             type = type.GetGenericArguments()[0];
+        }
+
         return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ActionResult<>)
             && type.GetGenericArguments()[0] is { IsGenericType: true } output
             && output.GetGenericTypeDefinition() == typeof(DataOutput<>);

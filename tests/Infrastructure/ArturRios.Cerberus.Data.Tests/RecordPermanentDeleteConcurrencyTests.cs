@@ -110,7 +110,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
             new("folder", w.Items.Folder.PublicId, 1, ProfileSetup.Envelope(2)),
             new("collection", w.Items.Collection.PublicId, 1, ProfileSetup.Envelope(2)) };
         if (includeTerminal)
+        {
             content.Add(new ContentReplacement("record", w.Record.PublicId, 1, ProfileSetup.Envelope(2)));
+        }
+
         var change = new ProtectionChange(w.State.AccountId, 1, 1, "rotate-content", w.Owner.Rewrap(), [.. content]);
         var raw = JsonSerializer.SerializeToUtf8Bytes(change, ProtectionFixture.Json);
         var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(w.State.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
@@ -153,7 +156,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var positions = tables.Select(t => capture.Locks.FindIndex(x => x.Contains("cerberus." + t + " "))).ToArray();
         Assert.All(positions, p => Assert.True(p >= 0));
         for (var i = 1; i < positions.Length; i++)
+        {
             Assert.True(positions[i - 1] < positions[i]);
+        }
+
         Assert.Contains("ORDER BY p.public_id", capture.Locks[positions[2]]);
         Assert.Contains("ORDER BY c.public_id", capture.Locks[positions[3]]);
     }
@@ -161,11 +167,26 @@ public sealed partial class RecordPermanentDeleteStoreTests
     private static IEnumerable<JsonElement> Nodes(JsonElement node)
     {
         if (node.ValueKind == JsonValueKind.Object)
-        { yield return node; foreach (var property in node.EnumerateObject()) foreach (var child in Nodes(property.Value)) yield return child; }
-        if (node.ValueKind == JsonValueKind.Array)
-            foreach (var value in node.EnumerateArray())
-                foreach (var child in Nodes(value))
+        {
+            yield return node;
+            foreach (var property in node.EnumerateObject())
+            {
+                foreach (var child in Nodes(property.Value))
+                {
                     yield return child;
+                }
+            }
+        }
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var value in node.EnumerateArray())
+            {
+                foreach (var child in Nodes(value))
+                {
+                    yield return child;
+                }
+            }
+        }
     }
     private sealed class BeforeTarget(Func<Task> callback) : DbCommandInterceptor
     {
@@ -177,7 +198,13 @@ public sealed partial class RecordPermanentDeleteStoreTests
     {
         internal List<string> Locks { get; } = [];
         internal string? Plan { get; private set; }
-        private void Note(DbCommand command) { if (command.CommandText.Contains("FOR UPDATE") || command.CommandText.Contains("FOR NO KEY UPDATE") || command.CommandText.Contains("FOR SHARE")) Locks.Add(command.CommandText); }
+        private void Note(DbCommand command)
+        {
+            if (command.CommandText.Contains("FOR UPDATE") || command.CommandText.Contains("FOR NO KEY UPDATE") || command.CommandText.Contains("FOR SHARE"))
+            {
+                Locks.Add(command.CommandText);
+            }
+        }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default) { Note(command); return ValueTask.FromResult(result); }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
         {
@@ -189,7 +216,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
                 await using var explain = db.Database.GetDbConnection().CreateCommand();
                 explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + command.CommandText;
                 foreach (var p in command.Parameters.Cast<NpgsqlParameter>())
+                {
                     explain.Parameters.Add(p.Clone());
+                }
+
                 Plan = (string)(await explain.ExecuteScalarAsync(ct))!;
             }
             return result;

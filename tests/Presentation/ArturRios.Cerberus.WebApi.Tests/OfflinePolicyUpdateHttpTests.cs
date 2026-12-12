@@ -118,7 +118,10 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
             Assert.Equal(HttpStatusCode.Forbidden, stale.StatusCode);
         }
         else
+        {
             Assert.True(!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind == JsonValueKind.Null);
+        }
+
         if (state != "missing")
         {
             await using var db = fixture.Context();
@@ -176,21 +179,42 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
     {
         var input = await Setup();
         if (invalid != "noIdentity")
+        {
             Authorize(RegistrationApiFixture.Token(input.Identity));
+        }
+
         using var request = Request(invalid == "noHandle" ? null : invalid == "handle" ? "invalid" : input.Handle,
             invalid == "empty" ? "" : (invalid == "bom" ? "\uFEFF" : "") + "{\"expectedPolicyRevision\":1,\"renewalEnabled\":false,\"renewalInterval\":null}");
         if (invalid == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", input.Handle);
+        }
+
         if (invalid == "query")
+        {
             request.RequestUri = new Uri("/api/accounts/me/offline-policy?ownerId=untrusted", UriKind.Relative);
+        }
+
         if (invalid == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (invalid == "media")
+        {
             request.Content!.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        }
+
         if (invalid == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (invalid == "parameter")
+        {
             request.Content!.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("extra", "value"));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -287,7 +311,10 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
                 ProfileId = state == "badProfile" ? long.MaxValue : selected
             });
             if (state == "erased")
+            {
                 db.TerminalErasures.Add(new ArturRios.Cerberus.Domain.Operations.TerminalErasure { ResourceKind = "account", ResourceId = id, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await db.SaveChangesAsync();
         }
         return (identity, id, handle);
@@ -297,7 +324,10 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
         var request = new HttpRequestMessage(HttpMethod.Put, "/api/accounts/me/offline-policy")
         { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
         if (handle is not null)
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", handle);
+        }
+
         return request;
     }
     private async Task Unchanged(Guid id)

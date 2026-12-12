@@ -89,7 +89,10 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, profile));
         var record = Create();
         if (associated)
+        {
             record = record with { Input = record.Input with { ProfileIds = [profileId] } };
+        }
+
         var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([record]));
         var store = new SyncEditsStore(fixture, s_options);
         var result = await store.UploadAsync(request, default);
@@ -161,7 +164,10 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
             if (offset >= 0)
             { Assert.True(item.ServerSequence > previous.ServerSequence); Assert.Equal(previous.Revision + 1, item.Revision); }
             else
+            {
                 Assert.Equal(previous.ServerSequence, item.ServerSequence);
+            }
+
             previous = item;
         }
     }
@@ -189,7 +195,10 @@ public partial class SyncEditsStoreTests(PostgresFixture fixture) : IClassFixtur
         var edit = Create();
         var store = new SyncEditsStore(fixture, s_options);
         if (known)
+        {
             Assert.Null((await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default)).Error);
+        }
+
         await using var db = fixture.CreateContext();
         db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = edit.ResourceId, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();

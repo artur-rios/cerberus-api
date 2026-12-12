@@ -153,9 +153,15 @@ public class ProtectionChangeTests
         var g = new CollectionGrantReplacement(grant, 1, client.WrapGrant(c.AccountId, id, grant, Guid.NewGuid(), client.Material.RecipientKey, 2, 2));
         c = c with { GrantReplacements = kind switch { "null" => null!, "nullItem" => [null!], "emptyId" => [g with { GrantId = Guid.Empty }], "zeroRevision" => [g with { ExpectedRevision = 0 }], "unsafeRevision" => [g with { ExpectedRevision = ProtocolBinary.MaxInteger + 1 }], "nullKey" => [g with { KeyEnvelope = null! }], "invalidKey" => [g with { KeyEnvelope = g.KeyEnvelope with { Format = "bad" } }], "duplicate" => [g, g], _ => [g] } };
         if (kind == "rewrapGrant")
+        {
             c = c with { Mode = "rewrap", ContentReplacements = [] };
+        }
+
         if (kind == "resourceWrappers")
+        {
             c = c with { ContentReplacements = [.. c.ContentReplacements, new ContentReplacement("record", id, 1, c.ContentReplacements[0].Envelope, new ProfileKeyWrappers("Master", client.Material.UnlockVerifier, client.Wrap(c.AccountId, "record", id, Guid.NewGuid()), null))] };
+        }
+
         Assert.False(c.IsValid());
     }
 

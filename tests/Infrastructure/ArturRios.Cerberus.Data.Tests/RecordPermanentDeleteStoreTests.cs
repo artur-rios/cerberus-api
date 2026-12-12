@@ -53,7 +53,10 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         Assert.Equal(result.Data.DeletedAt, terminal.DeletedAt);
         var events = new List<ErasureEntry>();
         await foreach (var entry in Ledger.ReadAsync(default))
+        {
             events.Add(entry);
+        }
+
         Assert.Equal(new ErasureEntry(w.Record.PublicId, "record", terminal.DeletedAt), Assert.Single(events));
         Assert.NotNull(await db.Folders.SingleOrDefaultAsync(x => x.Id == w.Items.Folder.Id));
         Assert.NotNull(await db.Collections.SingleOrDefaultAsync(x => x.Id == w.Items.Collection.Id));
@@ -86,30 +89,60 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         await using var db = fixture.CreateContext();
         var request = w.Request();
         if (kind == "stale")
+        {
             request = request with { ExpectedRevision = 99 };
+        }
+
         if (kind == "missing")
+        {
             request = request with { RecordId = Guid.NewGuid() };
+        }
+
         if (kind == "actor")
+        {
             request = request with { Actor = Guid.NewGuid() };
+        }
+
         if (kind == "handle")
+        {
             request = request with { AccessVerifier = new string('a', 64) };
+        }
+
         if (kind is "unselected" or "dangling")
         {
             var p = await AssociationSetup.Profile(fixture, w.State, w.Owner);
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, kind == "dangling" ? long.MaxValue : p));
         }
         if (kind == "expired")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+        }
+
         if (kind == "future")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.IssuedAt, DateTimeOffset.UtcNow.AddHours(1)));
+        }
+
         if (kind == "revoked")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "policy")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.PolicyRevision, 99));
+        }
+
         if (kind == "generation")
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.RevocationGeneration, 99));
+        }
+
         if (kind == "closing")
+        {
             await db.Accounts.Where(x => x.Id == w.State.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
+        }
+
         if (kind == "terminal")
         { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (kind == "ancestorTrash")
@@ -196,7 +229,9 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
             Assert.True(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
             Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId), default)).Error);
             if (!failAfterLedger)
+            {
                 throw new IOException("fixture ledger unavailable");
+            }
         }, failAfterLedger ? () => throw new IOException("fixture crash after fsync") : null);
         Assert.Equal("persistence_unavailable", (await Store(ledger).DeleteAsync(w.Request(), default)).Error);
         await using var db = fixture.CreateContext();
@@ -254,7 +289,9 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         var table = kind == "session" ? "vault_access_session" : kind;
         var id = kind switch { "account" => w.State.InternalId, "profile" => w.Selection!.Value, "collection" => w.Items.Collection.Id, "folder" => w.Items.Folder.Id, _ => w.Record.Id };
         if (kind == "session")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE handle_verifier={w.State.Verifier} FOR UPDATE");
+        }
         else
         { var lockSql = "SELECT FROM cerberus." + table + " WHERE id={0} FOR UPDATE"; await held.Database.ExecuteSqlRawAsync(lockSql, id); }
         var signal = new PermanentDeleteSetup.LockSignal(table);
@@ -306,9 +343,15 @@ internal static class PermanentDeleteSetup
         db.Records.Add(target);
         await db.SaveChangesAsync();
         if (route == "collection")
+        {
             db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = items.Collection.Id, RecordId = target.Id });
+        }
+
         if (route == "descendant")
+        {
             db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
+        }
+
         await db.SaveChangesAsync();
         long? selection = null;
         if (route != "wide")
@@ -323,7 +366,10 @@ internal static class PermanentDeleteSetup
             target = await db.Records.AsNoTracking().SingleAsync(x => x.Id == target.Id);
         }
         if (selection is not null)
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, selection));
+        }
+
         return new World(owner, key, s, items, target, selection);
     }
     internal static async Task<string> Snapshot(PostgresFixture fixture, long account)
@@ -363,8 +409,8 @@ internal static class PermanentDeleteSetup
     {
         internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("cerberus." + table) && command.CommandText.Contains("FOR ")) Reached.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("cerberus." + table) && command.CommandText.Contains("FOR ")) { Reached.TrySetResult(); } return ValueTask.FromResult(result); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("cerberus." + table) && command.CommandText.Contains("FOR ")) Reached.TrySetResult(); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("cerberus." + table) && command.CommandText.Contains("FOR ")) { Reached.TrySetResult(); } return ValueTask.FromResult(result); }
     }
 }

@@ -28,11 +28,14 @@ public partial class AccountExportStoreTests
         await using var lease = await Open(w);
         await using var reader = lease.ReadAsync(default).GetAsyncEnumerator();
         for (var i = 0; i < 32; i++)
+        {
             Assert.True(await reader.MoveNextAsync());
+        }
+
         await Marker("folder", ancestorId);
         var winner = await Snapshot(w);
         // When/Then: pending descendants depend on their captured whole ancestry, even if the ancestor row was delivered.
-        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) Assert.IsNotType<AccountExportRecord>(reader.Current); });
+        await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { Assert.IsNotType<AccountExportRecord>(reader.Current); } });
         Assert.Equal(winner, await Snapshot(w));
     }
     [FunctionalTheory]
@@ -89,7 +92,9 @@ public partial class AccountExportStoreTests
         {
             await db.TrashEntries.Where(x => x.OperationId == op.Id).ExecuteUpdateAsync(x => x.SetProperty(e => e.AssociationSnapshot, [255, 0, 129]));
             if (terminal)
+            {
                 await Marker(kind, op.RootResourceId);
+            }
             else
             { var deleted = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddHours(-721).ToUnixTimeMilliseconds()); await Dates(w, kind, deleted, deleted.AddHours(720)); await db.TrashOperations.Where(x => x.Id == op.Id).ExecuteUpdateAsync(x => x.SetProperty(o => o.DeletedAt, deleted).SetProperty(o => o.PurgeAt, deleted.AddHours(720))); }
         }
@@ -100,7 +105,10 @@ public partial class AccountExportStoreTests
         Assert.DoesNotContain(result.Entries.OfType<AccountExportRelationship>(), x => x.OperationId == op.PublicId);
         Assert.DoesNotContain(result.Entries, e => EntryIdentity(e) == (kind, op.RootResourceId));
         if (kind == "folder")
+        {
             Assert.Empty(result.Entries.OfType<AccountExportRecord>());
+        }
+
         Assert.Equal(before, await Snapshot(w));
     }
 
@@ -137,13 +145,24 @@ public partial class AccountExportStoreTests
                 _ => null
             };
             if (json is not null || damage == "invalidUtf8")
+            {
                 await db.TrashEntries.Where(x => x.OperationId == op.Id).ExecuteUpdateAsync(x => x.SetProperty(e => e.AssociationSnapshot, damage == "invalidUtf8" ? [255, 0, 129] : Encoding.UTF8.GetBytes(json!)));
+            }
+
             if (damage == "kindMismatch")
+            {
                 await db.TrashEntries.Where(x => x.OperationId == op.Id).ExecuteUpdateAsync(x => x.SetProperty(e => e.ResourceKind, "folder"));
+            }
+
             if (damage == "rootMismatch")
+            {
                 await db.TrashOperations.Where(x => x.Id == op.Id).ExecuteUpdateAsync(x => x.SetProperty(o => o.RootResourceId, Guid.NewGuid()));
+            }
+
             if (damage == "windowMismatch")
+            {
                 await db.TrashOperations.Where(x => x.Id == op.Id).ExecuteUpdateAsync(x => x.SetProperty(o => o.PurgeAt, op.PurgeAt.AddHours(1)));
+            }
         }
         var before = await Snapshot(w);
         // When/Then: no partial lease or misleading complete package escapes.
@@ -164,7 +183,10 @@ public partial class AccountExportStoreTests
         var w = await World();
         var op = await Retain(w, kind, History(kind, w));
         await using (var db = fixture.CreateContext())
+        {
             await db.TrashOperations.Where(x => x.Id == op.Id).ExecuteDeleteAsync();
+        }
+
         var before = await Snapshot(w);
         // When/Then: absence cannot become a successful incomplete portable package.
         var result = await new AccountExportStore(fixture).OpenAsync(Request(w), default);
@@ -185,7 +207,9 @@ public partial class AccountExportStoreTests
         await using (var db = fixture.CreateContext())
         {
             if (corruption == "self")
+            {
                 await db.Folders.Where(x => x.Id == w.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, w.Folder.Id));
+            }
             else if (corruption == "cycle")
             { var f = new ArturRios.Cerberus.Domain.Resources.VaultFolder { AccountId = w.Owner.InternalId, PublicId = Guid.NewGuid(), Envelope = [1], EditedAt = w.Folder.EditedAt, ParentFolderId = w.Folder.Id }; db.Folders.Add(f); await db.SaveChangesAsync(); await db.Folders.Where(x => x.Id == w.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(a => a.ParentFolderId, f.Id)); }
             else
@@ -210,7 +234,10 @@ public partial class AccountExportStoreTests
         await Retain(w, "record", [255, 0, 129]);
         await Retain(foreign, "record", [255, 0, 129]);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(s => s.Revoked, true));
+        }
+
         var before = await Snapshot(w);
         var foreignBefore = await Snapshot(foreign);
         // When/Then: denial precedes any inaccessible metadata parsing/dependency error.

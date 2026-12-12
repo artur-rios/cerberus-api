@@ -60,9 +60,14 @@ public sealed partial class RecordPermanentDeleteStoreTests
         entry.AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(snapshot with { FolderId = w.Items.Folder.PublicId }, ProtectionFixture.Json);
         await db.SaveChangesAsync();
         if (cycle)
+        {
             await db.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, w.Items.Folder.Id));
+        }
         else
+        {
             await db.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         Assert.Null((await Store().DeleteAsync(w.Request(), default)).Error);
         Assert.False(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
     }
@@ -116,7 +121,9 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var entry = await db.TrashEntries.SingleAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId);
         entry.AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(new RecordAssociationSnapshot(null, [Guid.NewGuid()], []), ProtectionFixture.Json);
         if (link == "profile")
+        {
             db.ProfileRecords.Add(new ProfileRecord { AccountId = w.State.InternalId, ProfileId = w.Selection!.Value, RecordId = w.Record.Id });
+        }
         else
         {
             db.ProfileCollections.Add(new ProfileCollection { ProfileId = w.Selection!.Value, CollectionId = w.Items.Collection.Id });
@@ -152,9 +159,13 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var result = await Store().DeleteAsync(request, default);
         Assert.Equal(foreign ? "vault_access_denied" : null, result.Error);
         if (foreign)
+        {
             Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
+        }
         else
+        {
             Assert.False(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
+        }
     }
 
     [FunctionalTheory]
@@ -176,7 +187,10 @@ public sealed partial class RecordPermanentDeleteStoreTests
         var bad = await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, second, CollectionGrantAccess.ReadOnly);
         await db.CollectionGrants.Where(x => x.Id == bad.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
         if (removeBad)
+        {
             await db.CollectionRecords.Where(x => x.RecordId == w.Record.Id && x.CollectionId == second.Id).ExecuteDeleteAsync();
+        }
+
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
         Assert.Equal(removeBad ? "vault_access_denied" : "persistence_unavailable", (await Store().DeleteAsync(new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));

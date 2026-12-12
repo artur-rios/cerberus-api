@@ -27,7 +27,10 @@ public sealed class AuthController(CommandMediator commands) : ControllerBase
     public async Task<ActionResult<DataOutput<ClosureRecoveryAuthenticationOutput?>>> ClosureLogin([FromBody] ClosureRecoveryLoginCommand command, CancellationToken cancellationToken)
     {
         if (!StrictRecoveryRequest())
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         return (await commands.ExecuteCommandAsync<ClosureRecoveryLoginCommand, ClosureRecoveryAuthenticationOutput>(command, cancellationToken))
             .ToActionResult(statusMap: ClosureRecoveryAuthenticationMessages.StatusCodes);
     }
@@ -39,7 +42,10 @@ public sealed class AuthController(CommandMediator commands) : ControllerBase
     public async Task<ActionResult<DataOutput<ClosureRecoveryAuthenticationOutput?>>> ClosureVerifyChallenge([FromBody] ClosureRecoveryVerifyChallengeCommand command, CancellationToken cancellationToken)
     {
         if (!StrictRecoveryRequest())
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         return (await commands.ExecuteCommandAsync<ClosureRecoveryVerifyChallengeCommand, ClosureRecoveryAuthenticationOutput>(command, cancellationToken))
             .ToActionResult(statusMap: ClosureRecoveryAuthenticationMessages.StatusCodes);
     }

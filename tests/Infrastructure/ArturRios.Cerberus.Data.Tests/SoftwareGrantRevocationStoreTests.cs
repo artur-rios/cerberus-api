@@ -23,7 +23,10 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         using var s = await SoftwareGrantSetup.Create(fixture);
         var create = s.Request();
         if (kind != "mixed")
+        {
             create = create with { Input = create.Input with { Targets = [.. create.Input.Targets.Where(x => x.Kind == kind)] } };
+        }
+
         Assert.Null((await new SoftwareGrantStore(fixture).GrantAsync(create, default)).Error);
         var siblingId = Guid.NewGuid();
         Assert.Null((await new SoftwareGrantStore(fixture).GrantAsync(s.Request(grant: siblingId, identity: Guid.NewGuid()), default)).Error);
@@ -90,7 +93,10 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                 break;
             case "foreign":
                 using (var other = await SoftwareGrantSetup.Create(fixture))
+                {
                     request = request with { Actor = other.Owner.Actor, AccessVerifier = other.Owner.Verifier };
+                }
+
                 break;
             case "revoked":
                 await Sql("UPDATE cerberus.software_grant SET state=1 WHERE public_id={0}", s.Grant);
@@ -127,9 +133,14 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                 var profile = await s.Profile(fixture);
                 await Sql("UPDATE cerberus.vault_access_session SET profile_id={1} WHERE handle_verifier={0}", s.Owner.Verifier, profile);
                 if (mode == "profileDeleted")
+                {
                     await Sql("UPDATE cerberus.profile SET deleted_at=statement_timestamp() WHERE id={0}", profile);
+                }
                 else
+                {
                     await Sql("INSERT INTO cerberus.terminal_erasure(resource_kind,resource_id,deleted_at) SELECT 'profile',public_id,statement_timestamp() FROM cerberus.profile WHERE id={0}", profile);
+                }
+
                 break;
             case "stale":
                 request = request with { Input = new SoftwareGrantRevocationInput(2) };
@@ -163,16 +174,23 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         {
             // This independent context commits after capture and before the first lock.
             if (kind == "profileDeleted")
+            {
                 await Sql("UPDATE cerberus.profile SET deleted_at=statement_timestamp() WHERE id={0}", profile!.Value);
+            }
             else if (kind == "profileTerminal")
+            {
                 await Sql("INSERT INTO cerberus.terminal_erasure(resource_kind,resource_id,deleted_at) SELECT 'profile',public_id,statement_timestamp() FROM cerberus.profile WHERE id={0}", profile!.Value);
+            }
             else
+            {
                 await Sql(kind switch
                 {
                     "revoked" => "UPDATE cerberus.vault_access_session SET revoked=true WHERE handle_verifier={0}",
                     "policy" => "UPDATE cerberus.vault_access_session SET policy_revision=2 WHERE handle_verifier={0}",
                     _ => "UPDATE cerberus.vault_access_session SET revocation_generation=2 WHERE handle_verifier={0}"
                 }, s.Owner.Verifier);
+            }
+
             winnerVault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
         });
         var result = await Store(new ProfileSetup.Factory(fixture, hook)).RevokeAsync(Request(s), default);
@@ -194,9 +212,14 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         var hook = new BeforeAccountLock(async () =>
         {
             if (kind == "actor")
+            {
                 await Sql("UPDATE cerberus.account SET state=1 WHERE id={0}", s.Owner.InternalId);
+            }
             else
+            {
                 Assert.Null((await Store().RevokeAsync(Request(s), default)).Error);
+            }
+
             winnerAggregate = await SoftwareGrantSetup.Aggregate(fixture, s.Grant);
             winnerVault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
         });
@@ -309,6 +332,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                 await Execute(c, "UPDATE cerberus.software_grant SET public_id=@grant WHERE public_id=@other", new NpgsqlParameter("grant", s.Grant), new NpgsqlParameter("other", other.Grant));
             }
             else
+            {
                 await Execute(c, kind switch
                 {
                     "recordOwner" => "UPDATE cerberus.software_grant_record SET account_id=@other WHERE account_id=@owner",
@@ -320,6 +344,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                 }, new NpgsqlParameter("owner", s.Owner.InternalId), new NpgsqlParameter("other", other.Owner.InternalId), new NpgsqlParameter("grant", s.Grant),
                 new NpgsqlParameter("otherGrant", other.Grant),
                 new NpgsqlParameter("target", kind == "recordTarget" ? other.Items.Record.Id : other.Items.Collection.Id));
+            }
         });
         // Changing the grant's owner makes it foreign before the first snapshot; children cannot grant authority.
         await Outcome(s, Request(s), kind == "grantOwner" ? "not_found" : "persistence_unavailable", new ProfileSetup.Factory(fixture, hook));
@@ -365,7 +390,10 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         var before = await SoftwareGrantSetup.Aggregate(fixture, s.Grant);
         var vault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
         if (stage == "before")
+        {
             ct.Cancel();
+        }
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Store(new ProfileSetup.Factory(fixture,
             new Fault(stage, new OperationCanceledException(ct.Token), ct))).RevokeAsync(Request(s), ct.Token));
         Assert.Equal(before, await SoftwareGrantSetup.Aggregate(fixture, s.Grant));
@@ -413,11 +441,11 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         private bool _written;
         private void Fail() { caller?.Cancel(); throw failure; }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
-        { if (Matches(c, stage)) Fail(); return ValueTask.FromResult(r); }
+        { if (Matches(c, stage)) { Fail(); } return ValueTask.FromResult(r); }
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default)
-        { if (Matches(c, "cas")) _written = true; return ValueTask.FromResult(r); }
+        { if (Matches(c, "cas")) { _written = true; } return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
-        { if (stage == "read" || stage == "post" && _written) Fail(); return ValueTask.FromResult(r); }
+        { if (stage == "read" || stage == "post" && _written) { Fail(); } return ValueTask.FromResult(r); }
     }
     private sealed class BeforeAccountLock(Func<Task> action) : DbCommandInterceptor
     {
@@ -448,7 +476,10 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         command.Transaction = c.Transaction;
         command.CommandText = sql;
         foreach (var parameter in parameters)
+        {
             command.Parameters.Add(parameter);
+        }
+
         await command.ExecuteNonQueryAsync();
     }
     private sealed class ThrowingFactory(Exception failure) : IDbContextFactory<AppDbContext>

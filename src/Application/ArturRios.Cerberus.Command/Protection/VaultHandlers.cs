@@ -14,15 +14,27 @@ public sealed class InitializeVaultHandler(IValidator<InitializeVaultCommand> va
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<VaultInitializationOutput?>.New;
         if (command.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
+
         var result = await store.InitializeAsync(command.Actor, command.AccountId, command.ExpectedAccountRevision, command.Material, cancellationToken);
         if (result.Error is not null)
+        {
             return output.WithError(result.Error);
+        }
+
         var data = result.Data;
         if (data is null || data.AccountId != command.AccountId || data.ProtectionRevision != 1 || data.KeyEpoch != 1 || data.RecoveryGeneration != 1)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         return output.WithData(new VaultInitializationOutput
         {
             AccountId = data.AccountId,
@@ -41,14 +53,23 @@ public sealed class IssueVaultChallengeHandler(IValidator<IssueVaultChallengeCom
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<VaultChallengeOutput?>.New;
         if (command.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
+
         var result = command.Operation == "unlock-account"
             ? await store.ChallengeAsync(command.Actor, command.RequestHash, cancellationToken)
             : await store.ChallengeAsync(command.Actor, command.Operation, command.RequestHash, cancellationToken);
         if (result.Error is not null)
+        {
             return output.WithError(result.Error);
+        }
+
         var c = result.Data;
         if (c is null || c.IdentityId != command.Actor || c.AccountId == Guid.Empty || c.ScopeId != c.AccountId
             || c.Format != "cerberus-challenge-v1" || c.Operation != command.Operation || c.ScopeKind != "account"
@@ -56,7 +77,10 @@ public sealed class IssueVaultChallengeHandler(IValidator<IssueVaultChallengeCom
             || c.KeyEpoch is <= 0 or > ProtocolBinary.MaxInteger || c.ProtectionRevision is <= 0 or > ProtocolBinary.MaxInteger
             || c.IssuedAt is < 0 or > ProtocolBinary.MaxInteger - 60 || c.ExpiresAt != c.IssuedAt + 60
             || !ProtocolBinary.TryDecode(c.Nonce, 32, out _))
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         return output.WithData(new VaultChallengeOutput { Challenge = c }).WithMessage("challenge_issued");
     }
 }
@@ -69,16 +93,28 @@ public sealed class UnlockVaultHandler(IValidator<UnlockVaultCommand> validator,
         cancellationToken.ThrowIfCancellationRequested();
         var output = DataOutput<VaultUnlockOutput?>.New;
         if (command.Actor == Guid.Empty)
+        {
             return output.WithError("authentication_required");
+        }
+
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
+        {
             return output.WithError("validation_failed");
+        }
+
         var result = await store.UnlockAsync(command.Actor, command.ExpectedProtectionRevision, command.ChallengeId, command.Proof, command.RawBody, cancellationToken);
         if (result.Error is not null)
+        {
             return output.WithError(result.Error);
+        }
+
         var data = result.Data;
         if (data is null || data.AccountId == Guid.Empty || !OpaqueAccessHandle.TryHash(data.Access, out _)
             || data.ExpiresAt <= data.IssuedAt)
+        {
             return output.WithError("persistence_unavailable");
+        }
+
         return output.WithData(new VaultUnlockOutput
         {
             AccountId = data.AccountId,

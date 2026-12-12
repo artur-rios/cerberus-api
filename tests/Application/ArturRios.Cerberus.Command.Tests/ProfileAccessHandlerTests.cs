@@ -75,7 +75,10 @@ public class ProfileAccessHandlerTests
         using var scoped = new ProtectionFixture();
         var d = Details(Material(owner, scoped, "Master")) with { ExpiresAt = null };
         if (empty)
+        {
             d = d with { Profile = d.Profile with { RecordIds = [], FolderIds = [], CollectionIds = [] } };
+        }
+
         var r = await OpenHandler(Store(open: new VaultResult<ProfileAccessDetails>(d))).HandleAsync(OpenCommand());
         Assert.True(r.Success);
         Assert.Null(r.Data!.ExpiresAt);
@@ -93,13 +96,25 @@ public class ProfileAccessHandlerTests
         var c = ChallengeCommand();
         c.SetContext(invalid == "actor" ? Guid.Empty : _actor, invalid == "id" ? Guid.Empty : _id);
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (invalid == "unsafe")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger + 1;
+        }
+
         if (invalid == "hash")
+        {
             c.RequestHash = Access + "=";
+        }
+
         if (invalid == "nullHash")
+        {
             c.RequestHash = null!;
+        }
+
         var r = await ChallengeHandler(new Mock<IProfileAccessStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.Null(r.Data);
@@ -120,9 +135,15 @@ public class ProfileAccessHandlerTests
     {
         var c = OpenCommand();
         if (invalid == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (invalid == "unsafe")
+        {
             c.ExpectedRevision = ProtocolBinary.MaxInteger + 1;
+        }
+
         c.SetContext(invalid == "actor" ? Guid.Empty : _actor, invalid == "id" ? Guid.Empty : _id, invalid == "challenge" ? Guid.Empty : _challengeId, invalid == "proof" ? "bad" : invalid == "nullProof" ? null! : s_proof, invalid == "body" ? [] : invalid == "nullBody" ? null! : invalid == "oversized" ? new byte[1048577] : s_rawBody);
         var r = await OpenHandler(new Mock<IProfileAccessStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);

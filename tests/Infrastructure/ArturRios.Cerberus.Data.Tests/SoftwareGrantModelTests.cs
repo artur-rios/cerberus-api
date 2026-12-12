@@ -51,7 +51,9 @@ public sealed class SoftwareGrantModelTests
         Assert.Equal("bytea", material.GetColumnType());
         Assert.Equal(column, material.GetColumnName(StoreObjectIdentifier.Table(table, "cerberus")));
         foreach (var field in entity.GetProperties())
+        {
             Assert.False(field.IsNullable);
+        }
     }
 
     [UnitTheory]
@@ -103,7 +105,10 @@ public sealed class SoftwareGrantMigrationTests(PostgresFixture fixture) : IClas
         await admin.OpenAsync();
         var database = "software_grants_" + Guid.NewGuid().ToString("N");
         await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{database}\"", admin))
+        {
             await create.ExecuteNonQueryAsync();
+        }
+
         try
         {
             connection.Database = database;

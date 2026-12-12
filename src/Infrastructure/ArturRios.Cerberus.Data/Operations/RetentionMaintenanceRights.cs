@@ -38,6 +38,8 @@ internal static class RetentionMaintenanceRights
               ) AS "Value"
             """).SingleAsync(ct);
         if (!permitted)
+        {
             throw new UnauthorizedAccessException("Retention execution rights are unavailable.");
+        }
     }
 }

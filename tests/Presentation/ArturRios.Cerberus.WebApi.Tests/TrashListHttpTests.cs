@@ -39,7 +39,10 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             };
             var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : kind + "s");
             using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))
+            {
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            }
+
             using var deleted = await Send(s, route + "/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 }));
             var deletion = await Success(deleted);
             expected.Add(kind, (id, deletion));
@@ -62,7 +65,9 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
             Fields(item, kind == "profile" ? [.. names, "keyWrappers"] : kind == "collection" ? [.. names, "keyEpoch"] : names);
             Assert.Equal("cerberus-content-v1", item.GetProperty("envelope").GetProperty("format").GetString());
             if (Environment.GetEnvironmentVariable("CERBERUS_CAPTURE_UC50_JSON") == "1")
+            {
                 await File.WriteAllTextAsync("/tmp/cerberus-uc50-http-" + kind + ".json", item.GetRawText());
+            }
         }
         Assert.Equal(before, await Snapshot(s));
     }
@@ -77,7 +82,10 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         var profileId = Guid.NewGuid();
         var input = new ProfileCreateInput(profileId, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", profileId, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], []);
         using (var created = await Send(s, "/api/profiles", HttpMethod.Post, Bytes(input)))
+        {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
         var hidden = await CreateTrashRecord(s, []);
         var visible = await CreateTrashRecord(s, [profileId]);
         await using var db = fixture.Context();
@@ -142,15 +150,30 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         var before = await Snapshot(s);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/trash");
         if (kind != "noBearerOversized")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
+        }
+
         if (kind != "missingAccess")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", kind == "badAccess" ? "bad" : s.Access);
+        }
+
         if (kind == "duplicateAccess")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "authority")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Owner", Guid.NewGuid().ToString());
+        }
+
         if (kind is "body" or "oversized" or "noBearerOversized")
+        {
             request.Content = new StringContent(kind == "body" ? "{}" : new string(' ', 65537));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -163,7 +186,7 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         using var keys = new ProtectionFixture();
         var s = await Setup(keys);
         using var host = new WebApplicationFactory<Program>();
-        var context = await host.Server.SendAsync(c => { c.Request.Method = "GET"; c.Request.Path = "/api/trash"; c.Request.Headers.Authorization = "Bearer " + RegistrationApiFixture.Token(s.Actor); c.Request.Headers["X-Cerberus-Vault-Access"] = kind == "empty" ? "" : s.Access; if (kind == "http2") c.Features.Set<IHttpRequestBodyDetectionFeature>(new BodyFeature()); });
+        var context = await host.Server.SendAsync(c => { c.Request.Method = "GET"; c.Request.Path = "/api/trash"; c.Request.Headers.Authorization = "Bearer " + RegistrationApiFixture.Token(s.Actor); c.Request.Headers["X-Cerberus-Vault-Access"] = kind == "empty" ? "" : s.Access; if (kind == "http2") { c.Features.Set<IHttpRequestBodyDetectionFeature>(new BodyFeature()); } });
         Assert.Equal(400, context.Response.StatusCode);
         Assert.Contains("no-store", context.Response.Headers.CacheControl.ToString());
     }
@@ -179,11 +202,17 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         await CreateTrashRecord(s, []);
         var before = await Snapshot(s);
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/trash");
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         if (kind != "missing")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "wrongScope" ? Guid.NewGuid() : null));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -202,13 +231,24 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         await using (var db = fixture.Context())
         {
             if (kind == "envelope")
+            {
                 await db.Records.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+            }
+
             if (kind == "revision")
+            {
                 await db.Records.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(r => r.Revision, 0));
+            }
+
             if (kind == "sequence")
+            {
                 await db.Records.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(r => r.ServerSequence, 0));
+            }
+
             if (kind == "deadline")
+            {
                 await db.Records.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(r => r.PurgeAt, DateTimeOffset.UtcNow.AddDays(31)));
+            }
         }
         var before = await Snapshot(s);
         using var response = await Send(s);
@@ -233,7 +273,7 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
         return new State(actor, account.PublicId, account.Id, access);
     }
     private async Task<Guid> CreateTrashRecord(State s, Guid[] profiles)
-    { var id = Guid.NewGuid(); using (var created = await Send(s, "/api/records", HttpMethod.Post, Bytes(new { recordId = id, envelope = Envelope(), editedAt = DateTimeOffset.UnixEpoch, profileIds = profiles, folderId = (Guid?)null }))) Assert.Equal(HttpStatusCode.Created, created.StatusCode); using var deleted = await Send(s, "/api/records/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 })); await Success(deleted); return id; }
+    { var id = Guid.NewGuid(); using (var created = await Send(s, "/api/records", HttpMethod.Post, Bytes(new { recordId = id, envelope = Envelope(), editedAt = DateTimeOffset.UnixEpoch, profileIds = profiles, folderId = (Guid?)null }))) { Assert.Equal(HttpStatusCode.Created, created.StatusCode); } using var deleted = await Send(s, "/api/records/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 })); await Success(deleted); return id; }
     private async Task<string> Open(State s, Profile p, ProtectionFixture scoped)
     {
         var raw = Bytes(new { expectedRevision = p.Revision });
@@ -254,7 +294,24 @@ public class TrashListHttpTests(RegistrationApiFixture fixture, SharedApiHost ap
     private static HttpRequestMessage Request(State s, string path, HttpMethod method, byte[]? body = null) { var r = new HttpRequestMessage(method, path); r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); r.Headers.Add("X-Cerberus-Vault-Access", s.Access); if (body is not null) { r.Content = new ByteArrayContent(body); r.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); } return r; }
     private async Task<HttpResponseMessage> Send(State s, string path = "/api/trash", HttpMethod? method = null, byte[]? body = null) { using var request = Request(s, path, method ?? HttpMethod.Get, body); return await Gateway.Client.SendAsync(request); }
     private static async Task<JsonElement> Success(HttpResponseMessage r, int status = 200) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.True(d.RootElement.GetProperty("success").GetBoolean()); return d.RootElement.GetProperty("data").Clone(); }
-    private static async Task Failure(HttpResponseMessage r, int status, string? error = null) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (status == 413) { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; } using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(d.RootElement.GetProperty("success").GetBoolean()); if (d.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); if (error is not null) Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString())); }
+    private static async Task Failure(HttpResponseMessage r, int status, string? error = null)
+    {
+        Assert.Equal((HttpStatusCode)status, r.StatusCode);
+        Assert.True(r.Headers.CacheControl?.NoStore);
+        if (status == 413)
+        { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; }
+        using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        Assert.False(d.RootElement.GetProperty("success").GetBoolean());
+        if (d.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
+        if (error is not null)
+        {
+            Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+    }
     private static void Fields(JsonElement e, params string[] names) => Assert.Equal(names.Order(), e.EnumerateObject().Select(x => x.Name).Order());
     private async Task<string> Snapshot(State s) { await using var db = fixture.Context(); return JsonSerializer.Serialize(new { Account = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.Id), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == s.Id).ToArrayAsync(), Operations = await db.TrashOperations.AsNoTracking().Where(x => x.AccountId == s.Id).OrderBy(x => x.Id).ToArrayAsync(), Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.Id).OrderBy(x => x.Id).ToArrayAsync(), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.Id).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.Id).OrderBy(x => x.Id).ToArrayAsync(), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.Id).OrderBy(x => x.Id).ToArrayAsync() }, ProtectionFixture.Json); }
 }

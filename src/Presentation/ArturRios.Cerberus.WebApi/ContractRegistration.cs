@@ -116,7 +116,10 @@ public static class ContractRegistration
         public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
         {
             if (schema is not OpenApiSchema { Properties: not null } target)
+            {
                 return;
+            }
+
             if (context.Type == typeof(Command.Sync.UploadSyncEditsCommand))
             {
                 var edits = (OpenApiSchema)target.Properties["edits"];
@@ -146,7 +149,10 @@ public static class ContractRegistration
             {
                 target.Required = target.Properties.Keys.ToHashSet(StringComparer.Ordinal);
                 if (context.Type == typeof(Command.Accounts.AccountDeletionOutput))
+                {
                     target.Properties["state"] = new OpenApiSchema { Type = JsonSchemaType.String, Enum = [JsonValue.Create("completed"), JsonValue.Create("pending")] };
+                }
+
                 return;
             }
             if (typeof(SyncEditInput).IsAssignableFrom(context.Type) && !context.Type.IsAbstract)
@@ -179,7 +185,10 @@ public static class ContractRegistration
             {
                 var password = target.Properties["passwordWrapper"];
                 if (!HasNullBranch(password))
+                {
                     target.Properties["passwordWrapper"] = new OpenApiSchema { AnyOf = [password, NullValue()] };
+                }
+
                 return;
             }
             if (context.Type == typeof(SyncChangeItem))
@@ -194,7 +203,10 @@ public static class ContractRegistration
                 return;
             }
             if (!typeof(SyncResourceData).IsAssignableFrom(context.Type) || context.Type == typeof(SyncResourceData))
+            {
                 return;
+            }
+
             target.AllOf?.Clear();
             target.Properties!["resourceId"] = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid" };
             target.Properties["revision"] = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int64" };
@@ -239,15 +251,24 @@ public static class ContractRegistration
             if (!export && !trashEmpty && !trashRestore && !recovery && !closure && !policyUpdate && !renewal && !syncEdits && (context.MethodInfo.DeclaringType != typeof(SoftwareGrantsController)
                 || context.MethodInfo.Name is not (nameof(SoftwareGrantsController.GrantAccess)
                     or nameof(SoftwareGrantsController.RevokeAccess))))
+            {
                 return;
+            }
+
             var content = operation.RequestBody!.Content!;
             var json = content["application/json"];
             content.Clear();
             content.Add("application/json", json);
             if (export || trashEmpty || trashRestore || recovery || closure || policyUpdate || renewal || syncEdits || context.MethodInfo.Name == nameof(SoftwareGrantsController.RevokeAccess))
+            {
                 operation.Responses!["413"].Content?.Clear();
+            }
+
             if (export)
+            {
                 ((OpenApiParameter)operation.Parameters!.Single(p => p.Name == "X-Cerberus-Vault-Access")).Required = true;
+            }
+
             if (trashRestore || context.MethodInfo.Name == nameof(SoftwareGrantsController.RevokeAccess))
             {
                 var id = operation.Parameters!.OfType<OpenApiParameter>().Single(p => p.Name == "id" && p.In == ParameterLocation.Path);

@@ -51,7 +51,10 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await using var observer = fixture.CreateContext();
             while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct.Token))
+            {
                 await Task.Delay(20, ct.Token);
+            }
+
             Assert.False(online.IsCompleted);
         }
         finally { release.TrySetResult(); }
@@ -91,7 +94,10 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using var blocker = fixture.CreateContext();
         if (change == "expiry")
+        {
             await blocker.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+        }
+
         await using var tx = await blocker.Database.BeginTransactionAsync();
         await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
         var holder = await blocker.Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"").SingleAsync();
@@ -106,13 +112,24 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
             await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await using var observer = fixture.CreateContext();
             while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct.Token))
+            {
                 await Task.Delay(20, ct.Token);
+            }
+
             if (change == "closing")
+            {
                 await blocker.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (change == "policy")
+            {
                 await blocker.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, 2));
+            }
+
             if (change == "expiry")
+            {
                 await RealTime.Past(deadline, ct.Token);
+            }
         }
         finally { await tx.CommitAsync(); }
         var result = await pending;
@@ -162,7 +179,10 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await using var observer = fixture.CreateContext();
             while (!await observer.Database.SqlQuery<bool>($"SELECT {holder}=ANY(pg_blocking_pids({waiter})) AS \"Value\"").SingleAsync(ct.Token))
+            {
                 await Task.Delay(20, ct.Token);
+            }
+
             Assert.False(upload2.IsCompleted);
         }
         finally { release.TrySetResult(); }

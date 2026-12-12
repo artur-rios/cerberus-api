@@ -18,10 +18,16 @@ public sealed class RecordListStore(IDbContextFactory<AppDbContext> factory) : I
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<RecordListPage>(Error: "authentication_required");
+        }
+
         if (request.PageSize <= 0 || request.After < 0 || request.After > ProtocolBinary.MaxInteger
             || request.Boundary is < 0 or > ProtocolBinary.MaxInteger)
+        {
             return new VaultResult<RecordListPage>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -141,14 +147,28 @@ public sealed class RecordListStore(IDbContextFactory<AppDbContext> factory) : I
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
+            {
                 return new VaultResult<RecordListPage>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
+            {
                 return new VaultResult<RecordListPage>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
+            {
                 return new VaultResult<RecordListPage>(Error: "persistence_unavailable");
+            }
+
             foreach (var evidence in JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!)
+            {
                 if (!evidence.IsBound())
+                {
                     return new VaultResult<RecordListPage>(Error: "persistence_unavailable");
+                }
+            }
+
             var items = JsonSerializer.Deserialize<Item[]>(snapshot.Items, s_json)!
                 .Select(x => new RecordListRow(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt, Convert.FromHexString(x.Envelope))).ToArray();
             return new VaultResult<RecordListPage>(new RecordListPage(items, snapshot.Boundary, snapshot.HasMore));

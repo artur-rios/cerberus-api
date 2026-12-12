@@ -77,9 +77,15 @@ public class ProfileContractsTests
         using var other = new ProtectionFixture();
         var w = client.Wrap(_owner, "profile", _id, _actor);
         if (field == "ciphertext")
+        {
             w = w with { Ciphertext = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(48)) };
+        }
+
         if (field == "signature")
+        {
             w = w with { Signature = ProtectionFixture.Encode(new byte[64]) };
+        }
+
         Assert.False(w.Verify(field == "owner" ? Guid.NewGuid() : _owner, field == "kind" ? "record" : "profile", field == "resource" ? Guid.NewGuid() : _id,
             field == "epoch" ? 2 : 1, field == "grant" ? Guid.NewGuid() : _id, field == "revision" ? 2 : 1, field == "identity" ? Guid.NewGuid() : _actor,
             field == "recipient" ? other.Material.RecipientKey : client.Material.RecipientKey, field == "author" ? other.Material.AuthorKey : client.Material.AuthorKey));
@@ -141,7 +147,10 @@ public class ProfileContractsTests
         Assert.False((next with { UnlockMode = "other" }).IsValidRotation(old));
         Assert.False((next with { UnlockVerifier = client.Material.UnlockVerifier }).IsValidRotation(old));
         if (mode == "PerProfile")
+        {
             Assert.False((next with { PasswordWrapper = old.PasswordWrapper }).IsValidRotation(old));
+        }
+
         var account = new ContentReplacement("account", _owner, 1, Envelope());
         var profile = new ContentReplacement("profile", _id, 1, Envelope() with { KeyEpoch = 2 }, next);
         var change = new ProtectionChange(_owner, 1, 1, "rotate-content", client.Rewrap(), [account, profile]);

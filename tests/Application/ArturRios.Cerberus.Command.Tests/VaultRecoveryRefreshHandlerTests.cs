@@ -76,7 +76,9 @@ public class VaultRecoveryRefreshHandlerTests
         var result = await new IssueVaultChallengeHandler(new IssueVaultChallengeValidator(), store.Object).HandleAsync(c);
         Assert.Equal(success, result.Success);
         if (!success)
+        {
             Assert.Contains("persistence_unavailable", result.Errors);
+        }
     }
     private static RecoverVaultCommand Command(ProtectionFixture client)
     {

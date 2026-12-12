@@ -33,16 +33,24 @@ public partial class AccountClosureCancellationStoreTests
         if (software)
         {
             if (fault == "id")
+            {
                 await state.SoftwareGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.PublicId, Guid.Empty));
+            }
             else
+            {
                 await state.SoftwareGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, revision));
+            }
         }
         else
         {
             if (fault == "id")
+            {
                 await state.CollectionGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.PublicId, Guid.Empty));
+            }
             else
+            {
                 await state.CollectionGrants.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, revision));
+            }
         }
         var before = await Snapshot(state, s);
         var result = await new AccountClosureCancellationStore(fixture).CancelAsync(Request(s), default);

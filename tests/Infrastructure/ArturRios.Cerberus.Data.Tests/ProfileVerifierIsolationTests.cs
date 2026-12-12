@@ -20,8 +20,13 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var store = new ProfileCreateStore(fixture);
         Assert.Null((await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, first), default)).Error);
         await using (var db = fixture.CreateContext())
+        {
             if (trashed)
+            {
                 await db.Profiles.Where(x => x.PublicId == first.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+        }
+
         var next = ProfileSetup.Input(s, owner, scoped, mode);
         var result = await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, next), default);
         Assert.Equal("validation_failed", result.Error);
@@ -66,7 +71,7 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var store = new ProfileCreateStore(fixture);
         Assert.Null((await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, first), default)).Error);
         await using (var db = fixture.CreateContext())
-        { var row = await db.Profiles.SingleAsync(x => x.PublicId == first.ProfileId); row.KeyWrappers = [1]; if (trashed) row.DeletedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); }
+        { var row = await db.Profiles.SingleAsync(x => x.PublicId == first.ProfileId); row.KeyWrappers = [1]; if (trashed) { row.DeletedAt = DateTimeOffset.UtcNow; } await db.SaveChangesAsync(); }
         var next = ProfileSetup.Input(s, owner, nextScoped);
         Assert.Equal("persistence_unavailable", (await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, next), default)).Error);
         await using var actual = fixture.CreateContext();

@@ -88,9 +88,15 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         }
         await Visibility(other, [direct.PublicId, retained.PublicId, descendant.PublicId], [addedFolder.PublicId, secondFolder.PublicId]);
         using (var response = await Read(other, "/api/records/" + oldRecord.PublicId))
+        {
             await Failure(response, 404, "not_found");
+        }
+
         using (var response = await Read(other, "/api/folders/" + oldFolder.PublicId))
+        {
             await Failure(response, 404, "not_found");
+        }
+
         Assert.Equal(grantBefore, await Grants(target.CollectionId));
         Assert.Equal(recipientBefore, await Snapshot(other));
         var current = await db.Records.AsNoTracking().Where(x => x.AccountId == s.InternalId).ToArrayAsync();
@@ -106,9 +112,14 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         // Dynamic descendants are visible without a fabricated direct membership.
         var future = await Record(s, addedFolder.PublicId);
         using (var response = await Read(other, "/api/records/" + future.PublicId))
+        {
             await Success<RecordDetailsOutput>(response);
+        }
+
         using (var response = await Read(other, "/api/collections/" + target.CollectionId))
+        {
             Assert.DoesNotContain(future.PublicId, (await Success<CollectionDetailsOutput>(response)).RecordIds);
+        }
     }
 
     [FunctionalTheory]
@@ -149,13 +160,24 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var p = await Profile(s, owner, key, mode, [target.CollectionId]);
         var actor = s with { Access = await Open(s, p, key) };
         using (var response = await Replace(actor, target.CollectionId, Replacement(records: [record.PublicId], folders: [child.PublicId])))
+        {
             await Success<SetCollectionMembershipOutput>(response);
+        }
+
         using (var response = await Replace(actor, target.CollectionId, Replacement(2)))
+        {
             await Success<SetCollectionMembershipOutput>(response);
+        }
+
         using (var response = await Read(actor, "/api/records/" + record.PublicId))
+        {
             await Failure(response, 404, "not_found");
+        }
+
         using (var response = await Read(s, "/api/records/" + record.PublicId))
+        {
             await Success<RecordDetailsOutput>(response);
+        }
     }
 
     [FunctionalTheory]
@@ -177,7 +199,10 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         if (mode != "wide")
         { var p = await Profile(s, recipient, key, mode, [target.CollectionId]); s = s with { Access = await Open(s, p, key) }; }
         using (var response = await Read(s, "/api/collections/" + target.CollectionId))
+        {
             await Success<CollectionDetailsOutput>(response);
+        }
+
         var before = await Snapshot(o);
         var otherBefore = await Snapshot(s);
         using var result = await Replace(s, target.CollectionId, Replacement(77));
@@ -211,9 +236,15 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         {
             await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, [1]).SetProperty(c => c.DeletedAt, kind == "deleted" ? DateTimeOffset.UtcNow : null));
             if (kind == "ownerClosing")
+            {
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "revoked")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+            }
+
             if (kind is "terminal" or "ownerTerminal" or "grantTerminal")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "terminal" ? target.CollectionId : kind == "ownerTerminal" ? o.AccountId : grant!.PublicId, ResourceKind = kind == "terminal" ? "collection" : kind == "ownerTerminal" ? "account" : "grant", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
@@ -243,11 +274,19 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         await using (var db = fixture.Context())
         {
             if (kind == "wrapper")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1]));
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? o.InternalId : s.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
+            }
+
             if (kind == "revision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, 2));
+            }
         }
         var before = await Snapshot(o);
         var otherBefore = await Snapshot(s);
@@ -271,17 +310,26 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var input = Replacement(records: [added.PublicId]);
         await using var db = fixture.Context();
         if (kind == "outage")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.collection RENAME TO fixture_unavailable_collection");
+        }
         else
+        {
             await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION cerberus.membership_http_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private fixture fault'; END $$; CREATE TRIGGER membership_http_fault AFTER INSERT ON cerberus.collection_record FOR EACH ROW EXECUTE FUNCTION cerberus.membership_http_fault()");
+        }
+
         try
         { using var response = await Replace(s, target.CollectionId, input); await Failure(response, 503, "persistence_unavailable"); }
         finally
         {
             if (kind == "outage")
+            {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_collection RENAME TO collection");
+            }
             else
+            {
                 await db.Database.ExecuteSqlRawAsync("DROP TRIGGER membership_http_fault ON cerberus.collection_record; DROP FUNCTION cerberus.membership_http_fault()");
+            }
         }
         Assert.Equal(before, await Snapshot(s));
         using var retry = await Replace(s, target.CollectionId, input);
@@ -310,7 +358,13 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
             await Failure(retry, 409, "revision_conflict");
             Assert.Equal(before, await Snapshot(s));
         }
-        finally { foreach (var reply in replies) reply.Dispose(); }
+        finally
+        {
+            foreach (var reply in replies)
+            {
+                reply.Dispose();
+            }
+        }
     }
 
     [FunctionalTheory]
@@ -335,15 +389,30 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         await WaitForAccountLock();
         Assert.False(pending.IsCompleted);
         if (kind == "policy")
+        {
             await held.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, a => a.PolicyRevision + 1));
+        }
+
         if (kind == "revoked")
+        {
             await held.VaultAccessSessions.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "profile")
+        {
             await held.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "link")
+        {
             await held.ProfileCollections.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync();
+        }
+
         if (kind == "deleted")
+        {
             await held.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "terminal")
         { held.TerminalErasures.Add(new TerminalErasure { ResourceId = target.CollectionId, ResourceKind = "collection", DeletedAt = DateTimeOffset.UtcNow }); await held.SaveChangesAsync(); }
         await tx.CommitAsync();
@@ -418,34 +487,73 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var target = await Create(s);
         var input = Replacement();
         if (kind == "format")
+        {
             input = input with { Envelope = input.Envelope with { Format = "unknown" } };
+        }
+
         if (kind == "epoch")
+        {
             input = input with { Envelope = input.Envelope with { KeyEpoch = 2 } };
+        }
+
         if (kind == "revision")
+        {
             input = input with { ExpectedRevision = 0 };
+        }
+
         if (kind == "unsafeRevision")
+        {
             input = input with { ExpectedRevision = ProtocolBinary.MaxInteger + 1 };
+        }
+
         if (kind == "time")
+        {
             input = input with { EditedAt = new DateTimeOffset(9, TimeSpan.Zero) };
+        }
+
         if (kind == "offset")
+        {
             input = input with { EditedAt = input.EditedAt.ToOffset(TimeSpan.FromHours(1)) };
+        }
+
         if (kind == "saltReuse")
+        {
             input = input with { Envelope = input.Envelope with { KeySalt = target.Envelope.KeySalt } };
+        }
+
         if (kind == "nonceReuse")
+        {
             input = input with { Envelope = input.Envelope with { Nonce = target.Envelope.Nonce } };
+        }
+
         var body = JsonSerializer.SerializeToNode(input, ProtectionFixture.Json)!.AsObject();
         var missing = kind switch { "missingRevision" => "expectedRevision", "missingEnvelope" => "envelope", "missingTime" => "editedAt", "missingRecords" => "recordIds", "missingFolders" => "folderIds", _ => null };
         if (missing is not null)
+        {
             body.Remove(missing);
+        }
+
         if (kind is "ownerId" or "profileIds" or "grants" or "recipientKeyEnvelope" or "keyEpoch" or "actor" or "vaultAccess" or "collectionId" or "name")
+        {
             body[kind] = null;
+        }
+
         if (kind is "nullRecords" or "nullFolders")
+        {
             body[kind == "nullRecords" ? "recordIds" : "folderIds"] = null;
+        }
+
         var id = "abcdefab-1234-4321-abcd-123456789abc";
         if (kind is "duplicateRecord" or "duplicateFolder")
+        {
             body[kind == "duplicateRecord" ? "recordIds" : "folderIds"] = new JsonArray(id, id);
+        }
+
         if (kind is "uppercaseRecord" or "uppercaseFolder" or "compactRecord" or "zeroRecord" or "zeroFolder")
+        {
             body[kind.EndsWith("Folder", StringComparison.Ordinal) ? "folderIds" : "recordIds"] = new JsonArray(kind.StartsWith("zero", StringComparison.Ordinal) ? Guid.Empty.ToString() : kind == "compactRecord" ? id.Replace("-", "") : id.ToUpperInvariant());
+        }
+
         var raw = body.ToJsonString();
         raw = kind switch { "null" => "null", "empty" => "{}", "duplicate" => raw.Insert(1, "\"expectedRevision\":1,"), "case" => raw.Replace("recordIds", "RecordIds"), "numericRevision" => raw.Replace("\"expectedRevision\":1", "\"expectedRevision\":\"1\""), "numericEpoch" => raw.Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\""), _ => raw };
         var before = await Snapshot(s);
@@ -478,23 +586,43 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var before = await Snapshot(s);
         var raw = kind == "oversized" ? Encoding.UTF8.GetBytes(new string(' ', 65537)) : kind == "utf8" ? [0xc3, 0x28] : Bytes(Replacement());
         if (kind == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var request = Request(s, Path(target.CollectionId) + (kind == "query" ? "?ownerId=secret" : ""), raw, HttpMethod.Put);
         if (kind is "missing" or "bad")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (kind == "bad")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", "bad");
+        }
+
         if (kind == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (kind is "noMedia" or "text" or "suffix" or "prefix" or "brokenMedia")
         {
             request.Content!.Headers.Remove("Content-Type");
             if (kind != "noMedia")
+            {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch { "text" => "text/json", "suffix" => "application/problem+json", "prefix" => "application/json-forged", _ => "application/json; charset=\"utf-8" });
+            }
         }
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
@@ -541,13 +669,22 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var s = await Setup(owner);
         var target = await Create(s);
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         var before = await Snapshot(s);
         using var request = Request(s, Path(target.CollectionId), Bytes(Replacement()), HttpMethod.Put);
         if (kind == "missing")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "scope")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -571,21 +708,45 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         {
             var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId);
             if (kind == "revoked")
+            {
                 session.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 session.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 session.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 session.RevocationGeneration++;
+            }
+
             if (kind == "dangling")
+            {
                 session.ProfileId = long.MaxValue;
+            }
+
             if (kind == "closing")
+            {
                 await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -604,7 +765,10 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         {
             await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM cerberus.account %' AND query LIKE '%FOR UPDATE%')", connection);
             if ((bool)(await command.ExecuteScalarAsync(timeout.Token))!)
+            {
                 return;
+            }
+
             await Task.Delay(20, timeout.Token);
         }
     }
@@ -735,9 +899,15 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         using var document = JsonDocument.Parse(raw);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
         if (document.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
         if (error is not null)
+        {
             Assert.Contains(error, document.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+
         Assert.DoesNotContain("private fixture fault", raw);
     }
     private async Task<string> Grants(Guid id) { await using var db = fixture.Context(); return JsonSerializer.Serialize(await db.CollectionGrants.AsNoTracking().Where(x => db.Collections.Any(c => c.Id == x.CollectionId && c.PublicId == id)).OrderBy(x => x.Id).ToArrayAsync()); }

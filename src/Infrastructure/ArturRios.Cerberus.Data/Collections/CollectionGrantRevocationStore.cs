@@ -21,11 +21,20 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionGrantRevocationDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
+        {
             return new VaultResult<CollectionGrantRevocationDetails>(Error: "vault_access_required");
+        }
+
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid(request.GrantId) != true)
+        {
             return new VaultResult<CollectionGrantRevocationDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -34,7 +43,10 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
             var initial = await SnapshotAsync(db, request, ct);
             var error = OwnerError(initial);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+            }
+
             var accounts = new[] { initial.OwnerPublicId, initial.RecipientPublicId!.Value };
             // Strong, canonical pair locking also serializes recipient session issuance,
             // lifecycle and protection writers without a reciprocal owner-first cycle.
@@ -42,16 +54,28 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
             var locked = await SnapshotAsync(db, request, ct);
             error = RecheckError(locked, initial);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+            }
+
             if (locked.OwnerId != initial.OwnerId || locked.RecipientId != initial.RecipientId || locked.Selection != initial.Selection)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "revision_conflict");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={locked.OwnerId} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var captured = await SnapshotAsync(db, request, ct);
             error = RecheckError(captured, locked);
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+            }
+
             if (captured.Stable != locked.Stable || captured.Grants != locked.Grants || captured.RecipientGeneration != locked.RecipientGeneration)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "revision_conflict");
+            }
+
             var item = JsonSerializer.Deserialize<Item>(captured.Item!, s_json)!;
             var grant = JsonSerializer.Deserialize<GrantRow[]>(captured.Rows, s_json)!.Single();
             async Task<string?> Recheck()
@@ -64,24 +88,37 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={captured.OwnerId} AND id={profile} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
+                {
                     return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+                }
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={captured.OwnerId} AND id={item.Id} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id={grant.Id} AND collection_id={item.Id} AND public_id={request.GrantId} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+            }
 
             // Reduction does not trust or parse the old wrapper. It is always erased.
             if (grant.Revision is <= 0 or > ProtocolBinary.MaxInteger
                 || captured.RecipientGeneration is null or <= 0 or > ProtocolBinary.MaxInteger)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             if (grant.Revision != request.Input.ExpectedRevision || grant.Revision == ProtocolBinary.MaxInteger
                 || captured.RecipientGeneration == ProtocolBinary.MaxInteger)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "revision_conflict");
+            }
+
             var revision = request.Input.ExpectedRevision + 1;
             var stamp = Guid.NewGuid();
             var parameters = Parameters(request).Concat(
@@ -114,11 +151,17 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
                 // A suppressed account update after our successful grant CAS is a
                 // persistence fault, not an optimistic conflict. Disposal rolls it back.
                 if (await db.CollectionGrants.AsNoTracking().AnyAsync(x => x.Id == grant.Id && x.ConcurrencyStamp == stamp, ct))
+                {
                     return new VaultResult<CollectionGrantRevocationDetails>(Error: "persistence_unavailable");
+                }
+
                 var current = await SnapshotAsync(db, request, ct);
                 error = RecheckError(current, captured);
                 if (error is not null)
+                {
                     return new VaultResult<CollectionGrantRevocationDetails>(Error: error);
+                }
+
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: current.Stable == captured.Stable && current.Grants == captured.Grants
                                                                                                                   && current.RecipientGeneration == captured.RecipientGeneration ? "persistence_unavailable" : "revision_conflict");
             }
@@ -129,14 +172,23 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
             if (post.Stable != captured.Stable || post.Collateral != captured.Collateral || post.RecipientGeneration != captured.RecipientGeneration + 1
                 || post.CorruptAncestry || post.Item is null || !CollectionMembershipInput.ValidIds(post.RecordIds)
                 || !CollectionMembershipInput.ValidIds(post.FolderIds))
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             var saved = await db.CollectionGrants.AsNoTracking().SingleOrDefaultAsync(x => x.PublicId == request.GrantId, ct);
             if (saved is null || saved.Id != grant.Id || saved.CollectionId != item.Id || saved.RecipientAccountId != captured.RecipientId
                 || saved.State != CollectionGrantState.Revoked || (int)saved.Access != grant.Access || saved.Revision != revision
                 || saved.ConcurrencyStamp != stamp || saved.RecipientKeyEnvelope.Length != 0)
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.CollectionGrants.AsNoTracking().AnyAsync(x => x.CollectionId == item.Id && x.RecipientAccountId == captured.RecipientId && x.State == CollectionGrantState.Active, ct))
+            {
                 return new VaultResult<CollectionGrantRevocationDetails>(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
             return new VaultResult<CollectionGrantRevocationDetails>(new CollectionGrantRevocationDetails(request.CollectionId, request.GrantId, revision));
         }
@@ -155,13 +207,25 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
     private static string? AuthorityError(Snapshot s)
     {
         if (!s.ActorActive)
+        {
             return "not_found";
+        }
+
         if (!s.Allowed)
+        {
             return "vault_access_denied";
+        }
+
         if (s.Item is null)
+        {
             return "not_found";
+        }
+
         if (!s.ForeignTarget)
+        {
             return null;
+        }
+
         var item = JsonSerializer.Deserialize<Item>(s.Item, s_json)!;
         var g = s.Native is null ? null : JsonSerializer.Deserialize<Native>(s.Native, s_json);
         return g is not null && !s.CorruptAccounts && g.Access is (int)CollectionGrantAccess.ReadOnly or (int)CollectionGrantAccess.ReadWrite
@@ -177,10 +241,15 @@ public sealed class CollectionGrantRevocationStore(IDbContextFactory<AppDbContex
     {
         var authority = AuthorityError(current);
         if (authority is not null)
+        {
             return authority;
+        }
         // Initially hidden grants are 404; loss of the captured active grant is a conflict.
         if (current.Rows == "[]" && captured.Rows != "[]")
+        {
             return "revision_conflict";
+        }
+
         return OwnerError(current) ?? (current.Stable != captured.Stable || current.Grants != captured.Grants
             || current.RecipientGeneration != captured.RecipientGeneration ? "revision_conflict" : null);
     }

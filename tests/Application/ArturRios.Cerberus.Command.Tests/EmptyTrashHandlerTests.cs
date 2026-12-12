@@ -123,9 +123,14 @@ public class EmptyTrashHandlerTests
         using var ct = new CancellationTokenSource();
         var store = new Mock<ITrashEmptyStore>(MockBehavior.Strict);
         if (kind == "caller")
+        {
             ct.Cancel();
+        }
         else
+        {
             store.Setup(s => s.EmptyAsync(new TrashEmptyRequest(s_actor, Verifier, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+        }
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(Command(), ct.Token));
     }
     [UnitTheory]

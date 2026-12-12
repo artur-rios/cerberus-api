@@ -27,7 +27,10 @@ public sealed class PostgresServer : IAsyncLifetime
         await ExecuteAsync($"CREATE DATABASE \"{Template}\"");
         await using (var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
                          .UseNpgsql(ConnectionString(Template, pooling: false)).Options))
+        {
             await context.Database.MigrateAsync();
+        }
+
         await CalibrateClockAsync();
         s_current = this;
     }
@@ -120,8 +123,13 @@ public sealed class PostgresFixture : IAsyncLifetime, IDbContextFactory<AppDbCon
     public async ValueTask DisposeAsync()
     {
         foreach (var name in _empty)
+        {
             await PostgresServer.Current.DropDatabaseAsync(name);
+        }
+
         if (_database is not null)
+        {
             await PostgresServer.Current.DropDatabaseAsync(_database);
+        }
     }
 }

@@ -27,7 +27,10 @@ public class OfflineNativeMutationTests(PostgresFixture fixture) : IClassFixture
         Assert.Null(result.Error);
         Assert.True(await db.Records.AnyAsync(x => x.PublicId == id));
         await using (var outside = fixture.CreateContext())
+        {
             Assert.False(await outside.Records.AnyAsync(x => x.PublicId == id));
+        }
+
         await outer.RollbackAsync();
         await using var final = fixture.CreateContext();
         Assert.False(await final.Records.AnyAsync(x => x.PublicId == id));
@@ -61,13 +64,25 @@ public class OfflineNativeMutationTests(PostgresFixture fixture) : IClassFixture
         await using var db = fixture.CreateContext();
         var id = kind switch { "record" => items.Record.PublicId, "folder" => items.Folder.PublicId, "collection" => items.Collection.PublicId, _ => profileInput.ProfileId };
         if (kind == "record")
+        {
             await db.Records.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.EditedAt, time));
+        }
+
         if (kind == "folder")
+        {
             await db.Folders.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.EditedAt, time));
+        }
+
         if (kind == "collection")
+        {
             await db.Collections.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.EditedAt, time));
+        }
+
         if (kind == "profile")
+        {
             await db.Profiles.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.EditedAt, time));
+        }
+
         var previous = kind == "record" ? items.Record.ServerSequence : kind == "folder" ? items.Folder.ServerSequence : kind == "collection" ? items.Collection.ServerSequence
             : await db.Profiles.Where(x => x.PublicId == id).Select(x => x.ServerSequence).SingleAsync();
         var inspect = offset == 2;
@@ -87,9 +102,14 @@ public class OfflineNativeMutationTests(PostgresFixture fixture) : IClassFixture
         Assert.Equal(offset < 0 ? "superseded" : null, error);
         Assert.Equal(offset < 0 || inspect ? 1 : 2, revision);
         if (offset < 0 || inspect)
+        {
             Assert.Equal(previous, sequence);
+        }
         else
+        {
             Assert.True(sequence > previous);
+        }
+
         Assert.Equal(offset < 0 || inspect ? time : edited, returnedTime);
     }
 }

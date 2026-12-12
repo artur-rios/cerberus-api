@@ -31,15 +31,30 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         var (work, claim) = await Pending(w, kind == "missingTerminal" ? null : kind == "otherKind" ? "folder" : "record");
         await using var db = fixture.CreateContext();
         if (kind == "expired")
+        {
             await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+        }
+
         if (kind == "stolen")
+        {
             await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimToken, Guid.NewGuid()));
+        }
+
         if (kind == "completed")
+        {
             await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.CompletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "wrongWork")
+        {
             claim = claim with { WorkId = Guid.NewGuid() };
+        }
+
         if (kind == "wrongKey")
+        {
             claim = claim with { OperationKey = "record-purge/" + Guid.NewGuid() };
+        }
+
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default));
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
@@ -57,9 +72,13 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         {
             await using var db = fixture.CreateContext();
             if (kind == "expired")
+            {
                 await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
+            }
             else
+            {
                 await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimToken, Guid.NewGuid()));
+            }
         });
         await Assert.ThrowsAsync<InvalidOperationException>(() => new RecordPurgeHandler(fixture, ledger).ExecuteAsync(claim, default));
         await using var check = fixture.CreateContext();
@@ -164,7 +183,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
             return result;
         }
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData data, int result, CancellationToken ct = default)
-        { if (Reached && Match(command)) Affected = result; return ValueTask.FromResult(result); }
+        { if (Reached && Match(command)) { Affected = result; } return ValueTask.FromResult(result); }
     }
 
     [FunctionalTheory]
@@ -185,7 +204,9 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         Assert.False(await new RetentionWorkStore(factory).TryCompleteAsync(claim, old.AddMinutes(-1), default));
         Assert.Null((await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.Id == work.Id)).CompletedAt);
         if (afterLock)
+        {
             Assert.True(hook.Reached);
+        }
     }
     private sealed class ExpireBeforeCompletion(long work) : DbCommandInterceptor
     {
@@ -200,7 +221,10 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
     {
         await using var db = fixture.CreateContext();
         if (terminalKind is not null)
+        {
             db.TerminalErasures.Add(new TerminalErasure { ResourceKind = terminalKind, ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) });
+        }
+
         var work = new RetentionWorkItem { OperationKey = "record-purge/" + w.Record.PublicId, DueAt = DateTimeOffset.UtcNow.AddMinutes(-1) };
         db.RetentionWorkItems.Add(work);
         await db.SaveChangesAsync();
@@ -213,7 +237,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
     private sealed class FailAfterDelete : DbCommandInterceptor
     {
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData data, int result, CancellationToken ct = default)
-        { if (command.CommandText.Contains("DELETE FROM cerberus.record")) throw new TimeoutException("fixture post-delete crash"); return ValueTask.FromResult(result); }
+        { if (command.CommandText.Contains("DELETE FROM cerberus.record")) { throw new TimeoutException("fixture post-delete crash"); } return ValueTask.FromResult(result); }
     }
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 }

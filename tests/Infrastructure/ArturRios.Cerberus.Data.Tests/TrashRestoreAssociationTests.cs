@@ -82,7 +82,10 @@ public partial class TrashRestoreAssociationTests(PostgresFixture fixture) : ICl
         await using (var db = fixture.CreateContext())
         {
             if (route == "direct")
+            {
                 db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p.Id, RecordId = a.Record.Id });
+            }
+
             if (route == "collection")
             { db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = a.Collection.Id }); db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }); }
             if (route == "folder")
@@ -121,7 +124,10 @@ public partial class TrashRestoreAssociationTests(PostgresFixture fixture) : ICl
         var root = await TrashRestoreSetup.TrashAsync(fixture, s, "record", a.Record.PublicId, 1, a.Record.Id, a.Record.EditedAt);
         // The original parent loses selection; the root's direct retained P link still admits the operation.
         await using (var db = fixture.CreateContext())
+        {
             await db.ProfileFolders.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync();
+        }
+
         await Select(s, p);
         var r = await Restore(s, root);
         Assert.Null(r.Error);
@@ -197,7 +203,10 @@ public partial class TrashRestoreAssociationTests(PostgresFixture fixture) : ICl
         if (!missingChild)
         { var restored = await check.Records.SingleAsync(x => x.Id == record.Id); Assert.Null(restored.DeletedAt); Assert.Equal(child.Id, restored.FolderId); }
         else
+        {
             Assert.Contains(r.Data.Omissions, x => x.AssociationKind == "resource" && x.Count == 1);
+        }
+
         Assert.Equal(priorBefore.GetRawText(), (await TrashRestoreSetup.Resource(fixture, prior)).GetRawText());
         Assert.True(await check.TrashOperations.AnyAsync(x => x.PublicId == prior.OperationId));
         Assert.True(await check.RetentionWorkItems.AnyAsync(x => x.OperationKey == "trash/" + prior.OperationId));
@@ -265,7 +274,9 @@ public partial class TrashRestoreAssociationTests(PostgresFixture fixture) : ICl
         Assert.Equal(p.Id, old.ProfileId);
         Assert.Equal(before, await TrashRestoreSetup.Protected(fixture, s));
         if (revoke)
+        {
             Assert.Contains(r.Data!.Omissions, x => x.AssociationKind == "collection" && x.Count == 1);
+        }
     }
     private Task<VaultResult<TrashRestoreDetails>> Restore(ProfileSetup.State s, TrashRestoreSetup.Root r) => new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, r.OperationId, r.Revision), default);
     private async Task<Profile> Profile(ProfileSetup.State s, ProtectionFixture keys, ProtectionFixture scoped)

@@ -18,7 +18,10 @@ internal static class ProfileProjection
             || row.Envelope is null || row.KeyWrappers is null
             || !ProfileAssociationInput.ValidIds(row.RecordIds) || !ProfileAssociationInput.ValidIds(row.FolderIds)
             || !ProfileAssociationInput.ValidIds(row.CollectionIds))
+        {
             return false;
+        }
+
         EncryptedEnvelope? envelope;
         ProfileKeyWrappers? wrappers;
         try
@@ -30,7 +33,10 @@ internal static class ProfileProjection
         if (envelope?.IsValid() != true || wrappers?.IsValid() != true || wrappers.MasterKeyWrapper.GrantId != row.ProfileId
             || wrappers.MasterKeyWrapper.RecipientIdentityId != actor || wrappers.MasterKeyWrapper.GrantRevision > row.Revision
             || wrappers.MasterKeyWrapper.KeyEpoch != envelope.KeyEpoch)
+        {
             return false;
+        }
+
         item = new ProfileListItem(row.ProfileId, row.Revision, row.ServerSequence, row.EditedAt, envelope, wrappers)
         { RecordIds = row.RecordIds, FolderIds = row.FolderIds, CollectionIds = row.CollectionIds };
         return true;

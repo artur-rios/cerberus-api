@@ -41,7 +41,10 @@ public partial class TrashExpiryHandlerTests
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await TrashRestoreSetup.Deadline(fixture, root, deadline);
         await using (var db = fixture.CreateContext())
+        {
             await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + root.OperationId).ExecuteUpdateAsync(x => x.SetProperty(w => w.DueAt, DateTimeOffset.UtcNow.AddDays(-1)));
+        }
+
         var claim = await Claim(root);
         var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,7 +78,10 @@ public partial class TrashExpiryHandlerTests
         var items = await AssociationSetup.Items(fixture, s);
         var independent = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using (var db = fixture.CreateContext())
+        {
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
+        }
+
         var deleted = await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
         Assert.Null(deleted.Error);
         var root = new TrashRestoreSetup.Root("folder", items.Folder.PublicId, items.Folder.Id, deleted.Data!.TrashOperationId, deleted.Data.Revision, deleted.Data.ServerSequence, items.Folder.EditedAt, deleted.Data.DeletedAt, deleted.Data.PurgeAt);
@@ -99,7 +105,10 @@ public partial class TrashExpiryHandlerTests
         var s = await ProfileSetup.Create(fixture, keys);
         var items = await AssociationSetup.Items(fixture, s);
         await using (var db = fixture.CreateContext())
+        {
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
+        }
+
         var deleted = await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
         Assert.Null(deleted.Error);
         var root = new TrashRestoreSetup.Root("folder", items.Folder.PublicId, items.Folder.Id, deleted.Data!.TrashOperationId, deleted.Data.Revision, deleted.Data.ServerSequence, items.Folder.EditedAt, deleted.Data.DeletedAt, deleted.Data.PurgeAt);
@@ -107,13 +116,16 @@ public partial class TrashExpiryHandlerTests
         await using (var db = fixture.CreateContext())
         { var op = await db.TrashOperations.SingleAsync(x => x.PublicId == root.OperationId); await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, op.DeletedAt).SetProperty(r => r.PurgeAt, op.PurgeAt)); }
         var calls = 0;
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (!physicalFault && ++calls == 2) throw new IOException("partial ledger"); return Task.CompletedTask; });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (!physicalFault && ++calls == 2) { throw new IOException("partial ledger"); } return Task.CompletedTask; });
         var fault = new ExpiryStatement(c => c.CommandText.StartsWith("DELETE FROM cerberus.folder", StringComparison.Ordinal), _ => throw new IOException("physical fault"));
         var claim = await Claim(root);
         await Assert.ThrowsAsync<IOException>(() => Executor(ledger, physicalFault ? new ProfileSetup.Factory(fixture, fault) : fixture).ExecuteAsync(claim, default));
         Assert.True(await Exists(root));
         await using (var db = fixture.CreateContext())
+        {
             Assert.True(await db.Records.AnyAsync(x => x.Id == items.Record.Id));
+        }
+
         Assert.Equal(physicalFault ? 2 : 1, Directory.GetFiles(_directory, "*.json").Length);
         await Expire(claim);
         await Executor().ExecuteAsync(await Claim(root), default);

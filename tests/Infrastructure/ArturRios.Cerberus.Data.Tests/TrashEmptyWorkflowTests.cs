@@ -55,7 +55,10 @@ public partial class TrashEmptyStoreTests
         var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () =>
         {
             if (injected)
+            {
                 return;
+            }
+
             injected = true;
             await using (var db = fixture.CreateContext())
             { oldToken = (await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId)).ClaimToken!.Value; }
@@ -85,7 +88,7 @@ public partial class TrashEmptyStoreTests
         var first = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         TrashRestoreSetup.Root? later = null;
         var injected = false;
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { if (injected) return; injected = true; later = await TrashRestoreSetup.RootAsync(fixture, s, keys, "collection"); });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { if (injected) { return; } injected = true; later = await TrashRestoreSetup.RootAsync(fixture, s, keys, "collection"); });
         var result = await Store(ledger).EmptyAsync(Request(s), default);
         Assert.Null(result.Error);
         Assert.Equal(1, result.Data!.TotalPurged);
@@ -106,7 +109,7 @@ public partial class TrashEmptyStoreTests
         var first = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         var second = await TrashRestoreSetup.RootAsync(fixture, s, keys, "folder");
         var calls = 0;
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == 2) throw new IOException("fixture partial ledger outage"); return Task.CompletedTask; });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, () => { if (++calls == 2) { throw new IOException("fixture partial ledger outage"); } return Task.CompletedTask; });
         Assert.Equal("persistence_unavailable", (await Store(ledger).EmptyAsync(Request(s), default)).Error);
         Assert.True(await Exists(first));
         Assert.True(await Exists(second));
@@ -142,9 +145,14 @@ public partial class TrashEmptyStoreTests
         var hook = new AfterPurge(table, () => { if (cancel) { ct.Cancel(); throw new OperationCanceledException(ct.Token); } throw new TimeoutException("fixture physical purge failure"); });
         var store = Store(factory: new ProfileSetup.Factory(fixture, hook));
         if (cancel)
+        {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.EmptyAsync(Request(s), ct.Token));
+        }
         else
+        {
             Assert.Equal("persistence_unavailable", (await store.EmptyAsync(Request(s), default)).Error);
+        }
+
         Assert.True(hook.Reached);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
         Assert.True(await Exists(root));

@@ -14,7 +14,10 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using (var db = fixture.CreateContext())
+        {
             await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteDeleteAsync();
+        }
+
         var r = await Store(new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("no cipher ledger entry needed"))).EmptyAsync(Request(s), default);
         Assert.Null(r.Error);
         Assert.Equal(0, r.Data!.TotalPurged);

@@ -31,23 +31,34 @@ public sealed class SoftwareSecretsController(QueryMediator queries) : Controlle
             || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers.Keys.Any(x => x.StartsWith("X-Cerberus-", StringComparison.OrdinalIgnoreCase))
             || !Canonical(grantId, out var grant) || !Canonical(id, out var target))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         Guid? collection = null;
         if (Request.Query.ContainsKey("collectionId"))
         {
             if (!Canonical(collectionId, out var parsed))
+            {
                 return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+            }
+
             collection = parsed;
         }
         var input = new SoftwareSecretInput(grant, kind ?? "", target, collection);
         if (!input.IsValid())
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
         // The middleware authenticated these claims. The live check uses this same original bearer.
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var application) || !Guid.TryParse(User.FindFirst("scopeId")?.Value, out var scope)
             || !Guid.TryParse(User.FindFirst("credentialId")?.Value, out var credential)
             || !long.TryParse(User.FindFirst("exp")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var expiry)
             || expiry <= 0 || expiry > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var identity = new SoftwareIdentity(application, scope, credential, DateTimeOffset.FromUnixTimeSeconds(expiry));
         var bearer = Request.Headers.Authorization.ToString()[7..];
         var result = await queries.ExecuteQueryAsync<GetSoftwareSecretQuery, SoftwareSecretOutput>(new GetSoftwareSecretQuery(identity, bearer, input), cancellationToken);

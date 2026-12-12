@@ -113,7 +113,9 @@ public class FoundationHostTests : WebApiTest<Program>
     {
         base.Dispose(disposing);
         if (disposing)
+        {
             TestEnvironment.Restore();
+        }
     }
 
     private static class TestEnvironment
@@ -158,10 +160,15 @@ public class FoundationHostTests : WebApiTest<Program>
         public static void Restore()
         {
             foreach (var (key, value) in s_previous)
+            {
                 Environment.SetEnvironmentVariable(key, value);
+            }
+
             s_previous.Clear();
             if (s_ledger is not null && Directory.Exists(s_ledger))
+            {
                 Directory.Delete(s_ledger, recursive: true);
+            }
         }
     }
 }

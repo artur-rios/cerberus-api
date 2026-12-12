@@ -56,9 +56,15 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         var protectedOwner = await Protected(s);
         var protectedRecipient = await Protected(other);
         using (var get = await Read(selectedRecipient, "/api/records/" + record.PublicId))
+        {
             await Success<RecordDetailsOutput>(get, 200);
+        }
+
         using (var get = await Read(selectedRecipient, "/api/folders/" + folder.PublicId))
+        {
             await Success<FolderDetailsOutput>(get, 200);
+        }
+
         using var response = await Trash(actor, target.CollectionId);
         var output = await Success<DeleteCollectionOutput>(response, 200);
         await Trashed(s, original, output);
@@ -145,7 +151,10 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         var target = await Create(s);
         var before = await Snapshot(s);
         using (var stale = await Trash(s, target.CollectionId, 2))
+        {
             await Failure(stale, 409, "revision_conflict");
+        }
+
         Assert.Equal(before, await Snapshot(s));
         await using var db = fixture.Context();
         var original = await db.Collections.AsNoTracking().SingleAsync(x => x.PublicId == target.CollectionId);
@@ -155,7 +164,13 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
             await Trashed(s, original, await Success<DeleteCollectionOutput>(Assert.Single(replies, x => x.StatusCode == HttpStatusCode.OK), 200));
             await Failure(Assert.Single(replies, x => x.StatusCode != HttpStatusCode.OK), 404, "not_found");
         }
-        finally { foreach (var response in replies) response.Dispose(); }
+        finally
+        {
+            foreach (var response in replies)
+            {
+                response.Dispose();
+            }
+        }
         var after = await Snapshot(s);
         using var retry = await Trash(s, target.CollectionId);
         await Failure(retry, 404, "not_found");
@@ -181,23 +196,40 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         await Grant(s, owner, other, recipient, target.CollectionId);
         await using var db = fixture.Context();
         if (kind == "sequence")
+        {
             await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.ServerSequence, 0));
+        }
+
         if (kind == "revision")
+        {
             await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.Revision, 0));
+        }
+
         var before = await Snapshot(s);
         var recipientBefore = await Snapshot(other);
         if (kind == "outage")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.collection RENAME TO fixture_unavailable_collection");
+        }
+
         if (kind == "queue")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.retention_work_item ADD CONSTRAINT fixture_collection_queue CHECK (operation_key NOT LIKE 'trash/%') NOT VALID");
+        }
+
         try
         { using var response = await Trash(s, target.CollectionId); await Failure(response, 503, "persistence_unavailable"); }
         finally
         {
             if (kind == "outage")
+            {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_collection RENAME TO collection");
+            }
+
             if (kind == "queue")
+            {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.retention_work_item DROP CONSTRAINT fixture_collection_queue");
+            }
         }
         Assert.Equal(before, await Snapshot(s));
         Assert.Equal(recipientBefore, await Snapshot(other));
@@ -243,9 +275,15 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         var body = new JsonObject { ["expectedRevision"] = 1 };
         var fields = new[] { "actor", "vaultAccess", "collectionId", "ownerId", "profileIds", "recordIds", "folderIds", "grants", "keyEpoch", "keyWrappers", "envelope", "editedAt", "trashOperationId", "deletedAt", "purgeAt" };
         if (fields.Contains(kind))
+        {
             body[kind] = null;
+        }
+
         if (kind == "unknown")
+        {
             body["secret"] = null;
+        }
+
         var raw = kind switch
         {
             "zero" => "{\"expectedRevision\":0}",
@@ -274,7 +312,10 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
     {
         var node = JsonSerializer.SerializeToNode(value)!.AsObject();
         foreach (var property in new[] { "Revision", "ServerSequence", "ConcurrencyStamp" }.Concat(exclude))
+        {
             node.Remove(property);
+        }
+
         return node.ToJsonString();
     }
     private static HttpRequestMessage Delete(State s, string path, byte[] body) { var request = Request(s, body, path); request.Method = HttpMethod.Delete; return request; }
@@ -328,7 +369,10 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         if (mode != "wide")
         { var p = await Profile(s, recipient, key, mode: mode, collections: [target.CollectionId]); s = s with { Access = await Open(s, p, key) }; }
         using (var get = await Read(s, "/api/collections/" + target.CollectionId))
+        {
             await Success<CollectionDetailsOutput>(get, 200);
+        }
+
         var before = await Snapshot(o);
         var actorBefore = await Snapshot(s);
         using var response = await Trash(s, target.CollectionId, 77);
@@ -362,9 +406,15 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         {
             await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, [1]).SetProperty(c => c.DeletedAt, kind == "deleted" ? DateTimeOffset.UtcNow : null));
             if (kind == "ownerClosing")
+            {
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "revoked")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+            }
+
             if (kind is "terminal" or "ownerTerminal" or "grantTerminal")
             { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "terminal" ? target.CollectionId : kind == "ownerTerminal" ? o.AccountId : grant!.PublicId, ResourceKind = kind == "terminal" ? "collection" : kind == "ownerTerminal" ? "account" : "grant", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
@@ -393,13 +443,24 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         await using (var db = fixture.Context())
         {
             if (kind == "wrapper")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, [1]));
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? o.InternalId : s.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
+            }
+
             if (kind == "epoch")
+            {
                 await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyEpoch, 2));
+            }
+
             if (kind == "revision")
+            {
                 await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 2));
+            }
         }
         var before = await Snapshot(o);
         var actorBefore = await Snapshot(s);
@@ -436,18 +497,33 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         var before = await Snapshot(s);
         var raw = kind == "oversized" ? Encoding.UTF8.GetBytes(new string(' ', 65537)) : kind == "utf8" ? [0xc3, 0x28] : Bytes(new { expectedRevision = 1 });
         if (kind == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var req = Delete(s, "/api/collections/" + target.CollectionId + (kind == "query" ? "?ownerId=secret" : ""), raw);
         if (kind == "missing")
+        {
             req.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (kind == "bad")
         { req.Headers.Remove("X-Cerberus-Vault-Access"); req.Headers.Add("X-Cerberus-Vault-Access", "bad"); }
         if (kind == "duplicate")
+        {
             req.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "compression")
+        {
             req.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind == "charset")
+        {
             req.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         using var r = await Gateway.Client.SendAsync(req);
         await Failure(r, status);
         Assert.Equal(before, await Snapshot(s));
@@ -505,7 +581,7 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
     [InlineData("deleted", 401)]
     [InlineData("unavailable", 503)]
     public async Task GivenInvalidCurrentIdentity_WhenTrashing_ThenRejectWithoutPersistence(string kind, int status)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); if (kind is "deleted" or "unavailable") fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable"); var before = await Snapshot(s); using var req = Delete(s, "/api/collections/" + target.CollectionId, Bytes(new { expectedRevision = 1 })); if (kind == "missing") req.Headers.Authorization = null; if (kind == "scope") req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid())); using var r = await Gateway.Client.SendAsync(req); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); if (kind is "deleted" or "unavailable") { fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable"); } var before = await Snapshot(s); using var req = Delete(s, "/api/collections/" + target.CollectionId, Bytes(new { expectedRevision = 1 })); if (kind == "missing") { req.Headers.Authorization = null; } if (kind == "scope") { req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid())); } using var r = await Gateway.Client.SendAsync(req); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("closing", 404)]
     [InlineData("terminal", 404)]
@@ -516,7 +592,7 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
     [InlineData("generation", 403)]
     [InlineData("dangling", 403)]
     public async Task GivenInvalidCurrentActorState_WhenTrashing_ThenNoMutation(string kind, int status)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) { var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "dangling") v.ProfileId = long.MaxValue; if (kind == "closing") await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); if (kind == "terminal") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } var before = await Snapshot(s); using var r = await Trash(s, target.CollectionId); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) { var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "future") { v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "dangling") { v.ProfileId = long.MaxValue; } if (kind == "closing") { await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); } if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); } await db.SaveChangesAsync(); } var before = await Snapshot(s); using var r = await Trash(s, target.CollectionId); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("policy", 403)]
     [InlineData("revoked", 403)]
@@ -539,15 +615,30 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         await WaitForAccountLock();
         Assert.False(pending.IsCompleted);
         if (kind == "policy")
+        {
             await held.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.PolicyRevision, a => a.PolicyRevision + 1));
+        }
+
         if (kind == "revoked")
+        {
             await held.VaultAccessSessions.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         if (kind == "profile")
+        {
             await held.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "link")
+        {
             await held.ProfileCollections.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync();
+        }
+
         if (kind == "deleted")
+        {
             await held.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+        }
+
         if (kind == "terminal")
         { held.TerminalErasures.Add(new TerminalErasure { ResourceId = target.CollectionId, ResourceKind = "collection", DeletedAt = DateTimeOffset.UtcNow }); await held.SaveChangesAsync(); }
         await tx.CommitAsync();
@@ -567,7 +658,10 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         {
             await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM cerberus.account %' AND query LIKE '%FOR UPDATE%')", connection);
             if ((bool)(await command.ExecuteScalarAsync(timeout.Token))!)
+            {
                 return;
+            }
+
             await Task.Delay(20, timeout.Token);
         }
     }
@@ -632,6 +726,23 @@ public class CollectionTrashHttpTests(RegistrationApiFixture fixture, SharedApiH
         }
         return Assert.IsType<T>(JsonSerializer.Deserialize<DataOutput<T>>(text, ProtectionFixture.Json)!.Data);
     }
-    private static async Task Failure(HttpResponseMessage r, int status, string? error = null) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (status == 413) { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; } using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(d.RootElement.GetProperty("success").GetBoolean()); if (d.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); if (error is not null) Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString())); }
+    private static async Task Failure(HttpResponseMessage r, int status, string? error = null)
+    {
+        Assert.Equal((HttpStatusCode)status, r.StatusCode);
+        Assert.True(r.Headers.CacheControl?.NoStore);
+        if (status == 413)
+        { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; }
+        using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        Assert.False(d.RootElement.GetProperty("success").GetBoolean());
+        if (d.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
+        if (error is not null)
+        {
+            Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+    }
     private async Task<string> Snapshot(State s, bool skipMembers = false) { await using var db = fixture.Context(); return JsonSerializer.Serialize(new { Protected = await Protected(s), Operations = await db.TrashOperations.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Entries = await db.TrashEntries.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.Id == x.OperationId && o.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Queue = await db.RetentionWorkItems.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.AccountId == s.InternalId && x.OperationKey == "trash/" + o.PublicId)).OrderBy(x => x.Id).ToArrayAsync(), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => x.RecipientAccountId == s.InternalId || db.Collections.Any(c => c.Id == x.CollectionId && c.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Members = await db.CollectionRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.RecordId).ToArrayAsync(), CollectionFolders = skipMembers ? [] : await db.CollectionFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileCollections = await db.ProfileCollections.AsNoTracking().Where(x => db.Profiles.Any(p => p.Id == x.ProfileId && p.AccountId == s.InternalId)).OrderBy(x => x.ProfileId).ThenBy(x => x.CollectionId).ToArrayAsync(), Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), ProfileFolders = await db.ProfileFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileRecords = await db.ProfileRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.RecordId).ToArrayAsync() }); }
 }

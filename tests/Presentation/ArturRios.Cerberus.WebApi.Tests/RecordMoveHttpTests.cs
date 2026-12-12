@@ -74,15 +74,24 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using var get = await Read(actor, "/api/records/" + target.RecordId);
         var losesVisibility = mode.EndsWith("Folder") && route == "toRoot";
         if (losesVisibility)
+        {
             await Failure(get, 404, "not_found");
+        }
         else
+        {
             await Success<RecordDetailsOutput>(get, 200);
+        }
+
         using var list = await Read(actor, "/api/records");
         var items = (await Success<RecordListOutput>(list, 200)).Items;
         if (losesVisibility)
+        {
             Assert.DoesNotContain(items, x => x.RecordId == target.RecordId);
+        }
         else
+        {
             Assert.Contains(items, x => x.RecordId == target.RecordId);
+        }
     }
     [FunctionalTheory]
     [InlineData("Master")]
@@ -141,17 +150,28 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         using (var before = await Read(actor, "/api/records/" + target.RecordId))
         { var data = await Success<RecordDetailsOutput>(before, 200); Assert.Contains(old.PublicId, data.CollectionIds); Assert.DoesNotContain(next.PublicId, data.CollectionIds); }
         using (var response = await Move(o, target.RecordId, destination: to.PublicId))
+        {
             await Moved(original, to, await Success<MoveRecordOutput>(response, 200));
+        }
+
         Assert.Equal(links, await Links(o));
         Assert.Equal(recipientBefore, await Snapshot(s));
         using (var after = await Read(actor, "/api/records/" + target.RecordId))
         { var data = await Success<RecordDetailsOutput>(after, 200); Assert.DoesNotContain(old.PublicId, data.CollectionIds); Assert.Contains(next.PublicId, data.CollectionIds); Assert.Contains(direct.PublicId, data.CollectionIds); }
         using (var list = await Read(actor, "/api/records"))
+        {
             Assert.Contains((await Success<RecordListOutput>(list, 200)).Items, x => x.RecordId == target.RecordId);
+        }
+
         using (var gone = await Read(oldActor, "/api/records/" + target.RecordId))
+        {
             await Failure(gone, 404, "not_found");
+        }
+
         using (var oldList = await Read(oldActor, "/api/records"))
+        {
             Assert.DoesNotContain((await Success<RecordListOutput>(oldList, 200)).Items, x => x.RecordId == target.RecordId);
+        }
     }
     [FunctionalTheory]
     [InlineData("newProfile", false)]
@@ -174,14 +194,16 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var other = kind is "newProfile" or "existingProfile" or "wide" ? await Profile(s, owner, otherKey, to) : null;
         var target = await Create(s, kind == "existingProfile" ? [p.PublicId, other!.PublicId] : [p.PublicId], from.PublicId);
         await using (var db = fixture.Context())
-        { if (kind is "newCollection" or "existingCollection") { var c = new VaultCollection { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = Bytes(Envelope()), EditedAt = DateTimeOffset.UnixEpoch }; db.Collections.Add(c); await db.SaveChangesAsync(); db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = c.Id, FolderId = to.Id }); if (kind == "existingCollection") db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = c.Id, RecordId = (await Row(target.RecordId)).Id }); await db.SaveChangesAsync(); } }
+        { if (kind is "newCollection" or "existingCollection") { var c = new VaultCollection { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = Bytes(Envelope()), EditedAt = DateTimeOffset.UnixEpoch }; db.Collections.Add(c); await db.SaveChangesAsync(); db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = c.Id, FolderId = to.Id }); if (kind == "existingCollection") { db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = c.Id, RecordId = (await Row(target.RecordId)).Id }); } await db.SaveChangesAsync(); } }
         var actor = kind == "wide" ? s : s with { Access = await Open(s, p, key) };
         var before = await Snapshot(s);
         var original = await Row(target.RecordId);
         var destination = kind == "remove" ? null : to;
         using var response = await Move(actor, target.RecordId, destination: destination?.PublicId);
         if (allowed)
+        {
             await Moved(original, destination, await Success<MoveRecordOutput>(response, 200));
+        }
         else
         { await Failure(response, 404, "not_found"); Assert.Equal(before, await Snapshot(s)); }
     }
@@ -230,31 +252,64 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var body = JsonSerializer.SerializeToNode(new { expectedRevision = 1, folderId = (Guid?)null }, ProtectionFixture.Json)!.AsObject();
         var fields = new[] { "actor", "vaultAccess", "recordId", "ownerId", "profileIds", "collectionIds", "name", "fields", "keyWrappers", "envelope", "editedAt", "trashOperationId", "deletedAt", "purgeAt" };
         if (fields.Contains(kind))
+        {
             body[kind] = null;
+        }
+
         if (kind == "unknown")
+        {
             body["secret"] = null;
+        }
+
         if (kind is "zero" or "negative" or "unsafe")
+        {
             body["expectedRevision"] = kind == "zero" ? 0 : kind == "negative" ? -1 : 9007199254740992;
+        }
+
         if (kind == "missingRevision")
+        {
             body.Remove("expectedRevision");
+        }
+
         if (kind == "missingFolder")
+        {
             body.Remove("folderId");
+        }
+
         if (kind == "caseRevision")
         { body.Remove("expectedRevision"); body["ExpectedRevision"] = 1; }
         if (kind == "caseFolder")
         { body.Remove("folderId"); body["FolderId"] = null; }
         if (kind == "numericString")
+        {
             body["expectedRevision"] = "1";
+        }
+
         if (kind == "nullRevision")
+        {
             body["expectedRevision"] = null;
+        }
+
         if (kind == "fraction")
+        {
             body["expectedRevision"] = 1.5;
+        }
+
         if (kind == "overflow")
+        {
             body["expectedRevision"] = 9223372036854775808m;
+        }
+
         if (kind.StartsWith("folder"))
+        {
             body["folderId"] = kind switch { "folderZero" => Guid.Empty.ToString(), "folderBad" => "bad", "folderUppercase" => "ABCDEFAB-1234-4321-ABCD-123456789ABC", _ => "abcdefab12344321abcd123456789abc" };
+        }
+
         if (kind == "folderNumeric")
+        {
             body["folderId"] = 1;
+        }
+
         var raw = kind switch { "duplicateRevision" => "{\"expectedRevision\":1,\"expectedRevision\":1,\"folderId\":null}", "duplicateFolder" => "{\"expectedRevision\":1,\"folderId\":null,\"folderId\":null}", "null" => "null", "array" => "[]", "empty" => "", _ => body.ToJsonString() };
         var before = await Snapshot(s);
         using var req = PutFolder(s, "/api/records/" + target.RecordId, Encoding.UTF8.GetBytes(raw));
@@ -279,14 +334,17 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         { using var req = Request(s, kind == "putWinner" ? Bytes(new RecordUpdateInput(1, Envelope(), DateTimeOffset.UnixEpoch)) : Bytes(new { expectedRevision = 1 }), "/api/records/" + target.RecordId); req.Method = kind == "putWinner" ? HttpMethod.Put : HttpMethod.Delete; using var win = await Gateway.Client.SendAsync(req); Assert.Equal(HttpStatusCode.OK, win.StatusCode); }
         var before = await Snapshot(s);
         using (var retry = await Move(s, target.RecordId, destination: to.PublicId))
+        {
             await Failure(retry, kind == "trashWinner" ? 404 : 409, kind == "trashWinner" ? "not_found" : "revision_conflict");
+        }
+
         Assert.Equal(before, await Snapshot(s));
         if (kind != "trashWinner")
         { var original = await Row(target.RecordId); using var current = await Move(s, target.RecordId, 2, to.PublicId); await Moved(original, to, await Success<MoveRecordOutput>(current, 200)); }
     }
     [FunctionalFact]
     public async Task GivenDamagedOwnedCipher_WhenMoving_Then503WithoutMovingOrRepairingBytes()
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray())); var before = await Snapshot(s); using var response = await Move(s, target.RecordId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) { await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray())); } var before = await Snapshot(s); using var response = await Move(s, target.RecordId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData(CollectionGrantAccess.ReadOnly, false, false)]
     [InlineData(CollectionGrantAccess.ReadOnly, false, true)]
@@ -310,7 +368,10 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var p = await Profile(s, client, scoped, collections: [c.PublicId]);
         var actor = selected ? s with { Access = await Open(s, p, scoped) } : s;
         await using (var db = fixture.Context())
+        {
             await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray()));
+        }
+
         var before = await Snapshot(o);
         var recipient = await Snapshot(s);
         using var response = await Move(actor, target.RecordId, 99);
@@ -320,14 +381,14 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     }
     [FunctionalFact]
     public async Task GivenSelectedCollectionLinkRemovedAfterUnlock_WhenMovingForeignTarget_Then404WithoutExpandingScope()
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var target = await Create(o); var (c, _) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [target.RecordId], []); var p = await Profile(s, client, scoped, collections: [c.PublicId]); var actor = s with { Access = await Open(s, p, scoped) }; await using (var db = fixture.Context()) await db.ProfileCollections.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync(); var before = await Snapshot(o); using var response = await Move(actor, target.RecordId); await Failure(response, 404, "not_found"); Assert.Equal(before, await Snapshot(o)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var target = await Create(o); var (c, _) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [target.RecordId], []); var p = await Profile(s, client, scoped, collections: [c.PublicId]); var actor = s with { Access = await Open(s, p, scoped) }; await using (var db = fixture.Context()) { await db.ProfileCollections.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync(); } var before = await Snapshot(o); using var response = await Move(actor, target.RecordId); await Failure(response, 404, "not_found"); Assert.Equal(before, await Snapshot(o)); }
     [FunctionalTheory]
     [InlineData("sequence")]
     [InlineData("revision")]
     [InlineData("purgeWithoutTrash")]
     [InlineData("outage")]
     public async Task GivenCorruptMetadataOrPersistenceOutage_WhenMoving_Then503WithoutPartialOperation(string kind)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using var db = fixture.Context(); if (kind == "sequence") await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, 0)); if (kind == "revision") await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 0)); if (kind == "purgeWithoutTrash") await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.PurgeAt, DateTimeOffset.UtcNow.AddDays(30))); var before = await Snapshot(s); if (kind == "outage") await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.record RENAME TO fixture_unavailable_record"); try { using var response = await Move(s, target.RecordId); await Failure(response, 503, "persistence_unavailable"); } finally { if (kind == "outage") await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_record RENAME TO record"); } Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using var db = fixture.Context(); if (kind == "sequence") { await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ServerSequence, 0)); } if (kind == "revision") { await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revision, 0)); } if (kind == "purgeWithoutTrash") { await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(v => v.PurgeAt, DateTimeOffset.UtcNow.AddDays(30))); } var before = await Snapshot(s); if (kind == "outage") { await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.record RENAME TO fixture_unavailable_record"); } try { using var response = await Move(s, target.RecordId); await Failure(response, 503, "persistence_unavailable"); } finally { if (kind == "outage") { await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_record RENAME TO record"); } } Assert.Equal(before, await Snapshot(s)); }
     [FunctionalFact]
     public async Task GivenCancelledHttpCaller_WhenMoving_ThenPropagateAndPreserveRecord()
     { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); var before = await Snapshot(s); using var ct = new CancellationTokenSource(); ct.Cancel(); using var req = PutFolder(s, "/api/records/" + target.RecordId, Bytes(new { expectedRevision = 1, folderId = (Guid?)null })); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Gateway.Client.SendAsync(req, ct.Token)); Assert.Equal(before, await Snapshot(s)); }
@@ -359,9 +420,39 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         if (kind == "unselected")
         { var p = await Profile(s, owner, key); s = s with { Access = await Open(s, p, key) }; }
         await using (var db = fixture.Context())
-        { await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()).SetProperty(r => r.DeletedAt, kind == "recordTrash" ? DateTimeOffset.UtcNow : null)); if (kind == "ancestorTrash") await db.Folders.Where(x => x.Id == folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "recordTerminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = target.RecordId, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } if (kind == "ownerClosing") await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); if (kind == "revoked") await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked)); }
+        {
+            await db.Records.Where(x => x.PublicId == target.RecordId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()).SetProperty(r => r.DeletedAt, kind == "recordTrash" ? DateTimeOffset.UtcNow : null));
+            if (kind == "ancestorTrash")
+            {
+                await db.Folders.Where(x => x.Id == folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
+            if (kind == "recordTerminal")
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceId = target.RecordId, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            if (kind == "ownerClosing")
+            {
+                await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
+            if (kind == "revoked")
+            {
+                await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+            }
+        }
         await using (var db = fixture.Context())
-        { if (grant is not null) await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); if (kind is "ancestorTerminal" or "ownerTerminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "ancestorTerminal" ? folder.PublicId : o.AccountId, ResourceKind = kind == "ancestorTerminal" ? "folder" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } if (kind == "collectionTrash") await db.Collections.Where(x => db.CollectionGrants.Any(g => g.Id == grant!.Id && g.CollectionId == x.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); }
+        {
+            if (grant is not null)
+            {
+                await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray()));
+            }
+
+            if (kind is "ancestorTerminal" or "ownerTerminal")
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "ancestorTerminal" ? folder.PublicId : o.AccountId, ResourceKind = kind == "ancestorTerminal" ? "folder" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            if (kind == "collectionTrash")
+            {
+                await db.Collections.Where(x => db.CollectionGrants.Any(g => g.Id == grant!.Id && g.CollectionId == x.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
+            }
+        }
         var before = await Snapshot(o);
         using var response = await Move(s, kind == "missing" ? Guid.NewGuid() : target.RecordId, 88);
         await Failure(response, 404, "not_found");
@@ -394,18 +485,33 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
         var before = await Snapshot(s);
         var raw = kind == "oversized" ? Encoding.UTF8.GetBytes(new string(' ', 65537)) : kind == "utf8" ? [0xc3, 0x28] : Bytes(new { expectedRevision = 1, folderId = (Guid?)null });
         if (kind == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var req = PutFolder(s, "/api/records/" + target.RecordId + (kind == "query" ? "?ownerId=secret" : ""), raw);
         if (kind == "missing")
+        {
             req.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (kind == "bad")
         { req.Headers.Remove("X-Cerberus-Vault-Access"); req.Headers.Add("X-Cerberus-Vault-Access", "bad"); }
         if (kind == "duplicate")
+        {
             req.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "compression")
+        {
             req.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind == "charset")
+        {
             req.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         using var r = await Gateway.Client.SendAsync(req);
         await Failure(r, status);
         Assert.Equal(before, await Snapshot(s));
@@ -419,7 +525,7 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("deleted", 401)]
     [InlineData("unavailable", 503)]
     public async Task GivenInvalidCurrentIdentity_WhenMoving_ThenRejectWithoutPersistence(string kind, int status)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); if (kind is "deleted" or "unavailable") fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable"); var before = await Snapshot(s); using var req = PutFolder(s, "/api/records/" + target.RecordId, Bytes(new { expectedRevision = 1, folderId = (Guid?)null })); if (kind == "missing") req.Headers.Authorization = null; if (kind == "scope") req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid())); using var r = await Gateway.Client.SendAsync(req); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); if (kind is "deleted" or "unavailable") { fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable"); } var before = await Snapshot(s); using var req = PutFolder(s, "/api/records/" + target.RecordId, Bytes(new { expectedRevision = 1, folderId = (Guid?)null })); if (kind == "missing") { req.Headers.Authorization = null; } if (kind == "scope") { req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid())); } using var r = await Gateway.Client.SendAsync(req); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("closing", 404)]
     [InlineData("terminal", 404)]
@@ -430,20 +536,20 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("generation", 403)]
     [InlineData("dangling", 403)]
     public async Task GivenInvalidCurrentActorState_WhenMoving_ThenNoMutation(string kind, int status)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) { var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "dangling") v.ProfileId = long.MaxValue; if (kind == "closing") await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); if (kind == "terminal") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } var before = await Snapshot(s); using var r = await Move(s, target.RecordId, 1); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var target = await Create(s); await using (var db = fixture.Context()) { var v = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") { v.Revoked = true; } if (kind == "expired") { v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); } if (kind == "future") { v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); } if (kind == "policy") { v.PolicyRevision++; } if (kind == "generation") { v.RevocationGeneration++; } if (kind == "dangling") { v.ProfileId = long.MaxValue; } if (kind == "closing") { await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending)); } if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); } await db.SaveChangesAsync(); } var before = await Snapshot(s); using var r = await Move(s, target.RecordId, 1); await Failure(r, status); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("grant", 404)]
     [InlineData("downgrade", 403)]
     [InlineData("member", 404)]
     [InlineData("move", 404)]
     public async Task GivenCommittedSharedRelationshipChange_WhenMoving_ThenCurrentPermissionWins(string kind, int status)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var root = await Folder(o); var child = await Folder(o, root.Id); var target = await Create(o, folder: child.PublicId); var (c, g) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [], [root.Id]); using (var get = await Read(s, "/api/records/" + target.RecordId)) await Success<RecordDetailsOutput>(get, 200); await using (var db = fixture.Context()) { if (kind == "grant") await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked)); if (kind == "downgrade") await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, CollectionGrantAccess.ReadOnly)); if (kind == "member") await db.CollectionFolders.Where(x => x.CollectionId == c.Id).ExecuteDeleteAsync(); if (kind == "move") await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, (long?)null)); } var before = await Snapshot(o); using var r = await Move(s, target.RecordId, 1); await Failure(r, status); Assert.Equal(before, await Snapshot(o)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var root = await Folder(o); var child = await Folder(o, root.Id); var target = await Create(o, folder: child.PublicId); var (c, g) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [], [root.Id]); using (var get = await Read(s, "/api/records/" + target.RecordId)) { await Success<RecordDetailsOutput>(get, 200); } await using (var db = fixture.Context()) { if (kind == "grant") { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked)); } if (kind == "downgrade") { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, CollectionGrantAccess.ReadOnly)); } if (kind == "member") { await db.CollectionFolders.Where(x => x.CollectionId == c.Id).ExecuteDeleteAsync(); } if (kind == "move") { await db.Folders.Where(x => x.Id == child.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, (long?)null)); } } var before = await Snapshot(o); using var r = await Move(s, target.RecordId, 1); await Failure(r, status); Assert.Equal(before, await Snapshot(o)); }
     [FunctionalTheory]
     [InlineData("signature")]
     [InlineData("numericString")]
     [InlineData("pins")]
     public async Task GivenRelevantMalformedNativeAuthority_WhenMoving_Then503WithoutAnyContentChange(string kind)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var target = await Create(o); var (c, g) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [target.RecordId], []); await using (var db = fixture.Context()) { if (kind == "signature") await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray())); if (kind == "numericString") await db.Collections.Where(x => x.Id == c.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(c.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); if (kind == "pins") await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, "bad"u8.ToArray())); } var before = await Snapshot(o); using var r = await Move(s, target.RecordId, 1); await Failure(r, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(o)); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var s = await Setup(client); var target = await Create(o); var (c, g) = await Share(o, owner, s, client, CollectionGrantAccess.ReadWrite, [target.RecordId], []); await using (var db = fixture.Context()) { if (kind == "signature") { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, "bad"u8.ToArray())); } if (kind == "numericString") { await db.Collections.Where(x => x.Id == c.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(c.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); } if (kind == "pins") { await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, "bad"u8.ToArray())); } } var before = await Snapshot(o); using var r = await Move(s, target.RecordId, 1); await Failure(r, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(o)); }
     [FunctionalTheory]
     [InlineData("missing", 404)]
     [InlineData("foreign", 404)]
@@ -454,13 +560,13 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     [InlineData("cycle", 503)]
     [InlineData("hiddenCycle", 404)]
     public async Task GivenHiddenOrCyclicDestinationAndStaleExpectedRevision_WhenMoving_ThenCurrentScopePrecedesConflict(string kind, int status)
-    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var root = await Folder(s); var to = await Folder(s, root.Id); var target = await Create(s); if (kind == "foreign") to = await Folder(await Setup(owner)); await using (var db = fixture.Context()) { if (kind is "trash" or "ancestorTrash" or "hiddenCycle") await db.Folders.Where(x => x.Id == (kind == "trash" ? to.Id : root.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind is "terminal" or "ancestorTerminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "folder", ResourceId = kind == "terminal" ? to.PublicId : root.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } if (kind is "cycle" or "hiddenCycle") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, to.Id)); } var before = await Snapshot(s); using var response = await Move(s, target.RecordId, 99, kind == "missing" ? Guid.NewGuid() : to.PublicId); await Failure(response, status, status == 503 ? "persistence_unavailable" : "not_found"); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await Setup(owner); var root = await Folder(s); var to = await Folder(s, root.Id); var target = await Create(s); if (kind == "foreign") { to = await Folder(await Setup(owner)); } await using (var db = fixture.Context()) { if (kind is "trash" or "ancestorTrash" or "hiddenCycle") { await db.Folders.Where(x => x.Id == (kind == "trash" ? to.Id : root.Id)).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); } if (kind is "terminal" or "ancestorTerminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "folder", ResourceId = kind == "terminal" ? to.PublicId : root.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } if (kind is "cycle" or "hiddenCycle") { await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, to.Id)); } } var before = await Snapshot(s); using var response = await Move(s, target.RecordId, 99, kind == "missing" ? Guid.NewGuid() : to.PublicId); await Failure(response, status, status == 503 ? "persistence_unavailable" : "not_found"); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("signature")]
     [InlineData("pins")]
     [InlineData("quotedEpoch")]
     public async Task GivenRequiredNewInheritedNativeEnvelopeIsInvalid_WhenOwnerMoves_Then503WithoutExposingContent(string kind)
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var recipient = await Setup(client); var to = await Folder(o); var target = await Create(o); var (c, g) = await Share(o, owner, recipient, client, CollectionGrantAccess.ReadWrite, [], [to.Id]); await using (var db = fixture.Context()) { if (kind == "signature") await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); if (kind == "pins") await db.VaultProtections.Where(x => x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray())); if (kind == "quotedEpoch") await db.Collections.Where(x => x.Id == c.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(c.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); } var before = await Snapshot(o); using var response = await Move(o, target.RecordId, destination: to.PublicId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(o)); using var get = await Read(recipient, "/api/records/" + target.RecordId); await Failure(get, 404, "not_found"); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await Setup(owner); var recipient = await Setup(client); var to = await Folder(o); var target = await Create(o); var (c, g) = await Share(o, owner, recipient, client, CollectionGrantAccess.ReadWrite, [], [to.Id]); await using (var db = fixture.Context()) { if (kind == "signature") { await db.CollectionGrants.Where(x => x.Id == g.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.RecipientKeyEnvelope, "bad"u8.ToArray())); } if (kind == "pins") { await db.VaultProtections.Where(x => x.AccountId == recipient.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray())); } if (kind == "quotedEpoch") { await db.Collections.Where(x => x.Id == c.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(c.Envelope).Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\"")))); } } var before = await Snapshot(o); using var response = await Move(o, target.RecordId, destination: to.PublicId); await Failure(response, 503, "persistence_unavailable"); Assert.Equal(before, await Snapshot(o)); using var get = await Read(recipient, "/api/records/" + target.RecordId); await Failure(get, 404, "not_found"); }
 
     private static HttpRequestMessage PutFolder(State s, string path, byte[] body) { var split = path.IndexOf('?'); var uri = split < 0 ? path + "/folder" : path[..split] + "/folder" + path[split..]; var r = Request(s, body, uri); r.Method = HttpMethod.Put; return r; }
     private async Task<HttpResponseMessage> Move(State s, Guid id, long revision = 1, Guid? destination = null) { using var req = PutFolder(s, "/api/records/" + id, Bytes(new { expectedRevision = revision, folderId = destination })); return await Gateway.Client.SendAsync(req); }
@@ -489,5 +595,22 @@ public class RecordMoveHttpTests(RegistrationApiFixture fixture, SharedApiHost a
     private async Task<string> Snapshot(State s, bool skipMembers = false) { await using var db = fixture.Context(); return JsonSerializer.Serialize(new { Protected = await Protected(s), Collections = await db.Collections.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => x.RecipientAccountId == s.InternalId || db.Collections.Any(c => c.Id == x.CollectionId && c.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Members = skipMembers ? [] : await db.CollectionRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.RecordId).ToArrayAsync(), CollectionFolders = await db.CollectionFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.CollectionId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileCollections = await db.ProfileCollections.AsNoTracking().Where(x => db.Profiles.Any(p => p.Id == x.ProfileId && p.AccountId == s.InternalId)).OrderBy(x => x.ProfileId).ThenBy(x => x.CollectionId).ToArrayAsync(), Operations = await db.TrashOperations.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Entries = await db.TrashEntries.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.Id == x.OperationId && o.AccountId == s.InternalId)).OrderBy(x => x.Id).ToArrayAsync(), Queue = await db.RetentionWorkItems.AsNoTracking().Where(x => db.TrashOperations.Any(o => o.AccountId == s.InternalId && x.OperationKey == "trash/" + o.PublicId)).OrderBy(x => x.Id).ToArrayAsync(), Records = await db.Records.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(), ProfileFolders = await db.ProfileFolders.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.FolderId).ToArrayAsync(), ProfileRecords = await db.ProfileRecords.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.ProfileId).ThenBy(x => x.RecordId).ToArrayAsync() }); }
     private static async Task<T> Success<T>(HttpResponseMessage r, int status) where T : class { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (typeof(T) == typeof(MoveRecordOutput)) { using var raw = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.Equal(["folderId", "recordId", "revision", "serverSequence"], raw.RootElement.GetProperty("data").EnumerateObject().Select(x => x.Name).Order()); } var result = await r.Content.ReadFromJsonAsync<DataOutput<T>>(); Assert.True(result!.Success); return Assert.IsType<T>(result.Data); }
     private static void Fields(object value, params string[] names) { using var d = JsonDocument.Parse(JsonSerializer.Serialize(value, ProtectionFixture.Json)); Assert.Equal(names.Order(), d.RootElement.EnumerateObject().Select(x => x.Name).Order()); }
-    private static async Task Failure(HttpResponseMessage r, int status, string? error = null) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (status == 413) { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; } using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(d.RootElement.GetProperty("success").GetBoolean()); if (d.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); if (error is not null) Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString())); }
+    private static async Task Failure(HttpResponseMessage r, int status, string? error = null)
+    {
+        Assert.Equal((HttpStatusCode)status, r.StatusCode);
+        Assert.True(r.Headers.CacheControl?.NoStore);
+        if (status == 413)
+        { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; }
+        using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+        Assert.False(d.RootElement.GetProperty("success").GetBoolean());
+        if (d.RootElement.TryGetProperty("data", out var data))
+        {
+            Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
+        if (error is not null)
+        {
+            Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+    }
 }

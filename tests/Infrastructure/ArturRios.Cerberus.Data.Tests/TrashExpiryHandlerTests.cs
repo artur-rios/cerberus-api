@@ -12,7 +12,7 @@ namespace ArturRios.Cerberus.Data.Tests;
 public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "cerberus-trash-expiry-" + Guid.NewGuid().ToString("N"));
-    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
+    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) { throw new PlatformNotSupportedException(); } Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
     private IRetentionExecutor Executor(IErasureLedger? ledger = null, IDbContextFactory<AppDbContext>? factory = null) => new RetentionExecutor([new TrashExpiryHandler(factory ?? fixture, ledger ?? Ledger)]);
     [FunctionalTheory]
     [InlineData("record")]
@@ -77,5 +77,11 @@ public partial class TrashExpiryHandlerTests(PostgresFixture fixture) : IClassFi
         await using var db = fixture.CreateContext();
         return root.Kind switch { "record" => await db.Records.AnyAsync(x => x.PublicId == root.ResourceId), "folder" => await db.Folders.AnyAsync(x => x.PublicId == root.ResourceId), "collection" => await db.Collections.AnyAsync(x => x.PublicId == root.ResourceId), _ => await db.Profiles.AnyAsync(x => x.PublicId == root.ResourceId) };
     }
-    public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    public void Dispose()
+    {
+        if (Directory.Exists(_directory))
+        {
+            Directory.Delete(_directory, true);
+        }
+    }
 }

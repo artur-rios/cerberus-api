@@ -65,7 +65,10 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         { db.Records.Add(child); await db.SaveChangesAsync(); }
         await using (var db = fixture.CreateContext())
+        {
             a = a with { Folder = await db.Folders.AsNoTracking().SingleAsync(x => x.Id == a.Folder.Id) };
+        }
+
         var cascade = await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, a.Folder.PublicId, a.Folder.Revision), default);
         Assert.Null(cascade.Error);
         var r = await List(s);
@@ -95,14 +98,19 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         {
             if (route is "direct" or "directMissingParent")
+            {
                 db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p.Id, RecordId = a.Record.Id });
+            }
+
             if (route is "collection" or "collectionTrash" or "foreignCollection")
             { db.ProfileCollections.Add(new ProfileCollection { ProfileId = p.Id, CollectionId = a.Collection.Id }); db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }); }
             if (route is "folder" or "parentTrash" or "directMissingParent")
             {
                 await db.Records.Where(x => x.Id == a.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, a.Folder.Id));
                 if (route != "directMissingParent")
+                {
                     db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = p.Id, FolderId = a.Folder.Id });
+                }
             }
             await db.SaveChangesAsync();
         }
@@ -110,13 +118,25 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         {
             if (route == "collectionTrash")
+            {
                 await db.Collections.Where(x => x.Id == a.Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (route is "parentTrash" or "directMissingParent")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (route == "foreignCollection")
+            {
                 await db.ProfileCollections.Where(x => x.ProfileId == p.Id).ExecuteDeleteAsync();
+            }
+
             if (route == "badSnapshot")
+            {
                 await db.TrashEntries.Where(x => x.ResourceId == a.Record.PublicId).ExecuteUpdateAsync(x => x.SetProperty(e => e.AssociationSnapshot, "bad"u8.ToArray()));
+            }
+
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, p.Id));
         }
         var before = await Snapshot(s);
@@ -140,11 +160,20 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         {
             if (kind == "expired")
+            {
                 await db.TrashOperations.Where(x => x.PublicId == hidden.OperationId).ExecuteUpdateAsync(x => x.SetProperty(o => o.PurgeAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+            }
+
             if (kind == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = hidden.ResourceId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "missingRoot")
+            {
                 await db.Records.Where(x => x.PublicId == hidden.ResourceId).ExecuteDeleteAsync();
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -173,7 +202,10 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         Assert.Equal(second.ResourceId, Assert.Single(page.Data!.Items).ResourceId);
         Assert.False(page.Data.HasMore);
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
+        }
+
         Assert.Equal("vault_access_denied", (await Store().ListAsync(new TrashListRequest(s.Actor, s.Verifier, 1, initial.Items[0].Position, initial.Boundary), default)).Error);
     }
     [FunctionalTheory]
@@ -201,34 +233,70 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
             var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId);
             var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier);
             if (kind == "closing")
+            {
                 a.State = AccountState.ClosurePending;
+            }
+
             if (kind == "terminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind == "revoked")
+            {
                 v.Revoked = true;
+            }
+
             if (kind == "expired")
+            {
                 v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            }
+
             if (kind == "future")
+            {
                 v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            }
+
             if (kind == "policy")
+            {
                 v.PolicyRevision++;
+            }
+
             if (kind == "generation")
+            {
                 v.RevocationGeneration++;
+            }
+
             if (kind == "zeroPolicy")
+            {
                 v.PolicyRevision = 0;
+            }
+
             if (kind == "zeroGeneration")
+            {
                 v.RevocationGeneration = 0;
+            }
+
             if (kind is "noExpiry" or "disabledExpiry")
+            {
                 a.RenewalEnabled = false;
+            }
+
             if (kind is "nullExpiry" or "noExpiry")
+            {
                 v.ExpiresAt = null;
+            }
+
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
         var r = await Store().ListAsync(new TrashListRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, 10, 0, null), default);
         Assert.Equal(error, r.Error);
         if (error is not null)
+        {
             Assert.Null(r.Data);
+        }
+
         Assert.Equal(before, await Snapshot(s));
     }
     [FunctionalFact]
@@ -255,9 +323,15 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
             await db.SaveChangesAsync();
         }
         if (kind == "folder")
+        {
             Assert.Null((await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, a.Folder.PublicId, 1), default)).Error);
+        }
+
         if (kind == "collection")
+        {
             Assert.Null((await new CollectionTrashStore(fixture).TrashAsync(new CollectionTrashRequest(s.Actor, s.Verifier, a.Collection.PublicId, 1), default)).Error);
+        }
+
         if (kind == "profile")
         {
             using var otherScoped = new ProtectionFixture();
@@ -265,13 +339,20 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
             Assert.Null((await new ProfileTrashStore(fixture).TrashAsync(new ProfileTrashRequest(s.Actor, s.Verifier, other.PublicId, 1), default)).Error);
         }
         await using (var db = fixture.CreateContext())
+        {
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, p.Id));
+        }
+
         var r = await List(s);
         Assert.Null(r.Error);
         if (kind == "profile")
+        {
             Assert.Empty(r.Data!.Items);
+        }
         else
+        {
             Assert.Equal(kind, Assert.Single(r.Data!.Items).Kind);
+        }
     }
     [FunctionalTheory]
     [InlineData("signature")]
@@ -288,7 +369,9 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         {
             if (damage == "pins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, "bad"u8.ToArray()));
+            }
             else
             {
                 var row = await db.Profiles.SingleAsync(x => x.Id == p.Id);
@@ -332,15 +415,22 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
                 await db.Records.Where(x => x.PublicId == item.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, deadline.AddDays(-30)).SetProperty(r => r.PurgeAt, deadline));
             }
             else
+            {
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
+            }
         }
         var before = await Snapshot(s);
         await using var held = fixture.CreateContext();
         await using var tx = await held.Database.BeginTransactionAsync();
         if (table == "account")
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE");
+        }
         else
+        {
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE handle_verifier={s.Verifier} FOR UPDATE");
+        }
+
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var pending = new TrashListStore(new ProfileSetup.Factory(fixture, new Signal(reached, table))).ListAsync(new TrashListRequest(s.Actor, s.Verifier, 50, 0, null), ct.Token);
@@ -372,17 +462,29 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
         await using (var db = fixture.CreateContext())
         {
             if (kind == "missingParent")
+            {
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteDeleteAsync();
+            }
             else
-            { await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, a.Folder.Id)); if (kind == "hiddenCycle") await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow)); }
+            {
+                await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, a.Folder.Id));
+                if (kind == "hiddenCycle")
+                {
+                    await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow));
+                }
+            }
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, p.Id));
         }
         var r = await List(s);
         Assert.Equal(unavailable ? "persistence_unavailable" : null, r.Error);
         if (!unavailable)
+        {
             Assert.Empty(r.Data!.Items);
+        }
         else
+        {
             Assert.Null(r.Data);
+        }
     }
     [FunctionalTheory]
     [InlineData("duplicate")]
@@ -425,7 +527,7 @@ public class TrashListStoreTests(PostgresFixture fixture) : IClassFixture<Postgr
     private sealed class Signal(TaskCompletionSource reached, string table) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
-        { if (c.CommandText.Contains("cerberus." + (table == "session" ? "vault_access_session" : table), StringComparison.Ordinal) && c.CommandText.Contains("FOR SHARE", StringComparison.Ordinal)) reached.TrySetResult(); return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains("cerberus." + (table == "session" ? "vault_access_session" : table), StringComparison.Ordinal) && c.CommandText.Contains("FOR SHARE", StringComparison.Ordinal)) { reached.TrySetResult(); } return ValueTask.FromResult(r); }
     }
     private sealed class Failure : DbCommandInterceptor
     { public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) => throw new NpgsqlException("fixture private persistence details"); }

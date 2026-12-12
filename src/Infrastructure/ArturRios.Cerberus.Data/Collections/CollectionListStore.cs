@@ -18,10 +18,16 @@ public sealed class CollectionListStore(IDbContextFactory<AppDbContext> factory)
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionListPage>(Error: "authentication_required");
+        }
+
         if (request.PageSize <= 0 || request.After < 0 || request.After > ProtocolBinary.MaxInteger
             || request.Boundary is < 0 or > ProtocolBinary.MaxInteger)
+        {
             return new VaultResult<CollectionListPage>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -89,18 +95,30 @@ public sealed class CollectionListStore(IDbContextFactory<AppDbContext> factory)
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
+            {
                 return new VaultResult<CollectionListPage>(Error: "not_found");
+            }
+
             if (!snapshot.Allowed)
+            {
                 return new VaultResult<CollectionListPage>(Error: "vault_access_denied");
+            }
+
             if (snapshot.CorruptOrdering)
+            {
                 return new VaultResult<CollectionListPage>(Error: "persistence_unavailable");
+            }
+
             var grants = JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!;
             if (grants.Length > 0)
             {
                 var first = grants[0];
                 if (!CollectionGrantBinding.TryReadPins(Pins(first.RecipientMaterial, first.RecipientRevision,
                     first.RecipientEpoch, first.RecipientGeneration), out var recipient))
+                {
                     return new VaultResult<CollectionListPage>(Error: "persistence_unavailable");
+                }
+
                 var owners = new Dictionary<Guid, ProtectionMaterial>();
                 foreach (var evidence in grants)
                 {
@@ -108,11 +126,16 @@ public sealed class CollectionListStore(IDbContextFactory<AppDbContext> factory)
                     {
                         if (!CollectionGrantBinding.TryReadPins(Pins(evidence.OwnerMaterial, evidence.OwnerRevision,
                             evidence.OwnerEpoch, evidence.OwnerGeneration), out owner))
+                        {
                             return new VaultResult<CollectionListPage>(Error: "persistence_unavailable");
+                        }
+
                         owners.Add(evidence.OwnerId, owner!);
                     }
                     if (!evidence.IsBound(owner!, recipient!))
+                    {
                         return new VaultResult<CollectionListPage>(Error: "persistence_unavailable");
+                    }
                 }
             }
             var items = JsonSerializer.Deserialize<Item[]>(snapshot.Items, s_json)!

@@ -117,7 +117,10 @@ public class ListFoldersHandlerTests
         if (kind == "tamper")
         { Assert.True(ProtocolBinary.TryDecode(cursor, null, out var bytes)); bytes[^1] ^= 1; cursor = ProtocolBinary.Encode(bytes); }
         if (kind == "key")
+        {
             options.RegistrationFingerprintKey = new string('z', 40);
+        }
+
         var store = new Mock<IFolderListStore>(MockBehavior.Strict);
         var result = await new ListFoldersHandler(store.Object, options, new FolderListCursor(options)).HandleAsync(new ListFoldersQuery(
             kind == "actor" ? Guid.NewGuid() : s_actor,

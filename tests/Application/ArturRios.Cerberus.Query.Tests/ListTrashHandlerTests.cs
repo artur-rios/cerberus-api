@@ -115,7 +115,10 @@ public class ListTrashHandlerTests
         if (kind == "tamper")
         { Assert.True(ProtocolBinary.TryDecode(cursor, null, out var bytes)); bytes[^1] ^= 1; cursor = ProtocolBinary.Encode(bytes); }
         if (kind == "key")
+        {
             options.RegistrationFingerprintKey = new string('z', 40);
+        }
+
         var store = new Mock<ITrashListStore>(MockBehavior.Strict);
         var result = await new ListTrashHandler(store.Object, options, new TrashListCursor(options)).HandleAsync(new ListTrashQuery(
             kind == "actor" ? Guid.NewGuid() : s_actor,
@@ -381,9 +384,14 @@ public class ListTrashHandlerTests
         Assert.Equal(kind, wire.GetProperty("kind").GetString());
         Assert.Equal(9 + (kind is "profile" or "collection" ? 1 : 0), wire.EnumerateObject().Count());
         if (kind == "profile")
+        {
             Assert.Equal(s_actor, Assert.IsType<TrashProfileItem>(item).KeyWrappers.MasterKeyWrapper.RecipientIdentityId);
+        }
+
         if (kind == "collection")
+        {
             Assert.Equal(1, Assert.IsType<TrashCollectionItem>(item).KeyEpoch);
+        }
     }
     [UnitTheory]
     [InlineData("profile", "missing")]
@@ -403,9 +411,13 @@ public class ListTrashHandlerTests
         using var scoped = new ProtectionFixture();
         var row = TypedRow(kind, keys, scoped);
         if (kind == "collection")
+        {
             row = row with { KeyEpoch = damage == "missing" ? null : 2 };
+        }
         else if (damage is "missing" or "null" or "bad" or "duplicate")
+        {
             row = row with { KeyWrappers = damage == "missing" ? null : Encoding.UTF8.GetBytes(damage == "null" ? "null" : damage == "bad" ? "bad" : Encoding.UTF8.GetString(row.KeyWrappers!).Replace("{", "{\"unlockMode\":\"Master\",", StringComparison.Ordinal)) };
+        }
         else
         {
             var wrappers = JsonSerializer.Deserialize<ArturRios.Cerberus.Domain.Profiles.ProfileKeyWrappers>(row.KeyWrappers!, ProtectionFixture.Json)!;

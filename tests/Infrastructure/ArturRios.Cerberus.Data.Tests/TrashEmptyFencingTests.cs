@@ -25,7 +25,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { await using var db = fixture.CreateContext(); var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); if (stolen) job.ClaimToken = Guid.NewGuid(); else job.ClaimExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); await db.SaveChangesAsync(); });
+        var ledger = new PermanentDeleteSetup.LedgerBoundary(Ledger, async () => { await using var db = fixture.CreateContext(); var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId); if (stolen) { job.ClaimToken = Guid.NewGuid(); } else { job.ClaimExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); } await db.SaveChangesAsync(); });
         Assert.Equal("persistence_unavailable", (await Store(ledger).EmptyAsync(Request(s), default)).Error);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
         Assert.True(await Exists(root));
@@ -176,7 +176,7 @@ public partial class TrashEmptyStoreTests
     {
         internal bool Reached { get; private set; }
         internal int Affected { get; private set; } = -1;
-        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (Reached && match(c)) Affected = r; return ValueTask.FromResult(r); }
+        public override ValueTask<int> NonQueryExecutedAsync(DbCommand c, CommandExecutedEventData d, int r, CancellationToken ct = default) { if (Reached && match(c)) { Affected = r; } return ValueTask.FromResult(r); }
         private async Task Visit(DbCommand c) { if (!Reached && match(c)) { Reached = true; await before(c); } }
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default) { await Visit(c); return r; }
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default) { await Visit(c); return r; }

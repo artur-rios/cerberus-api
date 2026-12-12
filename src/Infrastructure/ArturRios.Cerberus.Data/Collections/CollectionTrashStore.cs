@@ -28,11 +28,20 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return new VaultResult<CollectionTrashDetails>(Error: "authentication_required");
+        }
+
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
+        {
             return new VaultResult<CollectionTrashDetails>(Error: "vault_access_required");
+        }
+
         if (request.CollectionId == Guid.Empty || !Safe(request.ExpectedRevision))
+        {
             return new VaultResult<CollectionTrashDetails>(Error: "validation_failed");
+        }
+
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -43,12 +52,18 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
             var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (account is null || account.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == account.PublicId, ct))
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "not_found");
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var initial = await SnapshotAsync(db, request, ct);
             var error = Error(initial);
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             var target = JsonSerializer.Deserialize<Item>(initial.Item!, s_json)!;
             var captured = await InventoryAsync(db, request, ct);
             var initialGraph = JsonSerializer.Deserialize<Inventory>(captured, s_json)!;
@@ -59,37 +74,60 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={account.Id} AND id=ANY({profiles}) ORDER BY public_id FOR NO KEY UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
             // The target excludes new FK memberships. Collections precede recipient content locks.
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={account.Id} AND id={target.Id} FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.folder WHERE account_id={account.Id} AND id=ANY({folders}) ORDER BY public_id FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.record WHERE account_id={account.Id} AND id=ANY({records}) ORDER BY public_id FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id=ANY({grants}) AND collection_id={target.Id} ORDER BY public_id FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile_collection WHERE collection_id={target.Id} ORDER BY profile_id FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_folder WHERE collection_id={target.Id} ORDER BY folder_id FOR UPDATE", ct);
             error = Error(await SnapshotAsync(db, request, ct));
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_record WHERE collection_id={target.Id} ORDER BY record_id FOR UPDATE", ct);
             var current = await SnapshotAsync(db, request, ct);
             error = Error(current);
             if (error is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: error);
+            }
+
             var frozen = await InventoryAsync(db, request, ct);
             var graph = JsonSerializer.Deserialize<Inventory>(frozen, s_json)!;
             // Disappearance is harmless in wide scope. Never rebuild links from the old graph.
@@ -98,19 +136,31 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
                 || graph.Resources.Except(initialGraph.Resources).Any() || graph.Grants.Except(initialGraph.Grants).Any()
                 || graph.ProfileIds.Except(initialGraph.ProfileIds).Any() || graph.FolderIds.Except(initialGraph.FolderIds).Any()
                 || graph.RecordIds.Except(initialGraph.RecordIds).Any())
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "revision_conflict");
+            }
+
             if (!Safe(target.Revision) || !Safe(target.Sequence) || !Safe(target.KeyEpoch) || !Time(target.EditedAt) || target.PurgeAt is not null)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+            }
+
             var affected = graph.Resources.Where(x => x.Active && x.AccountId == account.Id
                 && (x.Kind != "profile" || graph.ProfileIds.Contains(x.Id))).ToArray();
             var activeGrants = graph.Grants.Where(x => x.State == (int)CollectionGrantState.Active).ToArray();
             if (affected.Any(x => !Safe(x.Revision) || !Safe(x.Sequence) || !Time(x.EditedAt) || x.PurgeAt is not null)
                 || activeGrants.Any(x => !Safe(x.Revision)))
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+            }
+
             if (target.Revision != request.ExpectedRevision || target.Revision == ProtocolBinary.MaxInteger
                 || affected.Any(x => x.Revision == ProtocolBinary.MaxInteger) || activeGrants.Any(x => x.Revision == ProtocolBinary.MaxInteger)
                 || await db.TrashEntries.AnyAsync(x => x.ResourceKind == "collection" && x.ResourceId == request.CollectionId, ct))
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "revision_conflict");
+            }
+
             var snapshot = new CollectionAssociationSnapshot(
                 [.. graph.Resources.Where(x => x.Kind == "profile" && graph.ProfileIds.Contains(x.Id)).Select(x => x.PublicId).Distinct().Order()],
                 [.. graph.Resources.Where(x => x.Kind == "record").Select(x => x.PublicId).Distinct().Order()],
@@ -137,32 +187,48 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
                   AND NOT EXISTS(SELECT FROM cerberus.trash_entry e WHERE e.resource_kind='collection' AND e.resource_id=c.public_id)
                 """, parameters, ct);
             if (changed != 1)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: Error(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+            }
+
             var row = await db.Collections.AsNoTracking().SingleAsync(x => x.Id == target.Id, ct);
             if (row.PublicId != original.PublicId || row.AccountId != original.AccountId || row.Revision != original.Revision + 1
                 || !Safe(row.ServerSequence) || row.ServerSequence <= original.ServerSequence || row.ConcurrencyStamp != stamp
                 || row.KeyEpoch != original.KeyEpoch || row.EditedAt != original.EditedAt || !row.Envelope.AsSpan().SequenceEqual(original.Envelope)
                 || row.DeletedAt is null || !Time(row.DeletedAt.Value) || row.PurgeAt is null || !Time(row.PurgeAt.Value)
                 || row.PurgeAt - row.DeletedAt != TimeSpan.FromHours(720))
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+            }
+
             if (await db.ProfileCollections.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(ct) != graph.ProfileIds.Length
                 || await db.CollectionFolders.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(ct) != graph.FolderIds.Length
                 || await db.CollectionRecords.Where(x => x.CollectionId == target.Id).ExecuteDeleteAsync(ct) != graph.RecordIds.Length)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+            }
+
             foreach (var resource in affected.OrderBy(x => x.Kind == "profile" ? 0 : x.Kind == "folder" ? 1 : 2).ThenBy(x => x.PublicId))
             {
                 error = await BumpAsync(db, resource, ct);
                 if (error is not null)
+                {
                     return new VaultResult<CollectionTrashDetails>(Error: error);
+                }
             }
             foreach (var grant in activeGrants)
             {
                 if (await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.collection_grant SET state={(int)CollectionGrantState.Revoked},revision=revision+1 WHERE id={grant.Id} AND collection_id={target.Id} AND state={(int)CollectionGrantState.Active} AND revision={grant.Revision}", ct) != 1)
+                {
                     return new VaultResult<CollectionTrashDetails>(Error: "revision_conflict");
+                }
+
                 var updated = await db.CollectionGrants.AsNoTracking().SingleAsync(x => x.Id == grant.Id, ct);
                 if (updated.State != CollectionGrantState.Revoked || updated.Revision != grant.Revision + 1
                     || await db.Database.SqlQueryRaw<string>("SELECT (to_jsonb(g)-'revision'-'state')::text AS \"Value\" FROM cerberus.collection_grant g WHERE id={0}", grant.Id).SingleAsync(ct) != grant.Stable)
+                {
                     return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+                }
             }
             var operation = new TrashOperation
             {
@@ -194,7 +260,10 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
                 || savedEntry.OperationId != operation.Id || savedEntry.ResourceKind != "collection" || savedEntry.ResourceId != row.PublicId
                 || !savedEntry.AssociationSnapshot.AsSpan().SequenceEqual(entry.AssociationSnapshot)
                 || savedWork.OperationKey != work.OperationKey || savedWork.DueAt != row.PurgeAt)
+            {
                 return new VaultResult<CollectionTrashDetails>(Error: "persistence_unavailable");
+            }
+
             await tx.CommitAsync(ct);
             return new VaultResult<CollectionTrashDetails>(new CollectionTrashDetails(row.PublicId, operation.PublicId, row.Revision, row.ServerSequence, row.DeletedAt.Value, row.PurgeAt.Value));
         }
@@ -223,7 +292,10 @@ public sealed class CollectionTrashStore(IDbContextFactory<AppDbContext> factory
         var stamp = Guid.NewGuid();
         var sql = $"UPDATE cerberus.{resource.Kind} SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={{0}} WHERE id={{1}} AND account_id={{2}} AND revision={{3}} AND server_sequence={{4}} AND concurrency_stamp={{5}} AND deleted_at IS NULL AND purge_at IS NULL AND NOT EXISTS(SELECT FROM cerberus.terminal_erasure e WHERE e.resource_kind='{resource.Kind}' AND e.resource_id=cerberus.{resource.Kind}.public_id)";
         if (await db.Database.ExecuteSqlRawAsync(sql, [stamp, resource.Id, resource.AccountId, resource.Revision, resource.Sequence, resource.Stamp], ct) != 1)
+        {
             return "revision_conflict";
+        }
+
         var readSql = $"SELECT revision,server_sequence,concurrency_stamp FROM cerberus.{resource.Kind} WHERE id={{0}}";
         var stableSql = $"SELECT (to_jsonb(r)-'revision'-'server_sequence'-'concurrency_stamp')::text AS \"Value\" FROM cerberus.{resource.Kind} r WHERE id={{0}}";
         var current = await db.Database.SqlQueryRaw<Written>(readSql, resource.Id).SingleAsync(ct);

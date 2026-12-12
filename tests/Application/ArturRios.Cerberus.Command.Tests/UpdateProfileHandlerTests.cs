@@ -28,17 +28,35 @@ public class UpdateProfileHandlerTests
         var c = Command();
         c.SetContext(kind == "actor" ? Guid.Empty : _actor, kind == "missing" ? null : kind == "empty" ? "" : kind == "bad" ? "bad" : Access, kind == "id" ? Guid.Empty : _id);
         if (kind == "envelope")
+        {
             c.Envelope = null!;
+        }
+
         if (kind == "revision")
+        {
             c.ExpectedRevision = 0;
+        }
+
         if (kind == "unsafe")
+        {
             c.ExpectedRevision = 9007199254740992;
+        }
+
         if (kind == "time")
+        {
             c.EditedAt = default;
+        }
+
         if (kind == "offset")
+        {
             c.EditedAt = c.EditedAt.ToOffset(TimeSpan.FromHours(1));
+        }
+
         if (kind == "format")
+        {
             c.Envelope = c.Envelope with { Format = "unknown" };
+        }
+
         var r = await Handler(new Mock<IProfileUpdateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.Contains(error, r.Errors);
         Assert.False(r.Success);

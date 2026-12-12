@@ -54,7 +54,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s, [second, direct], [secondFolder, folder]);
         var initial = Input(s, owner, r, recipient, target, initialAccess);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var profile = await Profile(s, owner, key, mode == "wide" ? "Master" : mode, [target]);
         var actor = mode == "wide" ? s : s with { Access = await Open(s, profile, key) };
         var next = Replacement(s, owner, r, recipient, target, initial.GrantId, access: initialAccess == "read-only" ? "read-write" : "read-only");
@@ -73,7 +76,9 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
             Assert.Equal(new[] { folder, secondFolder }.Order(), data.FolderIds);
             var raw = await response.Content.ReadAsStringAsync();
             foreach (var secret in new[] { r.Actor.ToString(), r.AccountId.ToString(), s.AccountId.ToString(), profile.PublicId.ToString(), next.KeyEnvelope.Signature })
+            {
                 Assert.DoesNotContain(secret, raw);
+            }
         }
         Assert.Equal(before, await Stable(s, r, true));
         Assert.Equal(generation + 1, await Generation(r));
@@ -88,7 +93,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         foreach (var path in new[] { "/api/collections/" + target, "/api/records/" + direct, "/api/folders/" + child })
         { using var stale = await Read(r, path); await Failure(stale, 403, "vault_access_denied"); }
         using (var staleWrite = await UpdateRecord(r, direct))
+        {
             await Failure(staleWrite, 403, "vault_access_denied");
+        }
+
         var fresh = r with { Access = await Unlock(r, recipient) };
         await Visibility(fresh, [target], [direct, second, inherited], [folder, child, secondFolder]);
         using (var response = await Read(fresh, "/api/collections/" + target))
@@ -97,9 +105,13 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         {
             using var write = await UpdateRecord(fresh, record);
             if (next.Access == "read-write")
+            {
                 await Success<UpdateRecordOutput>(write);
+            }
             else
+            {
                 await Failure(write, 403, "vault_access_denied");
+            }
         }
         using var ownerRead = await Read(actor, "/api/collections/" + target);
         await Success<CollectionDetailsOutput>(ownerRead);
@@ -128,33 +140,59 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var other = await Create(s);
         var initial = Input(s, owner, r, recipient, target, initialAccess);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         using (var response = await Grant(s, other, Input(s, owner, r, recipient, other)))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var p = await Profile(r, recipient, key, mode, linked ? [target] : []);
         var selected = r with { Access = await Open(r, p, key) };
         var before = await Stable(s, r, true);
         using (var response = await Change(s, target, initial.GrantId, Replacement(s, owner, r, recipient, target, initial.GrantId, access: initialAccess == "read-only" ? "read-write" : "read-only")))
+        {
             await Success<ChangeCollectionAccessOutput>(response);
+        }
+
         Assert.Equal(before, await Stable(s, r, true));
         using (var stale = await Read(selected, "/api/collections"))
+        {
             await Failure(stale, 403, "vault_access_denied");
+        }
+
         var fresh = r with { Access = await Open(r, p, key) };
         await Visibility(fresh, linked ? [target] : [], linked ? [direct, inherited] : [], linked ? [folder] : []);
         using (var hidden = await Read(fresh, "/api/collections/" + other))
+        {
             await Failure(hidden, 404, "not_found");
+        }
+
         using var read = await Read(fresh, "/api/collections/" + target);
         if (linked)
+        {
             Assert.Equal(new[] { p.PublicId }, (await Success<CollectionDetailsOutput>(read)).ProfileIds);
+        }
         else
+        {
             await Failure(read, 404, "not_found");
+        }
+
         using var write = await UpdateRecord(fresh, direct);
         if (!linked)
+        {
             await Failure(write, 404, "not_found");
+        }
         else if (initialAccess == "read-only")
+        {
             await Success<UpdateRecordOutput>(write);
+        }
         else
+        {
             await Failure(write, 403, "vault_access_denied");
+        }
     }
 
     [FunctionalTheory]
@@ -170,7 +208,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var p = await Profile(s, owner, key, mode);
         var selected = s with { Access = await Open(s, p, key) };
         await UnchangedFailure(s, r, selected, target, initial.GrantId, Replacement(s, owner, r, recipient, target, initial.GrantId), 404);
@@ -186,15 +227,24 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         await using var db = fixture.Context();
         await db.CollectionGrants.Where(x => x.PublicId == initial.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
         await UnchangedFailure(s, r, s, target, initial.GrantId, Replacement(s, owner, r, recipient, target, initial.GrantId), 404);
         var regrant = Input(s, owner, r, recipient, target, "read-write", initial.GrantId, 1);
         using (var response = await Grant(s, target, regrant))
+        {
             Assert.Equal(2, (await Success<GrantCollectionAccessOutput>(response, 201)).Revision);
+        }
+
         using (var response = await Change(s, target, initial.GrantId, Replacement(s, owner, r, recipient, target, initial.GrantId, 2, "read-only")))
+        {
             Assert.Equal(3, (await Success<ChangeCollectionAccessOutput>(response)).Revision);
+        }
+
         Assert.Equal(2, await Generation(r));
     }
 
@@ -212,7 +262,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target, access);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         if (corrupt)
         { await using var db = fixture.Context(); await db.CollectionGrants.Where(x => x.PublicId == initial.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1])); }
         var hiddenGrant = Guid.NewGuid();
@@ -255,35 +308,92 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var pathTarget = kind is "missing" ? Guid.NewGuid() : kind == "crossCollection" ? await Create(s) : target;
         var grantId = kind == "grantMissing" ? Guid.NewGuid() : initial.GrantId;
         await using (var db = fixture.Context())
         {
             if (kind is "ownerClosing" or "recipientClosing")
+            {
                 await db.Accounts.Where(x => x.Id == (kind == "ownerClosing" ? s.InternalId : r.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
+            }
+
             if (kind == "unprotected")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == r.InternalId).ExecuteDeleteAsync();
+            }
+
             if (kind is "ownerPins" or "recipientPins")
+            {
                 await db.VaultProtections.Where(x => x.AccountId == (kind == "ownerPins" ? s.InternalId : r.InternalId)).ExecuteUpdateAsync(x => x.SetProperty(p => p.Material, [1]));
+            }
+
             if (kind == "collectionEnvelope")
+            {
                 await db.Collections.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, [1]));
+            }
+
             if (kind == "collectionEpoch")
+            {
                 await db.Collections.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(c => c.KeyEpoch, 2));
+            }
+
             if (kind == "deleted")
+            {
                 await db.Collections.Where(x => x.PublicId == target).ExecuteUpdateAsync(x => x.SetProperty(c => c.DeletedAt, DateTimeOffset.UtcNow));
+            }
+
             if (kind == "grantRevoked")
+            {
                 await db.CollectionGrants.Where(x => x.PublicId == initial.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
+            }
+
             if (kind == "grantEnvelope")
+            {
                 await db.CollectionGrants.Where(x => x.PublicId == initial.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.RecipientKeyEnvelope, [1]));
+            }
+
             if (kind == "grantAccess")
+            {
                 await db.CollectionGrants.Where(x => x.PublicId == initial.GrantId).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, (CollectionGrantAccess)99));
+            }
+
             if (kind is "recipientGeneration" or "generationMaximum")
+            {
                 await db.Accounts.Where(x => x.Id == r.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.RevocationGeneration, kind == "generationMaximum" ? ProtocolBinary.MaxInteger : ProtocolBinary.MaxInteger + 1));
+            }
+
             if (kind is "terminal" or "ownerTerminal" or "recipientTerminal" or "grantTerminal")
+            {
                 db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "terminal" ? "collection" : kind == "grantTerminal" ? "grant" : "account", ResourceId = kind == "terminal" ? target : kind == "grantTerminal" ? initial.GrantId : kind == "ownerTerminal" ? s.AccountId : r.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+            }
+
             if (kind is "expired" or "revoked" or "policy" or "generation")
-            { var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "expired") session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "revoked") session.Revoked = true; if (kind == "policy") session.PolicyRevision++; if (kind == "generation") session.RevocationGeneration++; }
+            {
+                var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId);
+                if (kind == "expired")
+                {
+                    session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+                }
+
+                if (kind == "revoked")
+                {
+                    session.Revoked = true;
+                }
+
+                if (kind == "policy")
+                {
+                    session.PolicyRevision++;
+                }
+
+                if (kind == "generation")
+                {
+                    session.RevocationGeneration++;
+                }
+            }
             await db.SaveChangesAsync();
         }
         await UnchangedFailure(s, r, s, pathTarget, grantId, Replacement(s, owner, r, recipient, pathTarget, grantId, kind == "stale" ? 2 : 1, kind == "same" ? "read-only" : "read-write"), status, target);
@@ -309,13 +419,19 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var envelope = (kind == "authorPin" ? other : owner).WrapGrant(kind == "owner" ? Guid.NewGuid() : s.AccountId,
             kind == "collection" ? Guid.NewGuid() : target, kind == "grant" ? Guid.NewGuid() : initial.GrantId,
             kind == "identity" ? Guid.NewGuid() : r.Actor, kind == "recipientPin" ? other.Material.RecipientKey : recipient.Material.RecipientKey,
             kind == "epoch" ? 2 : 1, kind == "revision" ? 1 : 2);
         if (kind == "signature")
+        {
             envelope = envelope with { Signature = ProtectionFixture.Encode(new byte[64]) };
+        }
+
         await UnchangedFailure(s, r, s, target, initial.GrantId, new CollectionGrantChangeInput(1, "read-write", envelope), 400);
     }
 
@@ -332,27 +448,43 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var input = Replacement(s, owner, r, recipient, target, initial.GrantId);
         var before = await Stable(s, r);
         var grants = await Grants(target);
         await using var db = fixture.Context();
         if (kind == "outage")
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.collection_grant RENAME TO fixture_unavailable_grant");
+        }
         else if (kind == "grant")
+        {
             await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION cerberus.change_http_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private fixture fault'; END $$; CREATE TRIGGER change_http_fault AFTER UPDATE ON cerberus.collection_grant FOR EACH ROW EXECUTE FUNCTION cerberus.change_http_fault()");
+        }
         else
+        {
             await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION cerberus.change_http_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private fixture fault'; END $$; CREATE TRIGGER change_http_fault AFTER UPDATE OF revocation_generation ON cerberus.account FOR EACH ROW EXECUTE FUNCTION cerberus.change_http_fault()");
+        }
+
         try
         { using var response = await Change(s, target, initial.GrantId, input); await Failure(response, 503, "persistence_unavailable"); }
         finally
         {
             if (kind == "outage")
+            {
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE cerberus.fixture_unavailable_grant RENAME TO collection_grant");
+            }
             else if (kind == "grant")
+            {
                 await db.Database.ExecuteSqlRawAsync("DROP TRIGGER change_http_fault ON cerberus.collection_grant; DROP FUNCTION cerberus.change_http_fault()");
+            }
             else
+            {
                 await db.Database.ExecuteSqlRawAsync("DROP TRIGGER change_http_fault ON cerberus.account; DROP FUNCTION cerberus.change_http_fault()");
+            }
         }
         Assert.Equal(before, await Stable(s, r));
         Assert.Equal(grants, await Grants(target));
@@ -396,7 +528,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var body = JsonSerializer.SerializeToNode(Replacement(s, owner, r, recipient, target, initial.GrantId), ProtectionFixture.Json)!.AsObject();
         switch (kind)
         {
@@ -462,9 +597,15 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         }
         var raw = kind switch { "emptyObject" => "{}", "array" => "[]", "null" => "null", "broken" => "{", _ => body.ToJsonString() };
         if (kind == "duplicate")
+        {
             raw = raw.Insert(1, "\"expectedRevision\":1,");
+        }
+
         if (kind == "duplicateEpoch")
+        {
             raw = raw.Replace("\"keyEpoch\":1", "\"keyEpoch\":1,\"keyEpoch\":1");
+        }
+
         var before = await Stable(s, r);
         var grants = await Grants(target);
         using var request = Request(s, ChangePath(target, initial.GrantId), Encoding.UTF8.GetBytes(raw), HttpMethod.Put);
@@ -522,25 +663,52 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var before = await Stable(s, r);
         var grants = await Grants(target);
         var raw = kind == "oversized" ? Encoding.UTF8.GetBytes(new string(' ', 65537)) : kind == "utf8" ? [0xc3, 0x28] : kind == "empty" ? [] : Bytes(Replacement(s, owner, r, recipient, target, initial.GrantId));
         if (kind == "bom")
+        {
             raw = [239, 187, 191, .. raw];
+        }
+
         using var request = Request(s, ChangePath(target, initial.GrantId) + (kind == "query" ? "?profileId=secret" : ""), raw, HttpMethod.Put);
         if (kind is "missing" or "bad")
+        {
             request.Headers.Remove("X-Cerberus-Vault-Access");
+        }
+
         if (kind == "bad")
+        {
             request.Headers.Add("X-Cerberus-Vault-Access", "bad");
+        }
+
         if (kind == "duplicate")
+        {
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", s.Access);
+        }
+
         if (kind == "compression")
+        {
             request.Content!.Headers.ContentEncoding.Add("gzip");
+        }
+
         if (kind == "charset")
+        {
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
+        }
+
         if (kind is "noMedia" or "text" or "suffix" or "prefix" or "brokenMedia")
-        { request.Content!.Headers.Remove("Content-Type"); if (kind != "noMedia") request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch { "text" => "text/json", "suffix" => "application/problem+json", "prefix" => "application/json-forged", _ => "application/json; charset=\"utf-8" }); }
+        {
+            request.Content!.Headers.Remove("Content-Type");
+            if (kind != "noMedia")
+            {
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", kind switch { "text" => "text/json", "suffix" => "application/problem+json", "prefix" => "application/json-forged", _ => "application/json; charset=\"utf-8" });
+            }
+        }
         using var failure = await Gateway.Client.SendAsync(request);
         await Failure(failure, status, status == 401 ? "vault_access_required" : status == 400 ? "validation_failed" : null);
         Assert.Equal(before, await Stable(s, r));
@@ -561,7 +729,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         using var request = Request(s, ChangePath(target, initial.GrantId), Bytes(Replacement(s, owner, r, recipient, target, initial.GrantId)), HttpMethod.Put);
         request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var changed = await Gateway.Client.SendAsync(request);
@@ -578,7 +749,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         var before = await Stable(s, r);
         var grants = await Grants(target);
         using var host = new WebApplicationFactory<Program>();
@@ -604,14 +778,26 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         var target = await Create(s);
         var initial = Input(s, owner, r, recipient, target);
         using (var response = await Grant(s, target, initial))
+        {
             await Success<GrantCollectionAccessOutput>(response, 201);
+        }
+
         if (kind is "deleted" or "unavailable")
+        {
             fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+        }
+
         using var request = Request(s, ChangePath(target, initial.GrantId), Bytes(Replacement(s, owner, r, recipient, target, initial.GrantId)), HttpMethod.Put);
         if (kind == "missing")
+        {
             request.Headers.Authorization = null;
+        }
+
         if (kind == "scope")
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+        }
+
         var before = await Stable(s, r);
         var grants = await Grants(target);
         using var failure = await Gateway.Client.SendAsync(request);
@@ -645,7 +831,10 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         if (response.IsSuccessStatusCode)
         { Assert.Equal(before.Revision + 1, after.Revision); Assert.Equal(Bytes(input.Envelope), after.Envelope); Assert.True(after.ServerSequence > before.ServerSequence); }
         else
+        {
             Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(after));
+        }
+
         return response;
     }
     private async Task<long> Generation(State s)
@@ -782,9 +971,15 @@ public class CollectionGrantChangeHttpTests(RegistrationApiFixture fixture, Shar
         using var document = JsonDocument.Parse(raw);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
         if (document.RootElement.TryGetProperty("data", out var data))
+        {
             Assert.Equal(JsonValueKind.Null, data.ValueKind);
+        }
+
         if (error is not null)
+        {
             Assert.Equal([error], document.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()));
+        }
+
         Assert.DoesNotContain("private fixture fault", raw);
     }
     private async Task<string> Grants(Guid id)

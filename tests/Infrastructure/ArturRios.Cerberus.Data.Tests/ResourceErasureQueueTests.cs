@@ -48,13 +48,25 @@ public partial class ResourceErasureTests
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
         await using var db = fixture.CreateContext();
         if (kind == "record")
+        {
             await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+        }
+
         if (kind == "folder")
+        {
             await db.Folders.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+        }
+
         if (kind == "collection")
+        {
             await db.Collections.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
+        }
+
         if (kind == "profile")
+        {
             await db.Profiles.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()).SetProperty(r => r.KeyWrappers, "bad"u8.ToArray()));
+        }
+
         await new TerminalErasureStore(fixture).ReapplyAsync(new ErasureEntry(root.ResourceId, kind, s_deleted), default);
         Assert.False(await Exists(kind, root.ResourceId));
     }

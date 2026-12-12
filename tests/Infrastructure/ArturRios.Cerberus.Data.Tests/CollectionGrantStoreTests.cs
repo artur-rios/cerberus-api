@@ -113,21 +113,45 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var a = await AssociationSetup.Items(fixture, s);
         var input = Input(s, owner, r, client, a.Collection);
         if (mode == "missing")
+        {
             input = input with { RecipientAccountId = Guid.NewGuid() };
+        }
+
         if (mode == "self")
+        {
             input = input with { RecipientAccountId = s.AccountId };
+        }
+
         if (mode is "closing" or "ownerClosing")
+        {
             await Sql("UPDATE cerberus.account SET state={0} WHERE id={1}", (int)AccountState.ClosurePending, mode == "closing" ? r.InternalId : s.InternalId);
+        }
+
         if (mode is "terminal" or "ownerTerminal" or "collectionTerminal")
+        {
             await Terminal(mode == "collectionTerminal" ? "collection" : "account", mode == "terminal" ? r.AccountId : mode == "ownerTerminal" ? s.AccountId : a.Collection.PublicId);
+        }
+
         if (mode == "unprotected")
+        {
             await Sql("DELETE FROM cerberus.vault_protection WHERE account_id={0}", r.InternalId);
+        }
+
         if (mode == "noSession")
+        {
             await Sql("DELETE FROM cerberus.vault_access_session WHERE account_id={0}", r.InternalId);
+        }
+
         if (mode == "collectionTrash")
+        {
             await Sql("UPDATE cerberus.collection SET deleted_at=statement_timestamp() WHERE id={0}", a.Collection.Id);
+        }
+
         if (mode is "revoked" or "expired" or "future" or "policy" or "generation")
+        {
             await Sql("UPDATE cerberus.vault_access_session SET " + (mode switch { "revoked" => "revoked=true", "expired" => "expires_at=statement_timestamp()", "future" => "issued_at=statement_timestamp()+interval '1 hour'", "policy" => "policy_revision=2", _ => "revocation_generation=2" }) + " WHERE handle_verifier={0}", s.Verifier);
+        }
+
         await Outcome(s, r, a.Collection, input, error);
     }
 
@@ -154,17 +178,29 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var a = await AssociationSetup.Items(fixture, s);
         var g = mode is "noPairExpected" or "terminal" ? null : await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection);
         if (g is not null && mode is not ("active" or "activeSame" or "collision"))
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1,revision=4 WHERE id={0}", g.Id);
+        }
+
         if (mode == "collision")
         { var other = await AssociationSetup.Items(fixture, s); await Sql("UPDATE cerberus.collection_grant SET collection_id={0} WHERE id={1}", other.Collection.Id, g!.Id); }
         if (mode is "zero" or "unsafe" or "exhausted")
+        {
             await Sql("UPDATE cerberus.collection_grant SET revision={0} WHERE id={1}", mode == "zero" ? 0L : mode == "unsafe" ? ProtocolBinary.MaxInteger + 1 : ProtocolBinary.MaxInteger, g!.Id);
+        }
+
         if (mode == "invalidState")
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=99 WHERE id={0}", g!.Id);
+        }
+
         var input = Input(s, owner, r, client, a.Collection, id: mode is "active" or "wrongId" ? null : g?.PublicId,
             expected: mode is "active" or "activeSame" or "missingExpected" or "collision" or "terminal" ? null : mode == "stale" ? 3 : 4);
         if (mode is "terminal" or "revokedTerminal")
+        {
             await Terminal("grant", input.GrantId);
+        }
+
         await Outcome(s, r, a.Collection, input, "revision_conflict");
     }
 
@@ -187,11 +223,18 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var r = await ProfileSetup.Create(fixture, client);
         var a = await AssociationSetup.Items(fixture, s);
         if (mode == "ownerMissing")
+        {
             await Sql("DELETE FROM cerberus.vault_protection WHERE account_id={0}", s.InternalId);
+        }
         else if (mode.StartsWith("collection"))
+        {
             await Sql("UPDATE cerberus.collection SET " + (mode == "collectionEnvelope" ? "envelope='bad'::bytea" : mode == "collectionEpoch" ? "key_epoch=2" : "purge_at=statement_timestamp()") + " WHERE id={0}", a.Collection.Id);
+        }
         else
+        {
             await Sql("UPDATE cerberus.vault_protection SET " + (mode.EndsWith("Pins") ? "material='bad'::bytea" : mode.EndsWith("Revision") ? "revision=0" : mode.EndsWith("Epoch") ? "key_epoch=2" : "recovery_generation=2") + " WHERE account_id={0}", mode.StartsWith("owner") ? s.InternalId : r.InternalId);
+        }
+
         await Outcome(s, r, a.Collection, Input(s, owner, r, client, a.Collection), "persistence_unavailable");
     }
 
@@ -215,9 +258,15 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var wrap = owner.WrapGrant(mode == "owner" ? Guid.NewGuid() : s.AccountId, mode == "collection" ? Guid.NewGuid() : a.Collection.PublicId,
             input.GrantId, mode == "identity" ? Guid.NewGuid() : r.Actor, mode == "recipientPin" ? other.Material.RecipientKey : client.Material.RecipientKey, mode == "epoch" ? 2 : 1);
         if (mode == "authorPin")
+        {
             wrap = other.WrapGrant(s.AccountId, a.Collection.PublicId, input.GrantId, r.Actor, client.Material.RecipientKey);
+        }
+
         if (mode == "signature")
+        {
             wrap = wrap with { Signature = ProtectionFixture.Encode(new byte[64]) };
+        }
+
         Assert.True(wrap.IsValid());
         await Outcome(s, r, a.Collection, input with { KeyEnvelope = wrap }, "validation_failed");
     }
@@ -236,7 +285,10 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var a = await AssociationSetup.Items(fixture, s);
         var g = await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection, write ? CollectionGrantAccess.ReadWrite : CollectionGrantAccess.ReadOnly);
         if (corrupt)
+        {
             await Sql("UPDATE cerberus.collection_grant SET recipient_key_envelope='bad'::bytea WHERE id={0}", g.Id);
+        }
+
         var capture = new Capture();
         var result = await Grant(r, a.Collection, Input(s, owner, r, client, a.Collection) with { RecipientAccountId = Guid.NewGuid() }, new ProfileSetup.Factory(fixture, capture));
         Assert.Equal(corrupt ? "persistence_unavailable" : "vault_access_denied", result.Error);
@@ -256,9 +308,23 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var r = await ProfileSetup.Create(fixture, client);
         var a = await AssociationSetup.Items(fixture, s);
         if (mode != "hidden")
-        { var g = await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection); if (mode == "revoked") await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", g.Id); if (mode == "terminal") await Terminal("grant", g.PublicId); }
+        {
+            var g = await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection);
+            if (mode == "revoked")
+            {
+                await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", g.Id);
+            }
+
+            if (mode == "terminal")
+            {
+                await Terminal("grant", g.PublicId);
+            }
+        }
         if (mode == "unselected")
+        {
             r = r with { Verifier = await Selected(r, await AssociationSetup.Profile(fixture, r, client)) };
+        }
+
         await Sql("UPDATE cerberus.collection SET envelope='bad'::bytea WHERE id={0}", a.Collection.Id);
         var capture = new Capture();
         var result = await Grant(r, a.Collection, Input(s, owner, r, client, a.Collection), new ProfileSetup.Factory(fixture, capture));
@@ -286,13 +352,25 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         await Members(s, a);
         await Sql("UPDATE cerberus.record SET folder_id={0} WHERE id={1}", b.Folder.Id, a.Record.Id);
         if (!recordOnly)
+        {
             await Sql("UPDATE cerberus.folder SET parent_folder_id={0} WHERE id={1}", b.Folder.Id, a.Folder.Id);
+        }
+
         if (state is "trash" or "hiddenCycle")
+        {
             await Sql("UPDATE cerberus.folder SET deleted_at=statement_timestamp() WHERE id={0}", b.Folder.Id);
+        }
+
         if (state == "terminal")
+        {
             await Terminal("folder", b.Folder.PublicId);
+        }
+
         if (state is "cycle" or "hiddenCycle")
+        {
             await Sql("UPDATE cerberus.folder SET parent_folder_id=id WHERE id={0}", b.Folder.Id);
+        }
+
         if (state is "missing" or "foreign")
         {
             var foreign = await AssociationSetup.Items(fixture, r);
@@ -309,7 +387,13 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
             if (result.Data is { } data)
             { Assert.Equal(state == "active" ? [a.Record.PublicId] : [], data.RecordIds); Assert.Equal(state == "active" || recordOnly ? [a.Folder.PublicId] : [], data.FolderIds); }
         }
-        finally { if (state is "missing" or "foreign") await Sql("UPDATE cerberus.folder SET parent_folder_id=NULL WHERE id={0}", b.Folder.Id); }
+        finally
+        {
+            if (state is "missing" or "foreign")
+            {
+                await Sql("UPDATE cerberus.folder SET parent_folder_id=NULL WHERE id={0}", b.Folder.Id);
+            }
+        }
     }
 
     [FunctionalTheory]
@@ -324,7 +408,10 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var a = await AssociationSetup.Items(fixture, s);
         var old = regrant ? await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection) : null;
         if (old is not null)
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", old.Id);
+        }
+
         var first = Input(s, owner, r, client, a.Collection, id: old?.PublicId, expected: regrant ? 1 : null);
         var second = Input(s, owner, r, client, a.Collection, "read-write", old?.PublicId, regrant ? 1 : null);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -482,9 +569,13 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         await using var check = fixture.CreateContext();
         var rows = await check.CollectionGrants.Where(x => x.CollectionId == a.Collection.Id).ToArrayAsync();
         if (grant.Result.Error is null)
+        {
             Assert.Equal(grantFirst && writer == "trash" ? CollectionGrantState.Revoked : CollectionGrantState.Active, Assert.Single(rows).State);
+        }
         else
+        {
             Assert.Empty(rows);
+        }
     }
 
     [FunctionalTheory]
@@ -505,16 +596,25 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         await Members(s, a);
         var g = stage == "regrant" ? await AssociationSetup.Grant(fixture, s, owner, r, client, a.Collection) : null;
         if (g is not null)
+        {
             await Sql("UPDATE cerberus.collection_grant SET state=1 WHERE id={0}", g.Id);
+        }
+
         var input = Input(s, owner, r, client, a.Collection, id: g?.PublicId, expected: g is null ? null : 1);
         var stable = await Stable(s, r, a.Collection);
         var grants = await Grants(a.Collection);
         var hook = new After(Write, async c =>
         {
             if (stage is "insert" or "regrant")
+            {
                 throw new TimeoutException("controlled post-write fault");
+            }
+
             if (stage == "lateGrant")
+            {
                 return;
+            }
+
             await Execute(c, stage switch { "projection" => "DELETE FROM cerberus.collection_grant WHERE public_id=@grant", "collection" => "UPDATE cerberus.collection SET revision=revision+1 WHERE id=@target", "members" => "DELETE FROM cerberus.collection_record WHERE collection_id=@target", _ => "UPDATE cerberus.vault_protection SET revision=revision+1 WHERE account_id=@account" }, new NpgsqlParameter("grant", input.GrantId), new NpgsqlParameter("target", a.Collection.Id), new NpgsqlParameter("account", r.InternalId));
         });
         DbCommandInterceptor actual = stage == "lateGrant" ? new Before(c => c.CommandText.StartsWith("WITH RECURSIVE") && c.Parameters.Cast<DbParameter>().Any(p => p.ParameterName == "authorized" && Equals(p.Value, true)), c => Execute(c, "UPDATE cerberus.collection_grant SET revision=revision+1 WHERE public_id=@grant", new NpgsqlParameter("grant", input.GrantId))) : hook;
@@ -548,7 +648,13 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
             await using var observer = fixture.CreateContext();
             bool waiting;
             do
-            { waiting = await observer.Database.SqlQuery<bool>($"SELECT {blockerPid}=ANY(pg_blocking_pids({writerPid})) AS \"Value\"").SingleAsync(ct.Token); if (!waiting) await Task.Delay(20, ct.Token); } while (!waiting);
+            {
+                waiting = await observer.Database.SqlQuery<bool>($"SELECT {blockerPid}=ANY(pg_blocking_pids({writerPid})) AS \"Value\"").SingleAsync(ct.Token);
+                if (!waiting)
+                {
+                    await Task.Delay(20, ct.Token);
+                }
+            } while (!waiting);
             Assert.False(pending.IsCompleted);
         }
         finally { await held.CommitAsync(); }
@@ -582,7 +688,10 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
             await using var observer = fixture.CreateContext();
             await using var tx = await observer.Database.BeginTransactionAsync();
             while (!await observer.Database.SqlQuery<bool>($"SELECT {blockerPid}=ANY(pg_blocking_pids({grantPid})) AS \"Value\"").SingleAsync(ct.Token))
+            {
                 await Task.Delay(20, ct.Token);
+            }
+
             await observer.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE id={s.InternalId} FOR UPDATE NOWAIT", ct.Token);
             await observer.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE id={a.Collection.Id} FOR UPDATE NOWAIT", ct.Token);
             Assert.False(pending.IsCompleted);
@@ -623,10 +732,25 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         await using var explain = check.Database.GetDbConnection().CreateCommand();
         explain.CommandText = "EXPLAIN (ANALYZE, FORMAT JSON) " + capture.Snapshot;
         foreach (var parameter in capture.Parameters)
+        {
             explain.Parameters.Add(parameter.Clone());
+        }
+
         using var plan = JsonDocument.Parse((string)(await explain.ExecuteScalarAsync())!);
         static IEnumerable<JsonElement> Nodes(JsonElement n)
-        { yield return n; if (n.TryGetProperty("Plans", out var children)) foreach (var child in children.EnumerateArray()) foreach (var descendant in Nodes(child)) yield return descendant; }
+        {
+            yield return n;
+            if (n.TryGetProperty("Plans", out var children))
+            {
+                foreach (var child in children.EnumerateArray())
+                {
+                    foreach (var descendant in Nodes(child))
+                    {
+                        yield return descendant;
+                    }
+                }
+            }
+        }
         var target = Assert.Single(Nodes(plan.RootElement[0].GetProperty("Plan")), x => x.TryGetProperty("Subplan Name", out var name) && name.GetString() == "CTE target");
         Assert.Equal(1d, target.GetProperty("Actual Rows").GetDouble());
     }
@@ -664,19 +788,37 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         if (state == "recipientState")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET state={(int)AccountState.ClosurePending} WHERE id={r.InternalId}");
+        }
+
         if (state == "recipientTerminal")
         { blocker.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = r.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await blocker.SaveChangesAsync(); }
         if (state == "recipientKey")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.vault_protection SET material={Bytes(other.Material)} WHERE account_id={r.InternalId}");
+        }
+
         if (state == "ownerPolicy")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET policy_revision=policy_revision+1 WHERE id={s.InternalId}");
+        }
+
         if (state == "selection")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cerberus.profile_collection WHERE profile_id={p} AND collection_id={a.Collection.Id}");
+        }
+
         if (state == "target")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.collection SET deleted_at=statement_timestamp() WHERE id={a.Collection.Id}");
+        }
+
         if (state == "grant")
+        {
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.collection_grant SET revision=revision+1 WHERE id={g.Id}");
+        }
+
         await tx.CommitAsync();
         Assert.Equal(error, (await pending).Error);
         await using var check = fixture.CreateContext();
@@ -813,7 +955,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
     private static bool Write(DbCommand c) => c.CommandText.Contains("INSERT INTO cerberus.collection_grant(") || c.CommandText.Contains("UPDATE cerberus.collection_grant AS g");
     private static Task Past(DateTimeOffset deadline) => RealTime.Past(deadline);
     private static async Task Execute(DbCommand c, string sql, params NpgsqlParameter[] parameters)
-    { await using var command = c.Connection!.CreateCommand(); command.Transaction = c.Transaction; command.CommandText = sql; foreach (var p in parameters) command.Parameters.Add(p); await command.ExecuteNonQueryAsync(); }
+    { await using var command = c.Connection!.CreateCommand(); command.Transaction = c.Transaction; command.CommandText = sql; foreach (var p in parameters) { command.Parameters.Add(p); } await command.ExecuteNonQueryAsync(); }
     private sealed class Before(Func<DbCommand, bool> match, Func<DbCommand, Task> action) : DbCommandInterceptor
     {
         private bool _used;
@@ -853,7 +995,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         public List<object[]> Values { get; } = []; public int Writes { get; private set; }
         public string Snapshot { get; private set; } = ""; public NpgsqlParameter[] Parameters { get; private set; } = [];
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<int> r, CancellationToken ct = default)
-        { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE")) { Locks.Add(c.CommandText); Values.Add([.. c.Parameters.Cast<DbParameter>().Select(x => x.Value!)]); } if (Write(c)) Writes++; return ValueTask.FromResult(r); }
+        { if (c.CommandText.Contains("FOR UPDATE") || c.CommandText.Contains("FOR NO KEY UPDATE")) { Locks.Add(c.CommandText); Values.Add([.. c.Parameters.Cast<DbParameter>().Select(x => x.Value!)]); } if (Write(c)) { Writes++; } return ValueTask.FromResult(r); }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData d, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
         { if (Snapshot.Length == 0 && c.CommandText.StartsWith("WITH RECURSIVE")) { Snapshot = c.CommandText; Parameters = [.. c.Parameters.Cast<NpgsqlParameter>().Select(x => x.Clone())]; } return ValueTask.FromResult(r); }
     }

@@ -16,13 +16,19 @@ internal static class CollectionProjection
             || row.ServerSequence is <= 0 or > ProtocolBinary.MaxInteger || row.EditedAt.Ticks < TimeSpan.TicksPerMicrosecond
             || row.EditedAt.Offset != TimeSpan.Zero || row.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond != 0
             || row.Envelope is null)
+        {
             return false;
+        }
+
         EncryptedEnvelope? envelope;
         try
         { envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(row.Envelope, s_json); }
         catch (JsonException) { return false; }
         if (envelope?.IsValid() != true || row.KeyEpoch != envelope.KeyEpoch)
+        {
             return false;
+        }
+
         item = new CollectionListItem(row.CollectionId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
         return true;
     }

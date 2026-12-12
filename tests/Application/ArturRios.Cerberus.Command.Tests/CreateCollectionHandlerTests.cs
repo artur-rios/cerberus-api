@@ -154,7 +154,10 @@ public class CreateCollectionHandlerTests
         var command = Command();
         var id = Guid.NewGuid();
         if (kind == "multipleProfiles")
+        {
             command.ProfileIds = [id, _actor];
+        }
+
         if (kind == "typedAlias")
         { command.CollectionId = id; command.ProfileIds = [id]; command.RecordIds = [id]; command.FolderIds = [id]; }
         if (kind == "mixed")
@@ -315,9 +318,13 @@ public class CreateCollectionHandlerTests
             _ => body.Replace("\"envelope\":{", "\"envelope\":{\"keyEpoch\":1,")
         };
         if (kind == "nestedMissing")
+        {
             Assert.False(new CreateCollectionValidator().Validate(Parse(body)).IsValid);
+        }
         else
+        {
             Assert.Throws<JsonException>(() => Parse(body));
+        }
     }
 
     [UnitFact]

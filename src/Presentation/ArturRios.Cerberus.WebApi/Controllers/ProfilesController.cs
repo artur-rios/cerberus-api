@@ -28,9 +28,15 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var profileId) || profileId == Guid.Empty || id != profileId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, profileId);
         var result = await commands.ExecuteCommandAsync<DeleteProfileCommand, DeleteProfileOutput>(command, cancellationToken);
@@ -51,9 +57,15 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var profileId) || profileId == Guid.Empty || id != profileId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, profileId);
         var result = await commands.ExecuteCommandAsync<SetProfileAssociationsCommand, SetProfileAssociationsOutput>(command, cancellationToken);
@@ -74,9 +86,15 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var profileId) || profileId == Guid.Empty || id != profileId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess, profileId);
         var result = await commands.ExecuteCommandAsync<UpdateProfileCommand, UpdateProfileOutput>(command, cancellationToken);
@@ -97,10 +115,16 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1
             || !Guid.TryParseExact(id, "D", out var profileId) || profileId == Guid.Empty || id != profileId.ToString("D"))
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<GetProfileQuery, ProfileDetailsOutput>(new GetProfileQuery(actor, vaultAccess, profileId), cancellationToken);
         return result.ToActionResult(statusMap: ProfileReadMessages.StatusCodes);
     }
@@ -121,20 +145,29 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
             || HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0
             || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         int? size = null;
         if (Request.Query.TryGetValue("pageSize", out var rawSize))
         {
             var text = rawSize.ToString();
             if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
                 || parsed <= 0 || text != parsed.ToString(CultureInfo.InvariantCulture))
+            {
                 return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+            }
+
             size = parsed;
         }
         cursor = Request.Query.TryGetValue("cursor", out var rawCursor) ? rawCursor.ToString() : null;
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         var result = await queries.ExecuteQueryAsync<ListProfilesQuery, ProfileListOutput>(new ListProfilesQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: ProfileListMessages.StatusCodes);
     }
@@ -152,9 +185,15 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
         [FromHeader(Name = "X-Cerberus-Vault-Access")] string? vaultAccess, CancellationToken cancellationToken)
     {
         if (Request.Query.Count != 0 || Request.Headers["X-Cerberus-Vault-Access"].Count > 1)
+        {
             return BadRequest(ProcessOutput.New.WithError("validation_failed"));
+        }
+
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
+        {
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
+        }
+
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         command.SetContext(actor, vaultAccess);
         var result = await commands.ExecuteCommandAsync<CreateProfileCommand, CreateProfileOutput>(command, cancellationToken);

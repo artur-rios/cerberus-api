@@ -13,28 +13,48 @@ public sealed partial class ProfileAccessStore : IProfileAccessStore
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
+        {
             return Task.FromResult(new VaultResult<ProfileAccessDetails>(Error: "authentication_required"));
+        }
+
         if (!request.IsValid() || !MatchesBody(request))
+        {
             return Task.FromResult(new VaultResult<ProfileAccessDetails>(Error: "validation_failed"));
+        }
+
         return Run<ProfileAccessDetails>(request.Actor, request.ProfileId, request.ExpectedRevision, ct, async (db, account, profile, material, token) =>
         {
             var row = await db.VaultUnlockChallenges.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.PublicId == request.ChallengeId, token);
             if (row is null || row.Consumed)
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "vault_proof_rejected");
+            }
+
             var challenge = JsonSerializer.Deserialize<VaultProofChallenge>(row.Challenge, s_json) ?? throw new JsonException();
             if (challenge.ChallengeId != row.PublicId || row.ExpiresAt != DateTimeOffset.FromUnixTimeSeconds(challenge.ExpiresAt))
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "persistence_unavailable");
+            }
+
             if (row.PolicyRevision != account.PolicyRevision || row.RevocationGeneration != account.RevocationGeneration
                 || challenge.ProtectionRevision != profile.Revision || challenge.KeyEpoch != material.Envelope.KeyEpoch)
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "revision_conflict");
+            }
+
             var now = await Now(db, token);
             var binding = new VaultProofBinding("unlock-profile", request.Actor, account.PublicId, "profile", profile.PublicId, material.Envelope.KeyEpoch, profile.Revision, null);
             if (!VaultProof.Verify(challenge, binding, request.RawBody, material.KeyWrappers.UnlockVerifier, request.Proof, now.ToUnixTimeSeconds()))
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "vault_proof_rejected");
+            }
+
             DateTimeOffset? expires = account.RenewalEnabled ? now.Add(account.RenewalInterval!.Value) : null;
             var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
             if (!OpaqueAccessHandle.TryHash(access, out var verifier))
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "persistence_unavailable");
+            }
             // The one-use decision checks current authority and exclusive expiry at statement time.
             var consumed = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE cerberus.vault_unlock_challenge AS c SET consumed=TRUE
@@ -51,18 +71,27 @@ public sealed partial class ProfileAccessStore : IProfileAccessStore
             if (consumed != 1)
             {
                 if (await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "account" && x.ResourceId == account.PublicId) || (x.ResourceKind == "profile" && x.ResourceId == profile.PublicId), token))
+                {
                     return new VaultResult<ProfileAccessDetails>(Error: "not_found");
+                }
+
                 return new VaultResult<ProfileAccessDetails>(Error: "vault_proof_rejected");
             }
             var visible = db.Profiles.AsNoTracking().Where(p => p.Id == profile.Id && p.AccountId == account.Id && p.DeletedAt == null
                 && p.Revision == request.ExpectedRevision && !db.TerminalErasures.Any(e => (e.ResourceKind == "profile" && e.ResourceId == p.PublicId) || (e.ResourceKind == "account" && e.ResourceId == account.PublicId)));
             var projected = await ProfileProjectionQuery.Select(db, visible).SingleOrDefaultAsync(token);
             if (projected is null)
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "not_found");
+            }
+
             var context = new ProfileAccessContext(projected.ProfileId, projected.Revision, projected.ServerSequence, projected.EditedAt,
                 material.Envelope, material.KeyWrappers, projected.RecordIds, projected.FolderIds, projected.CollectionIds);
             if (!context.IsValid(account.PublicId, request.Actor, request.ProfileId, request.ExpectedRevision))
+            {
                 return new VaultResult<ProfileAccessDetails>(Error: "persistence_unavailable");
+            }
+
             db.VaultAccessSessions.Add(new VaultAccessSession
             {
                 AccountId = account.Id,

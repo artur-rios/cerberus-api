@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -207,13 +209,13 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         { var p = await Profile(s, recipient, key); s = s with { Access = await Open(s, p, key) }; }
         await using (var db = fixture.Context())
         {
-            await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, [1]).SetProperty(c => c.DeletedAt, kind == "deleted" ? (DateTimeOffset?)DateTimeOffset.UtcNow : null));
+            await db.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(c => c.Envelope, [1]).SetProperty(c => c.DeletedAt, kind == "deleted" ? DateTimeOffset.UtcNow : null));
             if (kind == "ownerClosing")
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
             if (kind == "revoked")
                 await db.CollectionGrants.Where(x => x.Id == grant!.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, CollectionGrantState.Revoked));
             if (kind is "terminal" or "ownerTerminal" or "grantTerminal")
-            { db.TerminalErasures.Add(new() { ResourceId = kind == "terminal" ? target.CollectionId : kind == "ownerTerminal" ? o.AccountId : grant!.PublicId, ResourceKind = kind == "terminal" ? "collection" : kind == "ownerTerminal" ? "account" : "grant", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "terminal" ? target.CollectionId : kind == "ownerTerminal" ? o.AccountId : grant!.PublicId, ResourceKind = kind == "terminal" ? "collection" : kind == "ownerTerminal" ? "account" : "grant", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
         var before = await Snapshot(o);
         using var response = await Replace(s, kind == "missing" ? Guid.NewGuid() : target.CollectionId, Replacement(77));
@@ -343,7 +345,7 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         if (kind == "deleted")
             await held.Collections.Where(x => x.PublicId == target.CollectionId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
         if (kind == "terminal")
-        { held.TerminalErasures.Add(new() { ResourceId = target.CollectionId, ResourceKind = "collection", DeletedAt = DateTimeOffset.UtcNow }); await held.SaveChangesAsync(); }
+        { held.TerminalErasures.Add(new TerminalErasure { ResourceId = target.CollectionId, ResourceKind = "collection", DeletedAt = DateTimeOffset.UtcNow }); await held.SaveChangesAsync(); }
         await tx.CommitAsync();
         var before = await Snapshot(s);
         using var response = await pending.WaitAsync(TimeSpan.FromSeconds(15));
@@ -424,7 +426,7 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         if (kind == "unsafeRevision")
             input = input with { ExpectedRevision = ProtocolBinary.MaxInteger + 1 };
         if (kind == "time")
-            input = input with { EditedAt = new(9, TimeSpan.Zero) };
+            input = input with { EditedAt = new DateTimeOffset(9, TimeSpan.Zero) };
         if (kind == "offset")
             input = input with { EditedAt = input.EditedAt.ToOffset(TimeSpan.FromHours(1)) };
         if (kind == "saltReuse")
@@ -511,7 +513,7 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var target = await Create(s);
         var input = Replacement() with { Envelope = target.Envelope };
         using var request = Request(s, Path(target.CollectionId), Bytes(input), HttpMethod.Put);
-        request.Content!.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(media);
+        request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(2, (await Success<SetCollectionMembershipOutput>(response)).Revision);
     }
@@ -539,13 +541,13 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
         var s = await Setup(owner);
         var target = await Create(s);
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
         var before = await Snapshot(s);
         using var request = Request(s, Path(target.CollectionId), Bytes(Replacement()), HttpMethod.Put);
         if (kind == "missing")
             request.Headers.Authorization = null;
         if (kind == "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -583,7 +585,7 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
             if (kind == "closing")
                 await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
             if (kind == "terminal")
-                db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -646,7 +648,7 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
     private async Task<Profile> Profile(State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master", Guid[]? collections = null, Guid[]? records = null, Guid[]? folders = null)
     {
         var id = Guid.NewGuid();
-        var input = new ProfileCreateInput(id, Envelope(), new(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, records ?? [], folders ?? [], collections ?? []);
+        var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, records ?? [], folders ?? [], collections ?? []);
         using var request = Request(s, "/api/profiles", Bytes(input));
         using var response = await Gateway.Client.SendAsync(request);
         await Success<CreateProfileOutput>(response, 201);
@@ -681,17 +683,17 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
     private async Task<State> Setup(ProtectionFixture client)
     {
         var actor = Guid.NewGuid();
-        fixture.Users[actor + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = Bytes(Envelope()) };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(client.Material) });
-        db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(client.Material) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access);
+        return new State(actor, account.PublicId, account.Id, access);
     }
     private static CollectionMembershipInput Replacement(long revision = 1, Guid[]? records = null, Guid[]? folders = null) => new(revision, Envelope(), new DateTimeOffset(2026, 10, 12, 0, 0, 0, TimeSpan.Zero).AddTicks(19), records ?? [], folders ?? []);
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(73)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(16)));
@@ -702,8 +704,8 @@ public class CollectionMembershipHttpTests(RegistrationApiFixture fixture, Share
     {
         var request = new HttpRequestMessage(method ?? HttpMethod.Post, path);
         if (body is not null)
-        { request.Content = new ByteArrayContent(body); request.Content.Headers.ContentType = new("application/json"); }
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor));
+        { request.Content = new ByteArrayContent(body); request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); }
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         return request;
     }

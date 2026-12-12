@@ -190,7 +190,7 @@ public partial class AccountExportHttpTests
         return (Encoding.UTF8.GetString(bytes.ToArray()), failed);
     }
     private sealed class ExportWireFactory(string connection, DbCommandInterceptor? interceptor) : IDbContextFactory<AppDbContext>
-    { public AppDbContext CreateDbContext() { var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) options.AddInterceptors(interceptor); return new(options.Options); } }
+    { public AppDbContext CreateDbContext() { var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) options.AddInterceptors(interceptor); return new AppDbContext(options.Options); } }
     private sealed class WireFetchGate(bool fail) : DbCommandInterceptor
     {
         private int _calls; public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously); public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -217,7 +217,7 @@ public partial class AccountExportHttpTests
         public AccountExportHeader Header { get; private set; } = null!;
         private string? InitialError => initialError;
         private string? Failure => failure;
-        public void Arm() => Header = new(state.AccountId, state.Actor, 1, 1, 1, true, 86400, DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        public void Arm() => Header = new AccountExportHeader(state.AccountId, state.Actor, 1, 1, 1, true, 86400, DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         public IAsyncEnumerable<AccountExportEntry> ReadAsync(CancellationToken ct) => new FaultReader(this, ct);
         public ValueTask DisposeAsync() { var attempt = ++_attempts; Disposed.TrySetResult(); if (attempt == 1 && failure == "lease") throw new IOException("private-export-wire-canary"); return ValueTask.CompletedTask; }
         private sealed class FaultReader(WireFaultLease owner, CancellationToken ct) : IAsyncEnumerable<AccountExportEntry>, IAsyncEnumerator<AccountExportEntry>

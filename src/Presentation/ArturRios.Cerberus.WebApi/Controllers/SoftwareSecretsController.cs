@@ -46,11 +46,11 @@ public sealed class SoftwareSecretsController(QueryMediator queries) : Controlle
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var application) || !Guid.TryParse(User.FindFirst("scopeId")?.Value, out var scope)
             || !Guid.TryParse(User.FindFirst("credentialId")?.Value, out var credential)
             || !long.TryParse(User.FindFirst("exp")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var expiry)
-            || expiry is <= 0 || expiry > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            || expiry <= 0 || expiry > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         var identity = new SoftwareIdentity(application, scope, credential, DateTimeOffset.FromUnixTimeSeconds(expiry));
         var bearer = Request.Headers.Authorization.ToString()[7..];
-        var result = await queries.ExecuteQueryAsync<GetSoftwareSecretQuery, SoftwareSecretOutput>(new(identity, bearer, input), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<GetSoftwareSecretQuery, SoftwareSecretOutput>(new GetSoftwareSecretQuery(identity, bearer, input), cancellationToken);
         return result.ToActionResult(statusMap: SoftwareSecretMessages.StatusCodes);
     }
     private static bool Canonical(string? text, out Guid value) => Guid.TryParseExact(text, "D", out value) && value != Guid.Empty && text == value.ToString("D");

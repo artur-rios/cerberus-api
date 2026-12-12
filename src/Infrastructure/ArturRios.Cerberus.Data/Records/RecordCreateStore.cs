@@ -19,10 +19,10 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<RecordCreateDetails>(Error: "authentication_required");
         var input = request.Input;
         if (input?.IsValid() != true)
-            return new(Error: "validation_failed");
+            return new VaultResult<RecordCreateDetails>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -30,7 +30,7 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.account WHERE heimdall_public_id={request.Actor} FOR UPDATE", ct);
             var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (account is null || account.State != AccountState.Active || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "account" && x.ResourceId == account.PublicId), ct))
-                return new(Error: "not_found");
+                return new VaultResult<RecordCreateDetails>(Error: "not_found");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var session = await db.VaultAccessSessions.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.HandleVerifier == request.AccessVerifier, ct);
             async Task<bool> Permitted()
@@ -43,19 +43,19 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
                         && p.DeletedAt == null && !db.TerminalErasures.Any(e => (e.ResourceKind == "profile" && e.ResourceId == p.PublicId)), ct));
             }
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
             if (session!.ProfileId is not null && input.ProfileIds.Length == 0)
-                return new(Error: "vault_access_denied");
+                return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
             var profiles = new List<Profile>();
             foreach (var id in input.ProfileIds.Order())
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE account_id={account.Id} AND public_id={id} FOR UPDATE", ct);
                 if (!await Permitted())
-                    return new(Error: "vault_access_denied");
+                    return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
                 var profile = await db.Profiles.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.PublicId == id, ct);
                 if (profile is null || profile.DeletedAt is not null || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "profile" && x.ResourceId == profile.PublicId), ct)
                     || session.ProfileId is not null && (input.ProfileIds.Length != 1 || session.ProfileId != profile.Id))
-                    return new(Error: "not_found");
+                    return new VaultResult<RecordCreateDetails>(Error: "not_found");
                 profiles.Add(profile);
             }
             var folders = new List<VaultFolder>();
@@ -63,48 +63,48 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
             {
                 var folder = await db.Folders.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.PublicId == input.FolderId, ct);
                 if (folder is null)
-                    return new(Error: "not_found");
+                    return new VaultResult<RecordCreateDetails>(Error: "not_found");
                 var visited = new HashSet<long>();
                 while (true)
                 {
                     if (!visited.Add(folder.Id))
-                        return new(Error: "persistence_unavailable");
+                        return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
                     await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.folder WHERE account_id={account.Id} AND id={folder.Id} FOR UPDATE", ct);
                     if (!await Permitted())
-                        return new(Error: "vault_access_denied");
+                        return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
                     folder = await db.Folders.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.Id == folder.Id, ct);
                     if (folder is null || folder.DeletedAt is not null || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "folder" && x.ResourceId == folder.PublicId), ct))
-                        return new(Error: "not_found");
+                        return new VaultResult<RecordCreateDetails>(Error: "not_found");
                     folders.Add(folder);
                     if (folder.ParentFolderId is null)
                         break;
                     folder = await db.Folders.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.Id == folder.ParentFolderId, ct);
                     if (folder is null)
-                        return new(Error: "not_found");
+                        return new VaultResult<RecordCreateDetails>(Error: "not_found");
                 }
                 var ancestry = folders.Select(x => x.Id).ToArray();
                 if (session.ProfileId is not null && !await db.ProfileFolders.AnyAsync(x => x.ProfileId == session.ProfileId && x.AccountId == account.Id && ancestry.Contains(x.FolderId), ct))
-                    return new(Error: "not_found");
+                    return new VaultResult<RecordCreateDetails>(Error: "not_found");
             }
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
             foreach (var profile in profiles)
             {
                 if (!Safe(profile.Revision) || !Safe(profile.ServerSequence))
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
                 if (profile.Revision == ProtocolBinary.MaxInteger)
-                    return new(Error: "revision_conflict");
+                    return new VaultResult<RecordCreateDetails>(Error: "revision_conflict");
             }
             var parent = folders.FirstOrDefault();
             if (parent is not null)
             {
                 if (!Safe(parent.Revision) || !Safe(parent.ServerSequence))
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
                 if (parent.Revision == ProtocolBinary.MaxInteger)
-                    return new(Error: "revision_conflict");
+                    return new VaultResult<RecordCreateDetails>(Error: "revision_conflict");
             }
             if (await db.Records.AnyAsync(x => x.PublicId == input.RecordId, ct) || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "record" && x.ResourceId == input.RecordId), ct))
-                return new(Error: "revision_conflict");
+                return new VaultResult<RecordCreateDetails>(Error: "revision_conflict");
             var envelope = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
             var editedAt = input.EditedAt.AddTicks(-(input.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond));
             var folderIds = folders.Select(x => x.Id).ToArray();
@@ -133,14 +133,14 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
             if (inserted != 1)
             {
                 if (!await Permitted())
-                    return new(Error: "vault_access_denied");
+                    return new VaultResult<RecordCreateDetails>(Error: "vault_access_denied");
                 if (await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "record" && x.ResourceId == input.RecordId), ct))
-                    return new(Error: "revision_conflict");
-                return new(Error: "not_found");
+                    return new VaultResult<RecordCreateDetails>(Error: "revision_conflict");
+                return new VaultResult<RecordCreateDetails>(Error: "not_found");
             }
             var record = await db.Records.AsNoTracking().SingleAsync(x => x.PublicId == input.RecordId, ct);
             if (record.Revision != 1 || !Safe(record.ServerSequence) || record.EditedAt != editedAt)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
             db.ProfileRecords.AddRange(profiles.Select(p => new ProfileRecord { AccountId = account.Id, ProfileId = p.Id, RecordId = record.Id }));
             await db.SaveChangesAsync(ct);
             foreach (var profile in profiles)
@@ -149,10 +149,10 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
                     UPDATE cerberus.profile SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={Guid.NewGuid()}
                     WHERE id={profile.Id} AND account_id={account.Id} AND revision={profile.Revision}
                     """, ct) != 1)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
                 var current = await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == profile.Id, ct);
                 if (current.Revision != profile.Revision + 1 || !Safe(current.ServerSequence) || current.ServerSequence <= profile.ServerSequence)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
             }
             if (parent is not null)
             {
@@ -160,19 +160,19 @@ public sealed class RecordCreateStore(IDbContextFactory<AppDbContext> factory) :
                     UPDATE cerberus.folder SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={Guid.NewGuid()}
                     WHERE id={parent.Id} AND account_id={account.Id} AND revision={parent.Revision}
                     """, ct) != 1)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
                 var current = await db.Folders.AsNoTracking().SingleAsync(x => x.Id == parent.Id, ct);
                 if (current.Revision != parent.Revision + 1 || !Safe(current.ServerSequence) || current.ServerSequence <= parent.ServerSequence)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable");
             }
             await tx.CommitAsync(ct);
-            return new(new(record.PublicId, record.Revision, record.ServerSequence, record.EditedAt));
+            return new VaultResult<RecordCreateDetails>(new RecordCreateDetails(record.PublicId, record.Revision, record.ServerSequence, record.EditedAt));
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new(Error: "revision_conflict"); }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new VaultResult<RecordCreateDetails>(Error: "revision_conflict"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<RecordCreateDetails>(Error: "persistence_unavailable"); }
     }
 
     private static bool Safe(long value) => value is > 0 and <= ProtocolBinary.MaxInteger;

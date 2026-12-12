@@ -30,7 +30,7 @@ public class GetCollectionHandlerTests
     public async Task GivenInvalidContext_WhenGetting_ThenRejectBeforePersistence(string kind, string error)
     {
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
-        var result = await new GetCollectionHandler(store.Object).HandleAsync(new(
+        var result = await new GetCollectionHandler(store.Object).HandleAsync(new GetCollectionQuery(
             kind == "actor" ? Guid.Empty : s_actor,
             kind switch { "missing" => null, "malformed" => "bad", "empty" => "", "padded" => Access + "=", "noncanonical" => Access[..^1] + "B", _ => Access },
             kind == "target" ? Guid.Empty : s_target));
@@ -51,10 +51,10 @@ public class GetCollectionHandlerTests
         Guid[] folders = relationships ? [s_last, s_first] : [];
         using var caller = new CancellationTokenSource();
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
-        store.Setup(x => x.ReadAsync(new(s_actor, Verifier, s_target), caller.Token))
-            .ReturnsAsync(new VaultResult<CollectionReadDetails>(new(Row(), profiles, records, folders)));
+        store.Setup(x => x.ReadAsync(new CollectionReadRequest(s_actor, Verifier, s_target), caller.Token))
+            .ReturnsAsync(new VaultResult<CollectionReadDetails>(new CollectionReadDetails(Row(), profiles, records, folders)));
 
-        var result = await new GetCollectionHandler(store.Object).HandleAsync(new(s_actor, Access, s_target), caller.Token);
+        var result = await new GetCollectionHandler(store.Object).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target), caller.Token);
 
         Assert.True(result.Success);
         Assert.Empty(result.Errors);
@@ -123,7 +123,7 @@ public class GetCollectionHandlerTests
             "precision" => good with { EditedAt = good.EditedAt.AddTicks(1) },
             _ => good
         };
-        var result = await Handler(new(new(row, [s_first], [s_middle], [s_last]))).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(new VaultResult<CollectionReadDetails>(new CollectionReadDetails(row, [s_first], [s_middle], [s_last]))).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
 
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
@@ -143,7 +143,7 @@ public class GetCollectionHandlerTests
             EditedAt = new DateTimeOffset(ticks, TimeSpan.Zero),
             Envelope = JsonSerializer.SerializeToUtf8Bytes(new EncryptedEnvelope("cerberus-content-v1", epoch, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"), ProtectionFixture.Json)
         };
-        var result = await Handler(new(new(row, [], [], []))).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(new VaultResult<CollectionReadDetails>(new CollectionReadDetails(row, [], [], []))).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
 
         Assert.True(result.Success);
         Assert.Equal(new[] { "collection_found" }, result.Messages);
@@ -168,7 +168,7 @@ public class GetCollectionHandlerTests
         Guid[] invalid = corruption switch { "null" => null!, "zero" => [Guid.Empty], _ => [s_first, s_first] };
         var details = new CollectionReadDetails(Row(), resource == "profile" ? invalid : [s_first],
             resource == "record" ? invalid : [s_middle], resource == "folder" ? invalid : [s_last]);
-        var result = await Handler(new(details)).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(new VaultResult<CollectionReadDetails>(details)).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
 
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
@@ -254,7 +254,7 @@ public class GetCollectionHandlerTests
             _ => json
         };
         var row = Row() with { Envelope = kind == "nullBytes" ? null! : Encoding.UTF8.GetBytes(json) };
-        var result = await Handler(new(new(row, [s_first], [s_middle], [s_last]))).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(new VaultResult<CollectionReadDetails>(new CollectionReadDetails(row, [s_first], [s_middle], [s_last]))).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
 
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
@@ -267,7 +267,7 @@ public class GetCollectionHandlerTests
     [InlineData("persistence_unavailable")]
     public async Task GivenSafeStoreError_WhenGetting_ThenReturnOnlyAllowlistedError(string error)
     {
-        var result = await Handler(new(Error: error)).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(new VaultResult<CollectionReadDetails>(Error: error)).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
         Assert.Equal(new[] { error }, result.Errors);
         Assert.Null(result.Data);
         Assert.Empty(result.Messages);
@@ -287,15 +287,15 @@ public class GetCollectionHandlerTests
         VaultResult<CollectionReadDetails>? details = kind switch
         {
             "nullResult" => null,
-            "nullData" => new(),
-            "unknownError" => new(Error: "SELECT private table failed"),
-            "emptyError" => new(Error: ""),
-            "dataAndError" => new(new(Row(), [], [], []), "not_found"),
-            "successAsError" => new(Error: "collection_found"),
-            "identityAsError" => new(Error: "identity_unavailable"),
-            _ => new(Error: "authentication_required")
+            "nullData" => new VaultResult<CollectionReadDetails>(),
+            "unknownError" => new VaultResult<CollectionReadDetails>(Error: "SELECT private table failed"),
+            "emptyError" => new VaultResult<CollectionReadDetails>(Error: ""),
+            "dataAndError" => new VaultResult<CollectionReadDetails>(new CollectionReadDetails(Row(), [], [], []), "not_found"),
+            "successAsError" => new VaultResult<CollectionReadDetails>(Error: "collection_found"),
+            "identityAsError" => new VaultResult<CollectionReadDetails>(Error: "identity_unavailable"),
+            _ => new VaultResult<CollectionReadDetails>(Error: "authentication_required")
         };
-        var result = await Handler(details!).HandleAsync(new(s_actor, Access, s_target));
+        var result = await Handler(details!).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target));
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
         Assert.Empty(result.Messages);
@@ -308,7 +308,7 @@ public class GetCollectionHandlerTests
         caller.Cancel();
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
         var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new GetCollectionHandler(store.Object).HandleAsync(new(s_actor, Access, s_target), caller.Token));
+            new GetCollectionHandler(store.Object).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target), caller.Token));
         Assert.Equal(caller.Token, exception.CancellationToken);
         store.VerifyNoOtherCalls();
     }
@@ -318,13 +318,13 @@ public class GetCollectionHandlerTests
     {
         using var caller = new CancellationTokenSource();
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
-        store.Setup(x => x.ReadAsync(new(s_actor, Verifier, s_target), caller.Token)).Returns(() =>
+        store.Setup(x => x.ReadAsync(new CollectionReadRequest(s_actor, Verifier, s_target), caller.Token)).Returns(() =>
         {
             caller.Cancel();
             throw new OperationCanceledException(caller.Token);
         });
         var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new GetCollectionHandler(store.Object).HandleAsync(new(s_actor, Access, s_target), caller.Token));
+            new GetCollectionHandler(store.Object).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target), caller.Token));
         Assert.Equal(caller.Token, exception.CancellationToken);
         store.VerifyAll();
     }
@@ -339,9 +339,9 @@ public class GetCollectionHandlerTests
         using var dependency = new CancellationTokenSource();
         dependency.Cancel();
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
-        store.Setup(x => x.ReadAsync(new(s_actor, Verifier, s_target), caller.Token))
+        store.Setup(x => x.ReadAsync(new CollectionReadRequest(s_actor, Verifier, s_target), caller.Token))
             .ThrowsAsync(new OperationCanceledException(kind switch { "unrelated" => dependency.Token, "uncancelledCaller" => caller.Token, _ => CancellationToken.None }));
-        var result = await new GetCollectionHandler(store.Object).HandleAsync(new(s_actor, Access, s_target), caller.Token);
+        var result = await new GetCollectionHandler(store.Object).HandleAsync(new GetCollectionQuery(s_actor, Access, s_target), caller.Token);
         Assert.Equal(new[] { "persistence_unavailable" }, result.Errors);
         Assert.Null(result.Data);
         Assert.Empty(result.Messages);
@@ -363,8 +363,8 @@ public class GetCollectionHandlerTests
     private static GetCollectionHandler Handler(VaultResult<CollectionReadDetails> result)
     {
         var store = new Mock<ICollectionReadStore>(MockBehavior.Strict);
-        store.Setup(x => x.ReadAsync(new(s_actor, Verifier, s_target), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object);
+        store.Setup(x => x.ReadAsync(new CollectionReadRequest(s_actor, Verifier, s_target), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        return new GetCollectionHandler(store.Object);
     }
 
     private static CollectionListRow Row() => new(s_target, 1, 2, DateTimeOffset.FromUnixTimeSeconds(1780000000),

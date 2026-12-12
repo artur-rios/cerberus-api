@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -276,7 +278,7 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
             if (kind is "recipientGeneration" or "generationMaximum")
                 await db.Accounts.Where(x => x.Id == r.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.RevocationGeneration, kind == "generationMaximum" ? ProtocolBinary.MaxInteger : ProtocolBinary.MaxInteger + 1));
             if (kind is "terminal" or "ownerTerminal" or "recipientTerminal" or "grantTerminal")
-                db.TerminalErasures.Add(new() { ResourceKind = kind == "terminal" ? "collection" : kind == "grantTerminal" ? "grant" : "account", ResourceId = kind == "terminal" ? target : kind == "grantTerminal" ? initial.GrantId : kind == "ownerTerminal" ? s.AccountId : r.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "terminal" ? "collection" : kind == "grantTerminal" ? "grant" : "account", ResourceId = kind == "terminal" ? target : kind == "grantTerminal" ? initial.GrantId : kind == "ownerTerminal" ? s.AccountId : r.AccountId, DeletedAt = DateTimeOffset.UtcNow });
             if (kind is "expired" or "revoked" or "policy" or "generation")
             { var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "expired") session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "revoked") session.Revoked = true; if (kind == "policy") session.PolicyRevision++; if (kind == "generation") session.RevocationGeneration++; }
             await db.SaveChangesAsync();
@@ -427,7 +429,7 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
         using var owner = new ProtectionFixture();
         using var recipient = new ProtectionFixture();
         var s = await Setup(owner);
-        var r = await Setup(recipient);
+        await Setup(recipient);
         var id = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
         var text = kind switch { "bad" => "bad", "zero" => Guid.Empty.ToString(), "uppercase" => id.ToString().ToUpperInvariant(), "compact" => id.ToString("N"), "braced" => id.ToString("B"), _ => "urn:uuid:" + id };
         foreach (var path in new[] { "/api/collections/" + text + "/grants/" + id, "/api/collections/" + id + "/grants/" + text })
@@ -504,7 +506,7 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
         using (var response = await Grant(s, target, initial))
             await Success<GrantCollectionAccessOutput>(response, 201);
         using var request = Request(s, RevokePath(target, initial.GrantId), Bytes(new { expectedRevision = 1 }), HttpMethod.Delete);
-        request.Content!.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(media);
+        request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var changed = await Gateway.Client.SendAsync(request);
         await Success<RevokeCollectionAccessOutput>(changed);
     }
@@ -547,12 +549,12 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
         using (var response = await Grant(s, target, initial))
             await Success<GrantCollectionAccessOutput>(response, 201);
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
         using var request = Request(s, RevokePath(target, initial.GrantId), Bytes(new { expectedRevision = 1 }), HttpMethod.Delete);
         if (kind == "missing")
             request.Headers.Authorization = null;
         if (kind == "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         var before = await Stable(s, r);
         var grants = await Grants(target);
         using var failure = await Gateway.Client.SendAsync(request);
@@ -632,7 +634,7 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
     private async Task<Profile> Profile(State s, ProtectionFixture owner, ProtectionFixture scoped, string mode, Guid[]? collections = null)
     {
         var id = Guid.NewGuid();
-        var input = new ProfileCreateInput(id, Envelope(), new(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], collections ?? []);
+        var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, owner.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], collections ?? []);
         using var request = Request(s, "/api/profiles", Bytes(input));
         using var response = await Gateway.Client.SendAsync(request);
         await Success<CreateProfileOutput>(response, 201);
@@ -657,20 +659,20 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
     private async Task<State> Setup(ProtectionFixture client)
     {
         var actor = Guid.NewGuid();
-        fixture.Users[actor + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = Bytes(Envelope()) };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(client.Material) });
-        db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(client.Material) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access);
+        return new State(actor, account.PublicId, account.Id, access);
     }
     private static CollectionGrantInput Input(State s, ProtectionFixture owner, State r, ProtectionFixture recipient, Guid target, string access = "read-only", Guid? id = null, long? expected = null)
-    { var grant = id ?? Guid.NewGuid(); return new(grant, r.AccountId, expected, access, owner.WrapGrant(s.AccountId, target, grant, r.Actor, recipient.Material.RecipientKey, revision: (expected ?? 0) + 1)); }
+    { var grant = id ?? Guid.NewGuid(); return new CollectionGrantInput(grant, r.AccountId, expected, access, owner.WrapGrant(s.AccountId, target, grant, r.Actor, recipient.Material.RecipientKey, revision: (expected ?? 0) + 1)); }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(73)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(16)));
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private static string Path(Guid id) => "/api/collections/" + id + "/grants";
@@ -678,8 +680,8 @@ public class CollectionGrantRevocationHttpTests(RegistrationApiFixture fixture, 
     {
         var request = new HttpRequestMessage(method ?? HttpMethod.Post, path);
         if (body is not null)
-        { request.Content = new ByteArrayContent(body); request.Content.Headers.ContentType = new("application/json"); }
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor));
+        { request.Content = new ByteArrayContent(body); request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); }
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         return request;
     }

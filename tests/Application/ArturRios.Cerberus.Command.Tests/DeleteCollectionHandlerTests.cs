@@ -194,7 +194,7 @@ public class DeleteCollectionHandlerTests
             "negativeSequence" => details with { ServerSequence = -1 },
             "unsafeSequence" => details with { ServerSequence = 9007199254740992 },
             "defaultTime" => details with { DeletedAt = default, PurgeAt = DateTimeOffset.MinValue.AddHours(720) },
-            "submicroTime" => details with { DeletedAt = new(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddHours(720) },
+            "submicroTime" => details with { DeletedAt = new DateTimeOffset(9, TimeSpan.Zero), PurgeAt = new DateTimeOffset(9, TimeSpan.Zero).AddHours(720) },
             "timeOffset" => details with { DeletedAt = details.DeletedAt.ToOffset(TimeSpan.FromHours(1)) },
             "purgeOffset" => details with { PurgeAt = details.PurgeAt.ToOffset(TimeSpan.FromHours(1)) },
             "purgeEarlier" => details with { PurgeAt = details.DeletedAt.AddHours(719) },

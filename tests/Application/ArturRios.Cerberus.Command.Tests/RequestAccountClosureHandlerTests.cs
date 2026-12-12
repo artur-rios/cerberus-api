@@ -1,6 +1,5 @@
 using ArturRios.Cerberus.Command.Accounts;
 using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.TestSupport;
 using Moq;
 
 namespace ArturRios.Cerberus.Command.Tests;
@@ -33,7 +32,7 @@ public class RequestAccountClosureHandlerTests
     public async Task GivenCommittedOrOriginalPendingDeadline_WhenHandling_ThenReturnOnlyValidatedMetadata(bool replay)
     {
         var details = Details(replay);
-        var result = await Handler(new(details)).HandleAsync(Command());
+        var result = await Handler(new AccountClosureResult(details)).HandleAsync(Command());
         Assert.True(result.Success);
         Assert.Equal(s_account, result.Data!.AccountId);
         Assert.Equal(details.ClosureDeadline, result.Data.ClosureDeadline);
@@ -47,7 +46,7 @@ public class RequestAccountClosureHandlerTests
     [InlineData("fresh_authentication_required")]
     [InlineData("persistence_unavailable")]
     public async Task GivenSafePersistenceDenial_WhenClosing_ThenReturnErrorWithoutDeadline(string error)
-    { var result = await Handler(new(Error: error)).HandleAsync(Command()); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
+    { var result = await Handler(new AccountClosureResult(Error: error)).HandleAsync(Command()); Assert.Contains(error, result.Errors); Assert.Null(result.Data); }
 
     [UnitTheory]
     [InlineData("missing")]
@@ -70,15 +69,15 @@ public class RequestAccountClosureHandlerTests
             "clock" => d with { ServerTime = s_now.AddTicks(1) },
             _ => d
         };
-        var r = invalid == "missing" ? new AccountClosureResult() : invalid == "unknown" ? new(Error: "internal_failure")
-            : new(d, invalid == "error-data" ? "not_found" : null);
+        var r = invalid == "missing" ? new AccountClosureResult() : invalid == "unknown" ? new AccountClosureResult(Error: "internal_failure")
+            : new AccountClosureResult(d, invalid == "error-data" ? "not_found" : null);
         var result = await Handler(r).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
     [UnitFact]
     public async Task GivenCancelledCaller_WhenClosing_ThenPropagateWithoutWriting()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), ct.Token)); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new AccountClosureResult()).HandleAsync(Command(), ct.Token)); }
 
     private static AccountClosureDetails Details(bool replay) => new(s_account, replay ? 8 : 2, 2, s_now, s_now.AddDays(30), s_now, replay);
     private static RequestAccountClosureHandler Handler(AccountClosureResult result)
@@ -86,7 +85,7 @@ public class RequestAccountClosureHandlerTests
         var store = new Mock<IAccountClosureStore>(MockBehavior.Strict);
         store.Setup(x => x.RequestAsync(It.Is<AccountClosureRequest>(r => r.Actor == s_actor && r.ExpectedRevision == 1
             && r.AuthenticationIssuedAt == s_now.ToUnixTimeSeconds()), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object, new Clock());
+        return new RequestAccountClosureHandler(store.Object, new Clock());
     }
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => s_now; }
 }

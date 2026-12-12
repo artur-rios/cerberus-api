@@ -6,6 +6,7 @@ using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
@@ -62,7 +63,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         using var s = await Setup();
         using var scoped = new ProtectionFixture();
         var input = ProfileSetup.Input(s.Owner, s.OwnerKey, scoped, mode) with { CollectionIds = linked ? [s.Items.Collection.PublicId] : [] };
-        Assert.Null((await new ArturRios.Cerberus.Data.Profiles.ProfileCreateStore(fixture).CreateAsync(new(s.Owner.Actor, s.Owner.Verifier, input), default)).Error);
+        Assert.Null((await new Profiles.ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Owner.Actor, s.Owner.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         var profile = await db.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         s.Owner = s.Owner with { Verifier = await Selected(s.Owner, profile.Id) };
@@ -143,7 +144,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
             actor = actor with { Verifier = await Selected(actor, await AssociationSetup.Profile(fixture, actor, s.RecipientKey)) };
         var capture = new Capture();
         var before = await All(s);
-        var result = await Store(new ProfileSetup.Factory(fixture, capture)).RevokeAsync(new(actor.Actor, actor.Verifier, s.PathCollection, Guid.NewGuid(), s.Input), default);
+        var result = await Store(new ProfileSetup.Factory(fixture, capture)).RevokeAsync(new CollectionGrantRevocationRequest(actor.Actor, actor.Verifier, s.PathCollection, Guid.NewGuid(), s.Input), default);
         Assert.Equal(error, result.Error);
         Assert.Empty(capture.Locks);
         Assert.Equal(before, await All(s));
@@ -178,7 +179,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
                 "collection" => "UPDATE cerberus.collection SET revision=revision+1 WHERE id=@collection",
                 "roots" => "DELETE FROM cerberus.collection_record WHERE collection_id=@collection",
                 _ => "UPDATE cerberus.vault_protection SET revision=revision+1 WHERE account_id=@recipient"
-            }, new("grant", s.Grant.Id), new("recipient", s.Recipient.InternalId), new("collection", s.Items.Collection.Id));
+            }, new NpgsqlParameter("grant", s.Grant.Id), new NpgsqlParameter("recipient", s.Recipient.InternalId), new NpgsqlParameter("collection", s.Items.Collection.Id));
         });
         if (stage == "cancel")
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Revoke(s, factory: new ProfileSetup.Factory(fixture, hook), ct: ct.Token));
@@ -304,7 +305,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
             "grant" => "UPDATE cerberus.collection_grant SET revision=revision+1 WHERE id=@grant",
             "generation" => "UPDATE cerberus.account SET revocation_generation=revocation_generation+1 WHERE id=@recipient",
             _ => "INSERT INTO cerberus.terminal_erasure(resource_kind,resource_id,deleted_at) VALUES('grant',@public,statement_timestamp())"
-        }, new("owner", s.Owner.InternalId), new("recipient", s.Recipient.InternalId), new("grant", s.Grant.Id), new("public", s.Grant.PublicId)));
+        }, new NpgsqlParameter("owner", s.Owner.InternalId), new NpgsqlParameter("recipient", s.Recipient.InternalId), new NpgsqlParameter("grant", s.Grant.Id), new NpgsqlParameter("public", s.Grant.PublicId)));
         Assert.Equal(error, (await Revoke(s, factory: new ProfileSetup.Factory(fixture, hook))).Error);
         Assert.Equal(before, await All(s));
         Assert.Null((await Revoke(s)).Error);
@@ -414,7 +415,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         }
         var before = await All(s);
         var capture = new Capture();
-        var result = await Store(new ProfileSetup.Factory(fixture, capture)).RevokeAsync(new(s.Recipient.Actor, s.Recipient.Verifier, s.PathCollection, Guid.NewGuid(), new(1)), default);
+        var result = await Store(new ProfileSetup.Factory(fixture, capture)).RevokeAsync(new CollectionGrantRevocationRequest(s.Recipient.Actor, s.Recipient.Verifier, s.PathCollection, Guid.NewGuid(), new CollectionGrantRevocationInput(1)), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Empty(capture.Locks);
         Assert.Equal(before, await All(s));
@@ -440,7 +441,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
             "profile" => "UPDATE cerberus.profile SET revision=revision+1 WHERE id=@profile",
             "link" => "DELETE FROM cerberus.profile_collection WHERE profile_id=@profile",
             _ => "UPDATE cerberus.collection_grant SET revision=revision+1 WHERE id=@sibling"
-        }, new("recipient", s.Recipient.InternalId), new("profile", profile), new("sibling", sibling.Id)));
+        }, new NpgsqlParameter("recipient", s.Recipient.InternalId), new NpgsqlParameter("profile", profile), new NpgsqlParameter("sibling", sibling.Id)));
         Assert.Equal("persistence_unavailable", (await Revoke(s, factory: new ProfileSetup.Factory(fixture, hook))).Error);
         Assert.Equal(before, await All(s));
         Assert.Null((await Revoke(s)).Error);
@@ -452,7 +453,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         using var ct = new CancellationTokenSource();
         ct.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Store(new ThrowingFactory(new Exception("must not connect")))
-            .RevokeAsync(new(Guid.Empty, "", Guid.Empty, Guid.Empty, new(1)), ct.Token));
+            .RevokeAsync(new CollectionGrantRevocationRequest(Guid.Empty, "", Guid.Empty, Guid.Empty, new CollectionGrantRevocationInput(1)), ct.Token));
     }
 
     [FunctionalFact]
@@ -474,7 +475,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
 
     private ICollectionGrantRevocationStore Store(IDbContextFactory<AppDbContext>? factory = null) => new CollectionGrantRevocationStore(factory ?? fixture);
     private Task<VaultResult<CollectionGrantRevocationDetails>> Revoke(Scene s, CollectionGrantRevocationInput? input = null, IDbContextFactory<AppDbContext>? factory = null, CancellationToken ct = default)
-        => Store(factory).RevokeAsync(new(s.Owner.Actor, s.Owner.Verifier, s.PathCollection, s.PathGrant, input ?? s.Input), ct);
+        => Store(factory).RevokeAsync(new CollectionGrantRevocationRequest(s.Owner.Actor, s.Owner.Verifier, s.PathCollection, s.PathGrant, input ?? s.Input), ct);
     private async Task Outcome(Scene s, string? error, CollectionGrantRevocationInput? input = null, IDbContextFactory<AppDbContext>? factory = null)
     {
         var before = await All(s);
@@ -505,7 +506,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
         var b = await ProfileSetup.Create(fixture, recipient);
         var items = await AssociationSetup.Items(fixture, a);
         var grant = await AssociationSetup.Grant(fixture, a, owner, b, recipient, items.Collection, write ? CollectionGrantAccess.ReadWrite : CollectionGrantAccess.ReadOnly);
-        return new(owner, recipient, a, b, items, grant);
+        return new Scene(owner, recipient, a, b, items, grant);
     }
     private async Task Rebind(Scene s, long revision) => await Sql("UPDATE cerberus.collection_grant SET revision={0},recipient_key_envelope={1} WHERE id={2}", revision, Bytes(s.OwnerKey.WrapGrant(s.Owner.AccountId, s.PathCollection, s.PathGrant, s.Recipient.Actor, s.RecipientKey.Material.RecipientKey, 1, revision)), s.Grant.Id);
     private async Task<long> Generation(Scene s) { await using var db = fixture.CreateContext(); return await db.Accounts.Where(x => x.Id == s.Recipient.InternalId).Select(x => x.RevocationGeneration).SingleAsync(); }
@@ -537,7 +538,7 @@ public partial class CollectionGrantRevocationStoreTests(PostgresFixture fixture
     {
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         await using var db = fixture.CreateContext();
-        db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
         return verifier;
     }

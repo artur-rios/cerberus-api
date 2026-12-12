@@ -24,7 +24,7 @@ public sealed class UpdateAccountHandler(IValidator<UpdateAccountCommand> valida
             return output.WithError("validation_failed");
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.UpdateAsync(new(command.IdentityId, verifier, command.ExpectedRevision,
+        var result = await store.UpdateAsync(new AccountUpdateRequest(command.IdentityId, verifier, command.ExpectedRevision,
             JsonSerializer.SerializeToUtf8Bytes(command.Details, s_json), clock.GetUtcNow()), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);

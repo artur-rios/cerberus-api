@@ -38,7 +38,7 @@ namespace ArturRios.Cerberus.WebApi;
 //   media types an ObjectResult negotiates (application/json, text/json) stay.
 internal sealed class ErrorResponseFilter : IOperationFilter
 {
-    public const string FailureSchema = "FailureOutput";
+    private const string FailureSchema = "FailureOutput";
     private const string PayloadTooLarge = "413";
     private const string UnsupportedMediaType = "415";
     private const string InternalServerError = "500";

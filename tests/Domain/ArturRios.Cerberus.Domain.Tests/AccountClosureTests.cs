@@ -1,6 +1,5 @@
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Protection;
-using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Domain.Tests;
 

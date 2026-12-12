@@ -7,6 +7,7 @@ using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -42,8 +43,8 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await Success(s, target, r);
         await using var db = fixture.CreateContext();
         Assert.False((await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier)).Revoked);
-        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new(s.Actor, s.Verifier, target.PublicId), default)).Error);
-        var list = await new RecordListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default);
+        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(s.Actor, s.Verifier, target.PublicId), default)).Error);
+        var list = await new RecordListStore(fixture).ListAsync(new RecordListRequest(s.Actor, s.Verifier, 50, 0, null), default);
         Assert.Null(list.Error);
         Assert.DoesNotContain(list.Data!.Items, x => x.RecordId == target.PublicId);
     }
@@ -169,7 +170,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
             if (kind == "ancestorTrash")
                 await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
             if (kind.EndsWith("Terminal"))
-            { var id = kind == "recordTerminal" ? target.PublicId : kind == "ancestorTerminal" ? a.Folder.PublicId : o.AccountId; db.TerminalErasures.Add(new() { ResourceId = id, ResourceKind = kind == "recordTerminal" ? "record" : kind == "ancestorTerminal" ? "folder" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { var id = kind == "recordTerminal" ? target.PublicId : kind == "ancestorTerminal" ? a.Folder.PublicId : o.AccountId; db.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = kind == "recordTerminal" ? "record" : kind == "ancestorTerminal" ? "folder" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (kind == "ownerClosing")
                 await db.Accounts.Where(x => x.Id == o.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
             if (kind == "grantRevoked")
@@ -180,7 +181,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
                 await db.CollectionRecords.Where(x => x.RecordId == target.Id).ExecuteDeleteAsync();
         }
         var before = await Snapshot(o);
-        Assert.Equal("not_found", (await Store().TrashAsync(new(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : target.PublicId, 99), default)).Error);
+        Assert.Equal("not_found", (await Store().TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : target.PublicId, 99), default)).Error);
         Assert.Equal(before, await Snapshot(o));
     }
     [FunctionalTheory]
@@ -205,9 +206,9 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var s = await ProfileSetup.Create(fixture, owner);
         var target = await Record(s);
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "terminal") db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; if (kind == "selection") v.ProfileId = long.MaxValue; await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "terminal") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; if (kind == "selection") v.ProfileId = long.MaxValue; await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
-        var r = await Store().TrashAsync(new(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, target.PublicId, 1), default);
+        var r = await Store().TrashAsync(new RecordTrashRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, target.PublicId, 1), default);
         Assert.Equal(error, r.Error);
         if (error is null)
             await Success(s, target, r);
@@ -220,7 +221,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
     [InlineData("zero", "validation_failed")]
     [InlineData("unsafe", "validation_failed")]
     public async Task GivenInvalidInternalRequest_WhenTrashing_ThenRejectWithoutWrite(string kind, string error)
-    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Record(s); var before = await Snapshot(s); var r = await Store().TrashAsync(new(kind == "actor" ? Guid.Empty : s.Actor, s.Verifier, kind == "id" ? Guid.Empty : target.PublicId, kind == "zero" ? 0 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1), default); Assert.Equal(error, r.Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Record(s); var before = await Snapshot(s); var r = await Store().TrashAsync(new RecordTrashRequest(kind == "actor" ? Guid.Empty : s.Actor, s.Verifier, kind == "id" ? Guid.Empty : target.PublicId, kind == "zero" ? 0 : kind == "unsafe" ? ProtocolBinary.MaxInteger + 1 : 1), default); Assert.Equal(error, r.Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("zeroRevision", "persistence_unavailable")]
     [InlineData("zeroSequence", "persistence_unavailable")]
@@ -248,7 +249,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
             if (kind == "purgeWithoutTrash")
                 t.PurgeAt = DateTimeOffset.UtcNow.AddDays(30);
             if (kind == "oldEntry")
-            { var op = new TrashOperation { AccountId = s.InternalId, RootResourceKind = "record", RootResourceId = target.PublicId, DeletedAt = DateTimeOffset.UtcNow, PurgeAt = DateTimeOffset.UtcNow.AddDays(30) }; db.TrashOperations.Add(op); await db.SaveChangesAsync(); db.TrashEntries.Add(new() { OperationId = op.Id, ResourceKind = "record", ResourceId = target.PublicId, AssociationSnapshot = Bytes(new RecordAssociationSnapshot(null, [], [])) }); }
+            { var op = new TrashOperation { AccountId = s.InternalId, RootResourceKind = "record", RootResourceId = target.PublicId, DeletedAt = DateTimeOffset.UtcNow, PurgeAt = DateTimeOffset.UtcNow.AddDays(30) }; db.TrashOperations.Add(op); await db.SaveChangesAsync(); db.TrashEntries.Add(new TrashEntry { OperationId = op.Id, ResourceKind = "record", ResourceId = target.PublicId, AssociationSnapshot = Bytes(new RecordAssociationSnapshot(null, [], [])) }); }
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(s);
@@ -338,7 +339,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await Members(o, a.Collection, [a.Record.Id], []);
         if (recipient)
             await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, CollectionGrantAccess.ReadWrite);
-        var edit = new RecordUpdateStore(fixture).UpdateAsync(new(s.Actor, s.Verifier, a.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), default);
+        var edit = new RecordUpdateStore(fixture).UpdateAsync(new RecordUpdateRequest(s.Actor, s.Verifier, a.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), default);
         var trash = Trash(o, a.Record);
         await Task.WhenAll(edit, trash);
         Assert.True((edit.Result.Error is null) ^ (trash.Result.Error is null));
@@ -373,10 +374,10 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await using var tx = await held.Database.BeginTransactionAsync();
         var id = kind switch { "account" => s.InternalId, "profile" => p.Id, "collection" => a.Collection.Id, "folder" => a.Folder.Id, _ => target.Id };
         var sql = kind switch { "account" => "SELECT FROM cerberus.account WHERE id={0} FOR UPDATE", "session" => "SELECT FROM cerberus.vault_access_session WHERE handle_verifier={0} FOR UPDATE", "profile" => "SELECT FROM cerberus.profile WHERE id={0} FOR UPDATE", "collection" => "SELECT FROM cerberus.collection WHERE id={0} FOR UPDATE", "folder" => "SELECT FROM cerberus.folder WHERE id={0} FOR UPDATE", _ => "SELECT FROM cerberus.record WHERE id={0} FOR UPDATE" };
-        await held.Database.ExecuteSqlRawAsync(sql, kind == "session" ? (object)s.Verifier : id);
+        await held.Database.ExecuteSqlRawAsync(sql, kind == "session" ? s.Verifier : id);
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var pending = new RecordTrashStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind == "session" ? "vault_access_session" : kind))).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 99), ct.Token);
+        var pending = new RecordTrashStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind == "session" ? "vault_access_session" : kind))).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 99), ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         await Past(deadline);
@@ -404,8 +405,8 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         if (kind == "expiry")
             await using (var db = fixture.CreateContext())
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
-        var interceptor = new BeforeWrite(async () => { if (kind == "expiry") { await Past(deadline); return; } await using var db = fixture.CreateContext(); if (kind == "ancestorTrash") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); else if (kind == "reparentHidden") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, (long?)hidden.Id)); else { db.TerminalErasures.Add(new() { ResourceId = kind == "recordTerminal" ? target.PublicId : s.AccountId, ResourceKind = kind == "recordTerminal" ? "record" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } });
-        Assert.Equal(error, (await new RecordTrashStore(new ProfileSetup.Factory(fixture, interceptor)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
+        var interceptor = new BeforeWrite(async () => { if (kind == "expiry") { await Past(deadline); return; } await using var db = fixture.CreateContext(); if (kind == "ancestorTrash") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); else if (kind == "reparentHidden") await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, hidden.Id)); else { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "recordTerminal" ? target.PublicId : s.AccountId, ResourceKind = kind == "recordTerminal" ? "record" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } });
+        Assert.Equal(error, (await new RecordTrashStore(new ProfileSetup.Factory(fixture, interceptor)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
         Assert.Equal(Bytes(target), Bytes(await Row(target.Id)));
         await NoOperation(target.PublicId);
     }
@@ -420,8 +421,8 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var target = await Record(s);
         var a = await AssociationSetup.Items(fixture, s);
         var p = await Profile(s, owner, scoped);
-        var hook = new BeforeTarget(async () => { await using var db = fixture.CreateContext(); if (kind == "profile") db.ProfileRecords.Add(new() { AccountId = s.InternalId, ProfileId = p.Id, RecordId = target.Id }); else db.CollectionRecords.Add(new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = target.Id }); await db.SaveChangesAsync(); });
-        Assert.Equal("revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
+        var hook = new BeforeTarget(async () => { await using var db = fixture.CreateContext(); if (kind == "profile") db.ProfileRecords.Add(new ProfileRecord { AccountId = s.InternalId, ProfileId = p.Id, RecordId = target.Id }); else db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = target.Id }); await db.SaveChangesAsync(); });
+        Assert.Equal("revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
         Assert.Equal(Bytes(target), Bytes(await Row(target.Id)));
         await NoOperation(target.PublicId);
         await using var check = fixture.CreateContext();
@@ -444,7 +445,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await Members(s, a.Collection, [target.Id], []);
         await Profile(s, owner, scoped, records: [target.PublicId]);
         var before = await Snapshot(s);
-        Assert.Equal("persistence_unavailable", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, new Fail(stage))).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
+        Assert.Equal("persistence_unavailable", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, new Fail(stage))).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default)).Error);
         Assert.Equal(before, await Snapshot(s));
         await Success(s, target, await Trash(s, target));
     }
@@ -478,9 +479,9 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), omit ? all[..1] : all);
         var raw = Bytes(change);
         var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-        var r = await new VaultProtectionChangeStore(fixture).ChangeAsync(new(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), default);
+        var r = await new VaultProtectionChangeStore(fixture).ChangeAsync(new ProtectionChangeRequest(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), default);
         if (omit)
-        { Assert.Equal("validation_failed", r.Error); var row = await Row(target.Id); Assert.Equal(tr.Data!.DeletedAt, row.DeletedAt); Assert.Equal(2, row.Revision); }
+        { Assert.Equal("validation_failed", r.Error); var row = await Row(target.Id); Assert.Equal(tr.Data!.DeletedAt, row.DeletedAt); Assert.Equal(2, row.Revision); Assert.Equal(before, await Snapshot(s)); }
         else
         { Assert.Null(r.Error); var row = await Row(target.Id); Assert.Equal(tr.Data!.DeletedAt, row.DeletedAt); Assert.Equal(tr.Data.PurgeAt, row.PurgeAt); Assert.Equal(3, row.Revision); Assert.Equal(2, JsonSerializer.Deserialize<EncryptedEnvelope>(row.Envelope, ProtectionFixture.Json)!.KeyEpoch); await using var db = fixture.CreateContext(); Assert.Single(await db.TrashEntries.Where(x => x.ResourceId == target.PublicId).ToListAsync()); Assert.Single(await db.RetentionWorkItems.Where(x => x.OperationKey == "trash/" + tr.Data.TrashOperationId).ToListAsync()); }
     }
@@ -501,7 +502,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var child = await Folder(s, root.Id);
         var target = await Record(s, child.Id);
         await using (var db = fixture.CreateContext())
-            await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, (long?)(kind == "self" ? root.Id : child.Id)).SetProperty(v => v.DeletedAt, kind == "hidden" ? (DateTimeOffset?)DateTimeOffset.UtcNow : null));
+            await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, (kind == "self" ? root.Id : child.Id)).SetProperty(v => v.DeletedAt, kind == "hidden" ? DateTimeOffset.UtcNow : null));
         var before = await Snapshot(s);
         Assert.Equal(error, (await Trash(s, target)).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -519,7 +520,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         if (selected)
             s = s with { Verifier = await Selected(s, p.Id) };
         var hook = new BeforeAssociations(async () => { await using var db = fixture.CreateContext(); await db.ProfileRecords.Where(x => x.RecordId == target.Id).ExecuteDeleteAsync(); });
-        var r = await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default);
+        var r = await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default);
         if (selected)
         { Assert.Equal("not_found", r.Error); Assert.Equal(Bytes(target), Bytes(await Row(target.Id))); await NoOperation(target.PublicId); }
         else
@@ -539,12 +540,12 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), ct.Token);
+        var trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var factory = new ProfileSetup.Factory(fixture, new Signal(blocked, "account"));
-        var create = writer == "create" ? new RecordCreateStore(factory).CreateAsync(new(s.Actor, s.Verifier, new(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], folder.PublicId)), ct.Token) : null;
-        var association = writer == "association" ? new ProfileAssociationStore(factory).SetAsync(new(s.Actor, s.Verifier, p.PublicId, new(1, [], [], [])), ct.Token) : null;
+        var create = writer == "create" ? new RecordCreateStore(factory).CreateAsync(new RecordCreateRequest(s.Actor, s.Verifier, new RecordCreateInput(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], folder.PublicId)), ct.Token) : null;
+        var association = writer == "association" ? new ProfileAssociationStore(factory).SetAsync(new ProfileAssociationRequest(s.Actor, s.Verifier, p.PublicId, new ProfileAssociationInput(1, [], [], [])), ct.Token) : null;
         try
         { await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(create?.IsCompleted ?? association!.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -573,9 +574,9 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         Task<VaultResult<RecordTrashDetails>> trash;
         Task<VaultResult<RecordCreateDetails>> edit;
         if (trashFirst)
-        { trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new(o.Actor, o.Verifier, a.Record.PublicId, 1), ct.Token); await reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); edit = new RecordUpdateStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "collection"))).UpdateAsync(new(s.Actor, s.Verifier, a.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), ct.Token); }
+        { trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new RecordTrashRequest(o.Actor, o.Verifier, a.Record.PublicId, 1), ct.Token); await reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); edit = new RecordUpdateStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "collection"))).UpdateAsync(new RecordUpdateRequest(s.Actor, s.Verifier, a.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), ct.Token); }
         else
-        { edit = new RecordUpdateStore(new ProfileSetup.Factory(fixture, new BeforeWrite(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).UpdateAsync(new(s.Actor, s.Verifier, a.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), ct.Token); await reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "collection"))).TrashAsync(new(o.Actor, o.Verifier, a.Record.PublicId, 1), ct.Token); }
+        { edit = new RecordUpdateStore(new ProfileSetup.Factory(fixture, new BeforeWrite(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).UpdateAsync(new RecordUpdateRequest(s.Actor, s.Verifier, a.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch)), ct.Token); await reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "collection"))).TrashAsync(new RecordTrashRequest(o.Actor, o.Verifier, a.Record.PublicId, 1), ct.Token); }
         try
         { await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(trashFirst ? edit.IsCompleted : trash.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -591,16 +592,16 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         using var owner = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, owner);
         var target = await Record(s);
-        var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [new("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new("record", target.PublicId, 1, ProfileSetup.Envelope(2))]);
+        var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [new ContentReplacement("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("record", target.PublicId, 1, ProfileSetup.Envelope(2))]);
         var raw = Bytes(change);
         var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), ct.Token);
+        var trash = new RecordTrashStore(new ProfileSetup.Factory(fixture, new BeforeTarget(async () => { reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }))).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var rotation = new VaultProtectionChangeStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "account"))).ChangeAsync(new(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), ct.Token);
+        var rotation = new VaultProtectionChangeStore(new ProfileSetup.Factory(fixture, new Signal(blocked, "account"))).ChangeAsync(new ProtectionChangeRequest(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), ct.Token);
         try
         { await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(rotation.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -624,7 +625,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var p = await Profile(other, owner, scoped);
         s = s with { Verifier = await Selected(s, p.Id) };
         await using (var db = fixture.CreateContext())
-        { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "terminal") { db.TerminalErasures.Add(new() { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "terminal") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(s);
         Assert.Equal("vault_access_denied", (await Trash(s, target)).Error);
         Assert.Equal(before, await Snapshot(s));
@@ -652,7 +653,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
     }
     [FunctionalFact]
     public async Task GivenVisibleForeignNativeTarget_WhenDenyingTrash_ThenNoForeignResourceLocks()
-    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await ProfileSetup.Create(fixture, owner); var s = await ProfileSetup.Create(fixture, client); var a = await AssociationSetup.Items(fixture, o); await Members(o, a.Collection, [a.Record.Id], []); await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, CollectionGrantAccess.ReadWrite); var capture = new Capture(fixture); Assert.Equal("vault_access_denied", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, capture)).TrashAsync(new(s.Actor, s.Verifier, a.Record.PublicId, 1), default)).Error); Assert.Equal(2, capture.Locks.Count); Assert.Contains("cerberus.account", capture.Locks[0]); Assert.Contains("cerberus.vault_access_session", capture.Locks[1]); }
+    { using var owner = new ProtectionFixture(); using var client = new ProtectionFixture(); var o = await ProfileSetup.Create(fixture, owner); var s = await ProfileSetup.Create(fixture, client); var a = await AssociationSetup.Items(fixture, o); await Members(o, a.Collection, [a.Record.Id], []); await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, CollectionGrantAccess.ReadWrite); var capture = new Capture(fixture); Assert.Equal("vault_access_denied", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, capture)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, a.Record.PublicId, 1), default)).Error); Assert.Equal(2, capture.Locks.Count); Assert.Contains("cerberus.account", capture.Locks[0]); Assert.Contains("cerberus.vault_access_session", capture.Locks[1]); }
     [FunctionalFact]
     public async Task GivenUnrelatedDeepInventory_WhenTrashingOneOwnedTarget_ThenAnalyzeOneCandidateAndOrderedOwnedParentLocks()
     {
@@ -670,7 +671,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         foreach (var account in new[] { s, foreign })
         { long? parent = null; for (var n = 0; n < 40; n++) { var f = await Folder(account, parent); await Record(account, f.Id); parent = f.Id; } }
         var capture = new Capture(fixture, true);
-        await Success(s, target, await new RecordTrashStore(new ProfileSetup.Factory(fixture, capture)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default));
+        await Success(s, target, await new RecordTrashStore(new ProfileSetup.Factory(fixture, capture)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default));
         Assert.Single(capture.Locks, x => x.Contains("FROM cerberus.account "));
         Assert.Single(capture.Locks, x => x.Contains("FROM cerberus.folder "));
         var profile = capture.Locks.FindIndex(x => x.Contains("FROM cerberus.profile "));
@@ -704,14 +705,14 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         using var owner = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, owner);
         var target = await Record(s);
-        var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [new("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new("record", target.PublicId, 1, ProfileSetup.Envelope(2))]);
+        var change = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [new ContentReplacement("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("record", target.PublicId, 1, ProfileSetup.Envelope(2))]);
         var raw = Bytes(change);
         var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-        Assert.Null((await new VaultProtectionChangeStore(fixture).ChangeAsync(new(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), default)).Error);
+        Assert.Null((await new VaultProtectionChangeStore(fixture).ChangeAsync(new ProtectionChangeRequest(s.Actor, s.Verifier, challenge.ChallengeId, owner.Sign(challenge), raw, change), default)).Error);
         Assert.Equal("vault_access_denied", (await Trash(s, target)).Error);
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = a.PolicyRevision, RevocationGeneration = a.RevocationGeneration }); await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = a.PolicyRevision, RevocationGeneration = a.RevocationGeneration }); await db.SaveChangesAsync(); }
         s = s with { Verifier = verifier };
         target = await Row(target.Id);
         var before = await Snapshot(s);
@@ -734,12 +735,12 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         var previous = await db.Database.SqlQuery<long>($"SELECT nextval('cerberus.server_sequence') AS \"Value\"").SingleAsync();
         var hook = new BeforeParent(async () => { await using var other = fixture.CreateContext(); if (regression) await other.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',1,false)"); else await other.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',9007199254740991,true)"); });
         try
-        { Assert.Equal(regression ? "persistence_unavailable" : "revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default)).Error); Assert.Equal(before, await Snapshot(s)); }
+        { Assert.Equal(regression ? "persistence_unavailable" : "revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default)).Error); Assert.Equal(before, await Snapshot(s)); }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{previous},true)"); }
     }
     [FunctionalFact]
     public async Task GivenParentTerminalMarkerBeforeStructuralBump_WhenTrashing_ThenConflictAndRollbackTarget()
-    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Record(s); var p = await Profile(s, owner, scoped, records: [target.PublicId]); var before = await Snapshot(s); var hook = new BeforeParent(async () => { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }); Assert.Equal("revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, 1), default)).Error); Assert.Equal(before, await Snapshot(s)); }
+    { using var owner = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var s = await ProfileSetup.Create(fixture, owner); var target = await Record(s); var p = await Profile(s, owner, scoped, records: [target.PublicId]); var before = await Snapshot(s); var hook = new BeforeParent(async () => { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }); Assert.Equal("revision_conflict", (await new RecordTrashStore(new ProfileSetup.Factory(fixture, hook)).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, 1), default)).Error); Assert.Equal(before, await Snapshot(s)); }
     [FunctionalTheory]
     [InlineData("profile")]
     [InlineData("collection")]
@@ -765,10 +766,10 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
         await AssociationSetup.Grant(fixture, o, owner, s, client, a.Collection, access);
         var p = await Profile(s, client, scoped, collections: [a.Collection.PublicId]);
         s = s with { Verifier = await Selected(s, p.Id) };
-        Assert.Null((await new RecordReadStore(fixture).ReadAsync(new(s.Actor, s.Verifier, a.Record.PublicId), default)).Error);
+        Assert.Null((await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(s.Actor, s.Verifier, a.Record.PublicId), default)).Error);
         await Success(o, a.Record, await Trash(o, a.Record));
-        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new(s.Actor, s.Verifier, a.Record.PublicId), default)).Error);
-        var list = await new RecordListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default);
+        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(s.Actor, s.Verifier, a.Record.PublicId), default)).Error);
+        var list = await new RecordListStore(fixture).ListAsync(new RecordListRequest(s.Actor, s.Verifier, 50, 0, null), default);
         Assert.Null(list.Error);
         Assert.Empty(list.Data!.Items);
         await using var db = fixture.CreateContext();
@@ -778,7 +779,7 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
     }
 
     private RecordTrashStore Store() => new(fixture);
-    private Task<VaultResult<RecordTrashDetails>> Trash(ProfileSetup.State s, VaultRecord r, long revision = 1) => Store().TrashAsync(new(s.Actor, s.Verifier, r.PublicId, revision), default);
+    private Task<VaultResult<RecordTrashDetails>> Trash(ProfileSetup.State s, VaultRecord r, long revision = 1) => Store().TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, r.PublicId, revision), default);
     private async Task Success(ProfileSetup.State s, VaultRecord before, VaultResult<RecordTrashDetails> result)
     {
         Assert.Null(result.Error);
@@ -840,9 +841,9 @@ public class RecordTrashStoreTests(PostgresFixture fixture) : IClassFixture<Post
     private async Task<VaultRecord> Row(long id) { await using var db = fixture.CreateContext(); return await db.Records.AsNoTracking().SingleAsync(x => x.Id == id); }
     private async Task<VaultRecord> Record(ProfileSetup.State s, long? folder = null) { var row = new VaultRecord { PublicId = Guid.NewGuid(), AccountId = s.InternalId, FolderId = folder, Envelope = Bytes(ProfileSetup.Envelope()), EditedAt = DateTimeOffset.UnixEpoch }; await using var db = fixture.CreateContext(); db.Records.Add(row); await db.SaveChangesAsync(); return row; }
     private async Task<VaultFolder> Folder(ProfileSetup.State s, long? parent = null) { var row = new VaultFolder { PublicId = Guid.NewGuid(), AccountId = s.InternalId, ParentFolderId = parent, Envelope = Bytes(ProfileSetup.Envelope()), EditedAt = DateTimeOffset.UnixEpoch }; await using var db = fixture.CreateContext(); db.Folders.Add(row); await db.SaveChangesAsync(); return row; }
-    private async Task<Profile> Profile(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, Guid[]? records = null, Guid[]? folders = null, Guid[]? collections = null) { var input = ProfileSetup.Input(s, owner, scoped) with { RecordIds = records ?? [], FolderIds = folders ?? [], CollectionIds = collections ?? [] }; Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error); await using var db = fixture.CreateContext(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == input.ProfileId); }
+    private async Task<Profile> Profile(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, Guid[]? records = null, Guid[]? folders = null, Guid[]? collections = null) { var input = ProfileSetup.Input(s, owner, scoped) with { RecordIds = records ?? [], FolderIds = folders ?? [], CollectionIds = collections ?? [] }; Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error); await using var db = fixture.CreateContext(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == input.ProfileId); }
     private async Task Members(ProfileSetup.State s, VaultCollection collection, long[] records, long[] folders) { await using var db = fixture.CreateContext(); db.CollectionRecords.AddRange(records.Select(x => new CollectionRecord { AccountId = s.InternalId, CollectionId = collection.Id, RecordId = x })); db.CollectionFolders.AddRange(folders.Select(x => new CollectionFolder { AccountId = s.InternalId, CollectionId = collection.Id, FolderId = x })); await db.SaveChangesAsync(); }
-    private async Task<string> Selected(ProfileSetup.State s, long profile) { var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)); await using var db = fixture.CreateContext(); db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return verifier; }
+    private async Task<string> Selected(ProfileSetup.State s, long profile) { var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)); await using var db = fixture.CreateContext(); db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return verifier; }
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private static byte[] Malformed(byte[] raw, string kind) { var s = Encoding.UTF8.GetString(raw); return Encoding.UTF8.GetBytes(kind switch { "numericString" => s.Replace("\"keyEpoch\":1", "\"keyEpoch\":\"1\""), "unknown" => s.Replace("{", "{\"secret\":1,"), "duplicate" => s.Replace("{", "{\"keyEpoch\":1,"), _ => s.Replace("\"format\"", "\"Format\"") }); }
 }

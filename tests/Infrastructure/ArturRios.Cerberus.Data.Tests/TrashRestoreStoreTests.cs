@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
 using ArturRios.Cerberus.Data.Folders;
@@ -6,13 +5,15 @@ using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
-using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 namespace ArturRios.Cerberus.Data.Tests;
 
@@ -30,7 +31,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
         var before = await TrashRestoreSetup.Resource(fixture, root);
         var account = await TrashRestoreSetup.Protected(fixture, s);
-        var result = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        var result = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Null(result.Error);
         Assert.Equal(root.OperationId, result.Data!.OperationId);
         Assert.Equal(root.ResourceId, result.Data.RootResourceId);
@@ -44,11 +45,11 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         TrashRestoreSetup.Restored(before, after, root);
         Assert.Equal(account, await TrashRestoreSetup.Protected(fixture, s));
         await TrashRestoreSetup.NoOperation(fixture, root.OperationId);
-        var page = await new TrashListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default);
+        var page = await new TrashListStore(fixture).ListAsync(new TrashListRequest(s.Actor, s.Verifier, 50, 0, null), default);
         Assert.Null(page.Error);
         Assert.Empty(page.Data!.Items);
         var unchanged = await TrashRestoreSetup.Snapshot(fixture, s);
-        Assert.Equal("not_found", (await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        Assert.Equal("not_found", (await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
         Assert.Equal(unchanged, await TrashRestoreSetup.Snapshot(fixture, s));
     }
     [FunctionalTheory]
@@ -61,12 +62,12 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         using var keys = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
-        Assert.Null((await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        Assert.Null((await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
         var next = await TrashRestoreSetup.TrashAsync(fixture, s, kind, root.ResourceId, root.Revision + 1, root.InternalId, root.EditedAt);
         Assert.NotEqual(root.OperationId, next.OperationId);
         Assert.True(next.DeletedAt >= root.DeletedAt);
         Assert.Equal(TimeSpan.FromDays(30), next.PurgeAt - next.DeletedAt);
-        Assert.Null((await Store().RestoreAsync(new(s.Actor, s.Verifier, next.OperationId, next.Revision), default)).Error);
+        Assert.Null((await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, next.OperationId, next.Revision), default)).Error);
     }
     [FunctionalTheory]
     [InlineData("record")]
@@ -80,7 +81,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, kind);
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var result = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        var result = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Equal("trash_expired", result.Error);
         Assert.Null(result.Data);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
@@ -96,9 +97,9 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var actor = kind == "foreign" ? await ProfileSetup.Create(fixture, keys) : owner;
         var root = await TrashRestoreSetup.RootAsync(fixture, owner, keys, "record");
         if (kind == "terminal")
-        { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await TrashRestoreSetup.Snapshot(fixture, owner);
-        var r = await Store().RestoreAsync(new(actor.Actor, actor.Verifier, kind == "missing" ? Guid.NewGuid() : root.OperationId, 99), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(actor.Actor, actor.Verifier, kind == "missing" ? Guid.NewGuid() : root.OperationId, 99), default);
         Assert.Equal("not_found", r.Error);
         Assert.Null(r.Data);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, owner));
@@ -110,7 +111,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var r = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision - 1), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision - 1), default);
         Assert.Equal("revision_conflict", r.Error);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
     }
@@ -121,8 +122,8 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using (var db = fixture.CreateContext())
-        { db.TerminalErasures.Add(new() { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
-        var r = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Null(r.Error);
         Assert.Equal(root.ResourceId, Assert.Single(r.Data!.Items).ResourceId);
         await using var check = fixture.CreateContext();
@@ -155,7 +156,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             if (damage == "closing")
                 a.State = AccountState.ClosurePending;
             if (damage == "terminal")
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
             if (damage == "revoked")
                 v.Revoked = true;
             if (damage == "expired")
@@ -177,7 +178,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
             await db.SaveChangesAsync();
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var r = await Store().RestoreAsync(new(damage == "missing" ? Guid.NewGuid() : s.Actor, damage == "access" ? new string('a', 64) : s.Verifier, root.OperationId, root.Revision), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(damage == "missing" ? Guid.NewGuid() : s.Actor, damage == "access" ? new string('a', 64) : s.Verifier, root.OperationId, root.Revision), default);
         Assert.Equal(error, r.Error);
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s)); }
@@ -209,14 +210,14 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
                 await db.Records.Where(x => x.PublicId == root.ResourceId).ExecuteUpdateAsync(x => x.SetProperty(r => r.PurgeAt, root.PurgeAt.AddHours(1)));
         }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var r = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Equal("persistence_unavailable", r.Error);
         Assert.Null(r.Data);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
     }
     [FunctionalFact]
     public async Task GivenCancelledCaller_WhenRestoring_ThenPropagateBeforeWork()
-    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Store().RestoreAsync(new(Guid.NewGuid(), "a", Guid.NewGuid(), 1), ct.Token)); }
+    { using var ct = new CancellationTokenSource(); ct.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Store().RestoreAsync(new TrashRestoreRequest(Guid.NewGuid(), "a", Guid.NewGuid(), 1), ct.Token)); }
     [FunctionalFact]
     public async Task GivenFutureDeletionTime_WhenRestoring_ThenRejectCorruptLifecycleWithoutMutation()
     {
@@ -225,7 +226,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddDays(30).AddMinutes(1));
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var r = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Equal("persistence_unavailable", r.Error);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
     }
@@ -239,7 +240,7 @@ public class TrashRestoreStoreTests(PostgresFixture fixture) : IClassFixture<Pos
         await using (var db = fixture.CreateContext())
         { db.Records.Add(record); await db.SaveChangesAsync(); }
         var before = await TrashRestoreSetup.Snapshot(fixture, s);
-        var r = await Store().RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
+        var r = await Store().RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default);
         Assert.Equal("persistence_unavailable", r.Error);
         Assert.Null(r.Data);
         Assert.Equal(before, await TrashRestoreSetup.Snapshot(fixture, s));
@@ -254,12 +255,12 @@ internal static class TrashRestoreSetup
     {
         Guid id;
         long internalId;
-        var edited = DateTimeOffset.UnixEpoch;
+        DateTimeOffset edited;
         if (kind == "profile")
         {
             using var scoped = new ProtectionFixture();
             var input = ProfileSetup.Input(s, keys, scoped);
-            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
             await using var db = fixture.CreateContext();
             var p = await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == input.ProfileId);
             id = p.PublicId;
@@ -275,21 +276,21 @@ internal static class TrashRestoreSetup
         switch (kind)
         {
             case "record":
-                var r = await new RecordTrashStore(f).TrashAsync(new(s.Actor, s.Verifier, id, revision), default);
+                var r = await new RecordTrashStore(f).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, id, revision), default);
                 Assert.Null(r.Error);
-                return new(kind, id, internalId, r.Data!.TrashOperationId, r.Data.Revision, r.Data.ServerSequence, edited, r.Data.DeletedAt, r.Data.PurgeAt);
+                return new Root(kind, id, internalId, r.Data!.TrashOperationId, r.Data.Revision, r.Data.ServerSequence, edited, r.Data.DeletedAt, r.Data.PurgeAt);
             case "folder":
-                var d = await new FolderTrashStore(f).TrashAsync(new(s.Actor, s.Verifier, id, revision), default);
+                var d = await new FolderTrashStore(f).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, id, revision), default);
                 Assert.Null(d.Error);
-                return new(kind, id, internalId, d.Data!.TrashOperationId, d.Data.Revision, d.Data.ServerSequence, edited, d.Data.DeletedAt, d.Data.PurgeAt);
+                return new Root(kind, id, internalId, d.Data!.TrashOperationId, d.Data.Revision, d.Data.ServerSequence, edited, d.Data.DeletedAt, d.Data.PurgeAt);
             case "collection":
-                var c = await new CollectionTrashStore(f).TrashAsync(new(s.Actor, s.Verifier, id, revision), default);
+                var c = await new CollectionTrashStore(f).TrashAsync(new CollectionTrashRequest(s.Actor, s.Verifier, id, revision), default);
                 Assert.Null(c.Error);
-                return new(kind, id, internalId, c.Data!.TrashOperationId, c.Data.Revision, c.Data.ServerSequence, edited, c.Data.DeletedAt, c.Data.PurgeAt);
+                return new Root(kind, id, internalId, c.Data!.TrashOperationId, c.Data.Revision, c.Data.ServerSequence, edited, c.Data.DeletedAt, c.Data.PurgeAt);
             default:
-                var p = await new ProfileTrashStore(f).TrashAsync(new(s.Actor, s.Verifier, id, revision), default);
+                var p = await new ProfileTrashStore(f).TrashAsync(new ProfileTrashRequest(s.Actor, s.Verifier, id, revision), default);
                 Assert.Null(p.Error);
-                return new(kind, id, internalId, p.Data!.TrashOperationId, p.Data.Revision, p.Data.ServerSequence, edited, p.Data.DeletedAt, p.Data.PurgeAt);
+                return new Root(kind, id, internalId, p.Data!.TrashOperationId, p.Data.Revision, p.Data.ServerSequence, edited, p.Data.DeletedAt, p.Data.PurgeAt);
         }
     }
     private static string DeadlineSql(string kind) => kind switch

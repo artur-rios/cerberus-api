@@ -18,7 +18,7 @@ public sealed class UpdateProfileHandler(IValidator<UpdateProfileCommand> valida
             return output.WithError("vault_access_required");
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier) || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.UpdateAsync(new(command.Actor, verifier, command.ProfileId, command.ToInput()), cancellationToken);
+        var result = await store.UpdateAsync(new ProfileUpdateRequest(command.Actor, verifier, command.ProfileId, command.ToInput()), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

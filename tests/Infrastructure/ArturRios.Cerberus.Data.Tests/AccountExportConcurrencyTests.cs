@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Accounts.Export;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +32,7 @@ public partial class AccountExportStoreTests
         // Then:59seconds and current second pass;60seconds/future fail. No native changes.
         Assert.True(clock.Used);
         if (allowed)
-        { Assert.Null(result.Error); await using var lease = Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); var count = 0; await foreach (var entry in lease.ReadAsync(default)) count++; Assert.True(count >= 6); }
+        { Assert.Null(result.Error); await using var lease = Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); var count = 0; await foreach (var _ in lease.ReadAsync(default)) count++; Assert.True(count >= 6); }
         else
         { Assert.Equal("fresh_authentication_required", result.Error); Assert.Null(result.Lease); }
         Assert.Equal(before, await Snapshot(w));
@@ -99,7 +100,7 @@ public partial class AccountExportStoreTests
         await ChangeAuthority(w, change);
         var winner = await Snapshot(w);
         // When/Then: a separate READ COMMITTED fence sees the change despite the old cursor snapshot.
-        var failure = await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { }; });
+        var failure = await Assert.ThrowsAsync<AccountExportException>(async () => { while (await reader.MoveNextAsync()) { } });
         Assert.Equal(error, failure.Error);
         Assert.Equal(winner, await Snapshot(w));
     }
@@ -116,7 +117,7 @@ public partial class AccountExportStoreTests
         { Assert.True(await reader.MoveNextAsync()); if (reader.Current is AccountExportRecord r) seen.Add(r.ResourceId); }
         await using var db = fixture.CreateContext();
         var target = await db.Records.Where(x => x.AccountId == w.Owner.InternalId && !seen.Contains(x.PublicId)).Select(x => x.PublicId).FirstAsync();
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = target, DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = target, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         var winner = await Snapshot(w);
         // When/Then: old cursor contents cannot bypass fresh permanent intent.
@@ -266,7 +267,7 @@ public partial class AccountExportStoreTests
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(s => s.Revoked, true));
                 break;
             case "terminal":
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
                 await db.SaveChangesAsync();
                 break;
         }

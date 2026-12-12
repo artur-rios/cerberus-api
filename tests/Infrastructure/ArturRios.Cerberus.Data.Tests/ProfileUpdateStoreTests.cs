@@ -1,7 +1,9 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
@@ -22,7 +24,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var i = await Add(s, owner, scoped, mode);
         var before = await Row(i.ProfileId);
         var input = Input();
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, input), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, input), default);
         Assert.Null(r.Error);
         Assert.Equal(2, r.Data!.Revision);
         Assert.True(r.Data.ServerSequence > before.ServerSequence);
@@ -31,7 +33,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         Assert.Equal(input.EditedAt, row.EditedAt);
         Assert.Equal(before.KeyWrappers, row.KeyWrappers);
         Assert.Equal(before.AccountId, row.AccountId);
-        var second = await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, Input(2)), default);
+        var second = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input(2)), default);
         Assert.Null(second.Error);
         Assert.Equal(3, second.Data!.Revision);
         Assert.True(second.Data.ServerSequence > r.Data.ServerSequence);
@@ -53,9 +55,9 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var target = kind == "foreign" ? await ProfileSetup.Create(fixture, owner) : s;
         var i = await Add(target, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { if (kind == "trash") await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new() { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") await db.Profiles.Where(x => x.PublicId == i.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(i.ProfileId);
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : i.ProfileId, Input(22)), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, kind == "missing" ? Guid.NewGuid() : i.ProfileId, Input(22)), default);
         Assert.Equal("not_found", r.Error);
         Assert.Null(r.Data);
         Assert.Equal(before, await Snapshot(i.ProfileId));
@@ -78,10 +80,10 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var foreign = await ProfileSetup.Create(fixture, owner);
         var other = await Add(foreign, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var p = await db.Profiles.SingleAsync(x => x.PublicId == (kind == "foreign" ? other.ProfileId : i.ProfileId)); await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, kind == "missing" ? long.MaxValue : p.Id)); if (kind == "trash") { p.DeletedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); } if (kind == "erased") { db.TerminalErasures.Add(new() { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { var p = await db.Profiles.SingleAsync(x => x.PublicId == (kind == "foreign" ? other.ProfileId : i.ProfileId)); await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, kind == "missing" ? long.MaxValue : p.Id)); if (kind == "trash") { p.DeletedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); } if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var target = kind == "otherTarget" ? two.ProfileId : i.ProfileId;
         var before = await Snapshot(target);
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, target, Input()), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, target, Input()), default);
         Assert.Equal(error, r.Error);
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await Snapshot(target)); }
@@ -110,9 +112,9 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, owner);
         var i = await Add(s, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "erased") db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; await db.SaveChangesAsync(); }
+        { var a = await db.Accounts.SingleAsync(x => x.Id == s.InternalId); var v = await db.VaultAccessSessions.SingleAsync(x => x.HandleVerifier == s.Verifier); if (kind == "closing") a.State = AccountState.ClosurePending; if (kind == "erased") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); if (kind == "revoked") v.Revoked = true; if (kind == "expired") v.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); if (kind == "future") v.IssuedAt = DateTimeOffset.UtcNow.AddMinutes(1); if (kind == "policy") v.PolicyRevision++; if (kind == "generation") v.RevocationGeneration++; if (kind == "zeroPolicy") v.PolicyRevision = 0; if (kind == "zeroGeneration") v.RevocationGeneration = 0; if (kind is "noExpiry" or "disabledExpiry") a.RenewalEnabled = false; if (kind is "nullExpiry" or "noExpiry") v.ExpiresAt = null; await db.SaveChangesAsync(); }
         var before = await Snapshot(i.ProfileId);
-        var r = await Store().UpdateAsync(new(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, i.ProfileId, Input()), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(kind == "missing" ? Guid.NewGuid() : s.Actor, kind == "access" ? new string('a', 64) : s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal(error, r.Error);
         if (error is not null)
         { Assert.Null(r.Data); Assert.Equal(before, await Snapshot(i.ProfileId)); }
@@ -144,10 +146,10 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         using var scoped = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, owner);
         var i = await Add(s, owner, scoped);
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, Input() with { EditedAt = DateTimeOffset.Parse(submitted) }), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input() with { EditedAt = DateTimeOffset.Parse(submitted, CultureInfo.InvariantCulture) }), default);
         Assert.Null(r.Error);
-        Assert.Equal(DateTimeOffset.Parse(expected), r.Data!.EditedAt);
-        Assert.Equal(DateTimeOffset.Parse(expected), (await Row(i.ProfileId)).EditedAt);
+        Assert.Equal(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture), r.Data!.EditedAt);
+        Assert.Equal(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture), (await Row(i.ProfileId)).EditedAt);
     }
     [FunctionalTheory]
     [InlineData("epoch", "validation_failed")]
@@ -173,7 +175,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var input = Input(kind == "maxRevision" ? ProtocolBinary.MaxInteger : 1);
         if (kind == "epoch")
             input = input with { Envelope = input.Envelope with { KeyEpoch = 2 } };
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, input), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, input), default);
         Assert.Equal(error, r.Error);
         Assert.Null(r.Data);
         Assert.Equal(before, await Snapshot(i.ProfileId));
@@ -194,7 +196,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var input = Input();
         input = kind switch { "revision" => input with { ExpectedRevision = 0 }, "time" => input with { EditedAt = default }, "offset" => input with { EditedAt = DateTimeOffset.Now.ToOffset(TimeSpan.FromHours(1)) }, "envelope" => input with { Envelope = null! }, _ => input };
         var before = await Snapshot(i.ProfileId);
-        var r = await Store().UpdateAsync(new(kind == "actor" ? Guid.Empty : s.Actor, s.Verifier, kind == "id" ? Guid.Empty : i.ProfileId, input), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(kind == "actor" ? Guid.Empty : s.Actor, s.Verifier, kind == "id" ? Guid.Empty : i.ProfileId, input), default);
         Assert.Equal(error, r.Error);
         Assert.Equal(before, await Snapshot(i.ProfileId));
     }
@@ -221,7 +223,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         else
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE public_id={i.ProfileId} FOR UPDATE");
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, Input()), default);
+        var pending = new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         await RealTime.Past(deadline);
@@ -240,7 +242,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using (var db = fixture.CreateContext())
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
-        var r = await new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Expire(deadline))).UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, Input()), default);
+        var r = await new ProfileUpdateStore(new ProfileSetup.Factory(fixture, new Expire(deadline))).UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default);
         Assert.Equal("vault_access_denied", r.Error);
         Assert.Equal(before, await Snapshot(i.ProfileId));
     }
@@ -268,7 +270,7 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await using var db = fixture.CreateContext();
         var previous = await db.Database.SqlQuery<long>($"SELECT nextval('cerberus.server_sequence') AS \"Value\"").SingleAsync();
         try
-        { await db.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',9007199254740991,true)"); Assert.Equal("revision_conflict", (await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, Input()), default)).Error); Assert.Equal(before, await Snapshot(i.ProfileId)); }
+        { await db.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',9007199254740991,true)"); Assert.Equal("revision_conflict", (await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, Input()), default)).Error); Assert.Equal(before, await Snapshot(i.ProfileId)); }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{previous},true)"); }
     }
     [FunctionalFact]
@@ -293,13 +295,13 @@ public class ProfileUpdateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var before = await Snapshot(i.ProfileId);
         var input = Input();
         input = input with { Envelope = kind == "salt" ? input.Envelope with { KeySalt = i.Envelope.KeySalt, Ciphertext = "BAUG" } : input.Envelope with { Nonce = i.Envelope.Nonce, Ciphertext = "BAUG" } };
-        var r = await Store().UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, input), default);
+        var r = await Store().UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, input), default);
         Assert.Equal("validation_failed", r.Error);
         Assert.Equal(before, await Snapshot(i.ProfileId));
     }
     private ProfileUpdateStore Store() => new(fixture);
-    private static ProfileUpdateInput Input(long revision = 1) => new(revision, ProfileSetup.Envelope(), DateTimeOffset.Parse("2026-10-08T12:00:00Z"));
-    private async Task<ProfileCreateInput> Add(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master") { var i = ProfileSetup.Input(s, owner, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, i), default)).Error); return i; }
+    private static ProfileUpdateInput Input(long revision = 1) => new(revision, ProfileSetup.Envelope(), DateTimeOffset.Parse("2026-10-08T12:00:00Z", CultureInfo.InvariantCulture));
+    private async Task<ProfileCreateInput> Add(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master") { var i = ProfileSetup.Input(s, owner, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error); return i; }
     private async Task<Profile> Row(Guid id) { await using var db = fixture.CreateContext(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == id); }
     private async Task<string> Snapshot(Guid id) => JsonSerializer.Serialize(await Row(id));
     private sealed class Signal(TaskCompletionSource reached, string kind) : DbCommandInterceptor

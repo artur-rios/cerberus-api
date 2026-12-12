@@ -113,7 +113,7 @@ public class ProfileRotationTests(PostgresFixture fixture) : IClassFixture<Postg
         var s = await ProfileSetup.Create(fixture, client);
         await Create(s, client, scoped, "PerProfile");
         var before = JsonSerializer.Serialize((await Snapshot(s)).Profiles);
-        var request = await Request(s, client, new(s.AccountId, 1, 1, "rewrap", client.Rewrap(), []));
+        var request = await Request(s, client, new ProtectionChange(s.AccountId, 1, 1, "rewrap", client.Rewrap(), []));
         Assert.Null((await new VaultProtectionChangeStore(fixture).ChangeAsync(request, default)).Error);
         Assert.Equal(before, JsonSerializer.Serialize((await Snapshot(s)).Profiles));
     }
@@ -143,7 +143,7 @@ public class ProfileRotationTests(PostgresFixture fixture) : IClassFixture<Postg
         var s = await ProfileSetup.Create(fixture, client);
         var i = await Create(s, client, scoped, mode);
         // A real content-only edit keeps its existing key wrapper signed at revision1.
-        Assert.Null((await new ProfileUpdateStore(fixture).UpdateAsync(new(s.Actor, s.Verifier, i.ProfileId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default)).Error);
+        Assert.Null((await new ProfileUpdateStore(fixture).UpdateAsync(new ProfileUpdateRequest(s.Actor, s.Verifier, i.ProfileId, new ProfileUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default)).Error);
         var c = Change(s, client, scoped, i);
         var replacement = c.ContentReplacements[1];
         c = c with { ContentReplacements = [c.ContentReplacements[0], replacement with { ExpectedRevision = 2, KeyWrappers = replacement.KeyWrappers! with { MasterKeyWrapper = client.Wrap(s.AccountId, "profile", i.ProfileId, s.Actor, 2, 3) } }] };
@@ -156,24 +156,24 @@ public class ProfileRotationTests(PostgresFixture fixture) : IClassFixture<Postg
         Assert.Equal(3, JsonSerializer.Deserialize<ProfileKeyWrappers>(p.KeyWrappers, ProtectionFixture.Json)!.MasterKeyWrapper.GrantRevision);
     }
     private async Task<ProfileCreateInput> Create(ProfileSetup.State s, ProtectionFixture client, ProtectionFixture scoped, string mode)
-    { var i = ProfileSetup.Input(s, client, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, i), default)).Error); return i; }
+    { var i = ProfileSetup.Input(s, client, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error); return i; }
     private static ProtectionChange Change(ProfileSetup.State s, ProtectionFixture client, ProtectionFixture scoped, ProfileCreateInput i)
     {
         var wrappers = i.KeyWrappers with { MasterKeyWrapper = client.Wrap(s.AccountId, "profile", i.ProfileId, s.Actor, 2, 2), PasswordWrapper = i.KeyWrappers.UnlockMode == "PerProfile" ? scoped.Rewrap().PasswordWrapper : null };
-        return new(s.AccountId, 1, 1, "rotate-content", client.Rewrap(), [new("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new("profile", i.ProfileId, 1, ProfileSetup.Envelope(2), wrappers)]);
+        return new ProtectionChange(s.AccountId, 1, 1, "rotate-content", client.Rewrap(), [new ContentReplacement("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("profile", i.ProfileId, 1, ProfileSetup.Envelope(2), wrappers)]);
     }
     private async Task<ProtectionChangeRequest> Request(ProfileSetup.State s, ProtectionFixture client, ProtectionChange c)
     {
         var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json);
         var result = await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default);
         Assert.Null(result.Error);
-        return new(s.Actor, s.Verifier, result.Data!.ChallengeId, client.Sign(result.Data), raw, c);
+        return new ProtectionChangeRequest(s.Actor, s.Verifier, result.Data!.ChallengeId, client.Sign(result.Data), raw, c);
     }
     private sealed record SnapshotData(object Account, object Protection, Profile[] Profiles);
     private async Task<SnapshotData> Snapshot(ProfileSetup.State s)
     {
         await using var db = fixture.CreateContext();
-        return new(await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.InternalId), await db.VaultProtections.AsNoTracking().SingleAsync(x => x.AccountId == s.InternalId), await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync());
+        return new SnapshotData(await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == s.InternalId), await db.VaultProtections.AsNoTracking().SingleAsync(x => x.AccountId == s.InternalId), await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync());
     }
     private sealed class FailProtection : DbCommandInterceptor
     {

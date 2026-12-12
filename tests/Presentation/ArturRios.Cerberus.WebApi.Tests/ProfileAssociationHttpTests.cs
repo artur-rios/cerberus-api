@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,13 +7,13 @@ using System.Text.Json;
 using ArturRios.Cerberus.Command.Profiles;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -55,7 +56,7 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         await Failure(repeat, 409, "revision_conflict");
         using var identical = await Send(p.PublicId.ToString(), s.Access, input with { ExpectedRevision = 2 });
         Assert.Equal(3, (await Success(identical)).Revision);
-        using var clear = await Send(p.PublicId.ToString(), s.Access, new(3, [], [], []));
+        using var clear = await Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(3, [], [], []));
         Assert.Equal(4, (await Success(clear)).Revision);
         await Visible(s, p.PublicId, [], [], []);
         Assert.Equal(before, await Content(s, foreign));
@@ -148,7 +149,7 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         if (kind == "missing")
             input = input with { RecordIds = [Guid.NewGuid()] };
         await using (var db = fixture.Context())
-        { if (kind == "collection") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteDeleteAsync(); if (kind == "revoked") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked)); if (kind == "ownerClosing") await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "trash") await db.Records.Where(x => x.Id == own.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new() { ResourceId = own.Record.PublicId, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "collection") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteDeleteAsync(); if (kind == "revoked") await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked)); if (kind == "ownerClosing") await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "trash") await db.Records.Where(x => x.Id == own.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = own.Record.PublicId, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(s);
         Authorize(RegistrationApiFixture.Token(s.Actor));
         using var response = await Send(p.PublicId.ToString(), s.Access, input);
@@ -168,10 +169,10 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var other = kind == "foreign" ? await Setup(client) : s;
         var p = await Add(other, client, scoped);
         await using (var db = fixture.Context())
-        { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new() { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
+        { if (kind == "trash") await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow)); if (kind == "erased") { db.TerminalErasures.Add(new TerminalErasure { ResourceId = p.PublicId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); } }
         var before = await Snapshot(s);
         Authorize(RegistrationApiFixture.Token(s.Actor));
-        using var response = await Send((kind == "missing" ? Guid.NewGuid() : p.PublicId).ToString(), s.Access, new(9, [], [], []));
+        using var response = await Send((kind == "missing" ? Guid.NewGuid() : p.PublicId).ToString(), s.Access, new ProfileAssociationInput(9, [], [], []));
         await Failure(response, 404, "not_found");
         Assert.Equal(before, await Snapshot(s));
     }
@@ -189,10 +190,10 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var s = await Setup(client);
         var p = await Add(s, client, scoped);
         await using (var db = fixture.Context())
-        { var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") session.Revoked = true; if (kind == "expired") session.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); if (kind == "policy") session.PolicyRevision++; if (kind == "generation") session.RevocationGeneration++; if (kind == "closing") await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "erased") db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.InternalId); if (kind == "revoked") session.Revoked = true; if (kind == "expired") session.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1); if (kind == "policy") session.PolicyRevision++; if (kind == "generation") session.RevocationGeneration++; if (kind == "closing") await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending)); if (kind == "erased") db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var before = await Snapshot(s);
         Authorize(RegistrationApiFixture.Token(s.Actor));
-        using var response = await Send(p.PublicId.ToString(), s.Access, new(1, [], [], []));
+        using var response = await Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(1, [], [], []));
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
     }
@@ -215,10 +216,10 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var before = await Snapshot(s);
         using var expand = await Send(p.PublicId.ToString(), selected, input with { ExpectedRevision = 2, RecordIds = [extra.Record.PublicId] });
         await Failure(expand, 404);
-        using var escape = await Send(other.PublicId.ToString(), selected, new(1, [], [], []));
+        using var escape = await Send(other.PublicId.ToString(), selected, new ProfileAssociationInput(1, [], [], []));
         await Failure(escape, 404);
         Assert.Equal(before, await Snapshot(s));
-        using var remove = await Send(p.PublicId.ToString(), selected, new(2, [], [], []));
+        using var remove = await Send(p.PublicId.ToString(), selected, new ProfileAssociationInput(2, [], [], []));
         Assert.Equal(3, (await Success(remove)).Revision);
         await Visible(s, p.PublicId, [], [], []);
     }
@@ -231,7 +232,7 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var own = await Items(s);
         var p = await Add(s, client, scoped);
         Authorize(RegistrationApiFixture.Token(s.Actor));
-        var responses = await Task.WhenAll(Send(p.PublicId.ToString(), s.Access, new(1, [own.Record.PublicId], [], [])), Send(p.PublicId.ToString(), s.Access, new(1, [], [own.Folder.PublicId], [])));
+        var responses = await Task.WhenAll(Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(1, [own.Record.PublicId], [], [])), Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(1, [], [own.Folder.PublicId], [])));
         try
         { Assert.Single(responses, x => x.StatusCode == HttpStatusCode.OK); var winner = await Success(responses.Single(x => x.StatusCode == HttpStatusCode.OK)); await Failure(responses.Single(x => x.StatusCode != HttpStatusCode.OK), 409); await Visible(s, p.PublicId, winner.RecordIds, winner.FolderIds, winner.CollectionIds); }
         finally { foreach (var response in responses) response.Dispose(); }
@@ -298,7 +299,7 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         Authorize(RegistrationApiFixture.Token(s.Actor));
         var before = await Snapshot(s);
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/profiles/" + p.PublicId + "/associations") { Content = new ByteArrayContent(bytes) };
-        request.Content.Headers.ContentType = new("application/json") { CharSet = kind == "charset" ? "iso-8859-1" : "utf-8" };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = kind == "charset" ? "iso-8859-1" : "utf-8" };
         if (kind == "encoding")
             request.Content.Headers.ContentEncoding.Add("gzip");
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
@@ -354,10 +355,10 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var p = await Add(s, client, scoped);
         var before = await Snapshot(s);
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/profiles/" + p.PublicId + "/associations") { Content = JsonContent.Create(new ProfileAssociationInput(1, [], [], [])) };
         if (kind != "missing")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "foreignScope" ? Guid.NewGuid() : null));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, kind == "foreignScope" ? Guid.NewGuid() : null));
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
@@ -371,15 +372,15 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var s = await Setup(client);
         var old = await Items(s);
         var next = await Items(s);
-        var p = await Add(s, client, scoped, new(1, [old.Record.PublicId], [old.Folder.PublicId], [old.Collection.PublicId]));
+        var p = await Add(s, client, scoped, new ProfileAssociationInput(1, [old.Record.PublicId], [old.Folder.PublicId], [old.Collection.PublicId]));
         Authorize(RegistrationApiFixture.Token(s.Actor));
         var before = await Snapshot(s);
         await using var db = fixture.Context();
         await db.Database.ExecuteSqlRawAsync("CREATE TABLE cerberus.fixture_reject_profile_link(profile_id bigint NOT NULL); CREATE FUNCTION cerberus.reject_fixture_profile_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS(SELECT 1 FROM cerberus.fixture_reject_profile_link WHERE profile_id=NEW.profile_id) THEN RAISE EXCEPTION 'synthetic link insert failure' USING ERRCODE='08006'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_fixture_profile_link BEFORE INSERT ON cerberus.profile_record FOR EACH ROW EXECUTE FUNCTION cerberus.reject_fixture_profile_link();");
         try
-        { await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.fixture_reject_profile_link(profile_id) VALUES ({p.Id})"); using var failed = await Send(p.PublicId.ToString(), s.Access, new(1, [next.Record.PublicId], [next.Folder.PublicId], [next.Collection.PublicId])); await Failure(failed, 503); Assert.Equal(before, await Snapshot(s)); }
+        { await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.fixture_reject_profile_link(profile_id) VALUES ({p.Id})"); using var failed = await Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(1, [next.Record.PublicId], [next.Folder.PublicId], [next.Collection.PublicId])); await Failure(failed, 503); Assert.Equal(before, await Snapshot(s)); }
         finally { await db.Database.ExecuteSqlRawAsync("DROP TRIGGER IF EXISTS reject_fixture_profile_link ON cerberus.profile_record; DROP FUNCTION IF EXISTS cerberus.reject_fixture_profile_link(); DROP TABLE IF EXISTS cerberus.fixture_reject_profile_link;"); }
-        using var retry = await Send(p.PublicId.ToString(), s.Access, new(1, [next.Record.PublicId], [next.Folder.PublicId], [next.Collection.PublicId]));
+        using var retry = await Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(1, [next.Record.PublicId], [next.Folder.PublicId], [next.Collection.PublicId]));
         await Success(retry);
         await Visible(s, p.PublicId, [next.Record.PublicId], [next.Folder.PublicId], [next.Collection.PublicId]);
     }
@@ -396,9 +397,9 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var p = await Add(s, owner, scoped);
         var wrappers = JsonSerializer.Deserialize<ProfileKeyWrappers>(p.KeyWrappers, ProtectionFixture.Json)!;
         var c = new ProtectionChange(s.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [
-            new("account",s.AccountId,1,Envelope() with {KeyEpoch=2}),new("profile",p.PublicId,1,Envelope() with {KeyEpoch=2},wrappers with {MasterKeyWrapper=owner.Wrap(s.AccountId,"profile",p.PublicId,s.Actor,2,2)}),
-            new("record",items.Record.PublicId,1,Envelope() with {KeyEpoch=2}),new("folder",items.Folder.PublicId,1,Envelope() with {KeyEpoch=2}),new("collection",items.Collection.PublicId,1,Envelope() with {KeyEpoch=2})])
-        { GrantReplacements = [new(grant.PublicId, 1, owner.WrapGrant(s.AccountId, items.Collection.PublicId, grant.PublicId, other.Actor, recipient.Material.RecipientKey, 2, 2))] };
+            new ContentReplacement("account",s.AccountId,1,Envelope() with {KeyEpoch=2}),new ContentReplacement("profile",p.PublicId,1,Envelope() with {KeyEpoch=2},wrappers with {MasterKeyWrapper=owner.Wrap(s.AccountId,"profile",p.PublicId,s.Actor,2,2)}),
+            new ContentReplacement("record",items.Record.PublicId,1,Envelope() with {KeyEpoch=2}),new ContentReplacement("folder",items.Folder.PublicId,1,Envelope() with {KeyEpoch=2}),new ContentReplacement("collection",items.Collection.PublicId,1,Envelope() with {KeyEpoch=2})])
+        { GrantReplacements = [new CollectionGrantReplacement(grant.PublicId, 1, owner.WrapGrant(s.AccountId, items.Collection.PublicId, grant.PublicId, other.Actor, recipient.Material.RecipientKey, 2, 2))] };
         var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json);
         Authorize(RegistrationApiFixture.Token(s.Actor));
         using var issued = await Gateway.Client.PostAsJsonAsync("/api/vault/challenges", new { operation = "change-protection", requestHash = ProtocolBinary.Encode(SHA256.HashData(raw)) });
@@ -406,7 +407,7 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         using var doc = JsonDocument.Parse(await issued.Content.ReadAsStringAsync());
         var challenge = doc.RootElement.GetProperty("data").GetProperty("challenge").Deserialize<VaultProofChallenge>(ProtectionFixture.Json)!;
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/vault/protection") { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         request.Headers.Add("X-Cerberus-Challenge-Id", challenge.ChallengeId.ToString());
         request.Headers.Add("X-Cerberus-Proof", owner.Sign(challenge));
@@ -419,25 +420,25 @@ public class ProfileAssociationHttpTests(RegistrationApiFixture fixture, SharedA
         var stored = await db.CollectionGrants.SingleAsync(x => x.Id == grant.Id);
         Assert.Equal(2, stored.Revision);
         Assert.Equal(c.GrantReplacements[0].KeyEnvelope, JsonSerializer.Deserialize<RecipientEnvelope>(stored.RecipientKeyEnvelope, ProtectionFixture.Json));
-        using var denied = await Send(p.PublicId.ToString(), s.Access, new(2, [], [], []));
+        using var denied = await Send(p.PublicId.ToString(), s.Access, new ProfileAssociationInput(2, [], [], []));
         await Failure(denied, 403);
     }
     private sealed record State(Guid Actor, Guid AccountId, long InternalId, string Access);
     private sealed record ResourceSet(VaultRecord Record, VaultFolder Folder, VaultCollection Collection);
     private async Task<State> Setup(ProtectionFixture client)
-    { var actor = Guid.NewGuid(); fixture.Users[actor + "@example.test"] = new(actor, "fixture-password"); await using var db = fixture.Context(); var a = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = JsonSerializer.SerializeToUtf8Bytes(Envelope(), ProtectionFixture.Json) }; db.Accounts.Add(a); await db.SaveChangesAsync(); var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)); OpaqueAccessHandle.TryHash(access, out var verifier); db.VaultProtections.Add(new() { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(client.Material, ProtectionFixture.Json) }); db.VaultAccessSessions.Add(new() { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return new(actor, a.PublicId, a.Id, access); }
+    { var actor = Guid.NewGuid(); fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password"); await using var db = fixture.Context(); var a = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = JsonSerializer.SerializeToUtf8Bytes(Envelope(), ProtectionFixture.Json) }; db.Accounts.Add(a); await db.SaveChangesAsync(); var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)); OpaqueAccessHandle.TryHash(access, out var verifier); db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(client.Material, ProtectionFixture.Json) }); db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return new State(actor, a.PublicId, a.Id, access); }
     private async Task<ResourceSet> Items(State s)
-    { var bytes = JsonSerializer.SerializeToUtf8Bytes(Envelope(), ProtectionFixture.Json); var now = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); var record = new VaultRecord { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; var folder = new VaultFolder { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; var collection = new VaultCollection { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; await using var db = fixture.Context(); db.Records.Add(record); db.Folders.Add(folder); db.Collections.Add(collection); await db.SaveChangesAsync(); return new(record, folder, collection); }
+    { var bytes = JsonSerializer.SerializeToUtf8Bytes(Envelope(), ProtectionFixture.Json); var now = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); var record = new VaultRecord { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; var folder = new VaultFolder { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; var collection = new VaultCollection { PublicId = Guid.NewGuid(), AccountId = s.InternalId, Envelope = bytes, EditedAt = now }; await using var db = fixture.Context(); db.Records.Add(record); db.Folders.Add(folder); db.Collections.Add(collection); await db.SaveChangesAsync(); return new ResourceSet(record, folder, collection); }
     private async Task<CollectionGrant> Grant(State owner, ProtectionFixture author, State recipient, ProtectionFixture client, VaultCollection collection, CollectionGrantAccess access = CollectionGrantAccess.ReadOnly)
     { var id = Guid.NewGuid(); var grant = new CollectionGrant { PublicId = id, CollectionId = collection.Id, RecipientAccountId = recipient.InternalId, Access = access, RecipientKeyEnvelope = JsonSerializer.SerializeToUtf8Bytes(author.WrapGrant(owner.AccountId, collection.PublicId, id, recipient.Actor, client.Material.RecipientKey), ProtectionFixture.Json) }; await using var db = fixture.Context(); db.CollectionGrants.Add(grant); await db.SaveChangesAsync(); return grant; }
     private async Task<Profile> Add(State s, ProtectionFixture client, ProtectionFixture scoped, ProfileAssociationInput? ids = null)
-    { var id = Guid.NewGuid(); var input = new ProfileCreateInput(id, Envelope(), new("Master", scoped.Material.UnlockVerifier, client.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UtcNow, ids?.RecordIds ?? [], ids?.FolderIds ?? [], ids?.CollectionIds ?? []); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/profiles") { Content = JsonContent.Create(input) }; request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); Assert.Equal(HttpStatusCode.Created, response.StatusCode); await using var db = fixture.Context(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == id); }
+    { var id = Guid.NewGuid(); var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, client.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UtcNow, ids?.RecordIds ?? [], ids?.FolderIds ?? [], ids?.CollectionIds ?? []); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/profiles") { Content = JsonContent.Create(input) }; request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); Assert.Equal(HttpStatusCode.Created, response.StatusCode); await using var db = fixture.Context(); return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == id); }
     private async Task<string> Selected(State s, long profile)
-    { var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)); OpaqueAccessHandle.TryHash(access, out var verifier); await using var db = fixture.Context(); db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, HandleVerifier = verifier, ProfileId = profile, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return access; }
+    { var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)); OpaqueAccessHandle.TryHash(access, out var verifier); await using var db = fixture.Context(); db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, HandleVerifier = verifier, ProfileId = profile, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 }); await db.SaveChangesAsync(); return access; }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(12)), "AQID", ProtectionFixture.Encode(new byte[16]));
     private Task<HttpResponseMessage> Send(string id, string? access, ProfileAssociationInput input) { var request = new HttpRequestMessage(HttpMethod.Put, "/api/profiles/" + id + "/associations") { Content = JsonContent.Create(input) }; if (access is not null) request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", access); return Gateway.Client.SendAsync(request); }
     private async Task Visible(State s, Guid id, Guid[] records, Guid[] folders, Guid[] collections)
-    { foreach (var path in new[] { "/api/profiles/" + id, "/api/profiles" }) { using var request = new HttpRequestMessage(HttpMethod.Get, path); request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); Assert.Equal(HttpStatusCode.OK, response.StatusCode); using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()); var data = doc.RootElement.GetProperty("data"); if (path == "/api/profiles") data = data.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("profileId").GetGuid() == id); foreach (var pair in new[] { ("recordIds", records), ("folderIds", folders), ("collectionIds", collections) }) Assert.Equal(pair.Item2.Order(), data.GetProperty(pair.Item1).EnumerateArray().Select(x => x.GetGuid()).Order()); } }
+    { foreach (var path in new[] { "/api/profiles/" + id, "/api/profiles" }) { using var request = new HttpRequestMessage(HttpMethod.Get, path); request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add("X-Cerberus-Vault-Access", s.Access); using var response = await Gateway.Client.SendAsync(request); Assert.Equal(HttpStatusCode.OK, response.StatusCode); using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()); var data = doc.RootElement.GetProperty("data"); if (path == "/api/profiles") data = data.GetProperty("items").EnumerateArray().Single(x => x.GetProperty("profileId").GetGuid() == id); foreach (var pair in new[] { ("recordIds", records), ("folderIds", folders), ("collectionIds", collections) }) Assert.Equal(pair.Item2.Order(), data.GetProperty(pair.Item1).EnumerateArray().Select(x => x.GetGuid()).Order()); } }
     private async Task<string> Content(State s, State foreign) { await using var db = fixture.Context(); var owners = new[] { s.InternalId, foreign.InternalId }; return JsonSerializer.Serialize(new { Records = await db.Records.AsNoTracking().Where(x => owners.Contains(x.AccountId)).OrderBy(x => x.Id).ToArrayAsync(), Folders = await db.Folders.AsNoTracking().Where(x => owners.Contains(x.AccountId)).OrderBy(x => x.Id).ToArrayAsync(), Collections = await db.Collections.AsNoTracking().Where(x => owners.Contains(x.AccountId)).OrderBy(x => x.Id).ToArrayAsync(), Grants = await db.CollectionGrants.AsNoTracking().Where(x => owners.Contains(x.RecipientAccountId)).OrderBy(x => x.Id).ToArrayAsync() }); }
     private async Task<string> Snapshot(State s) { await using var db = fixture.Context(); var profiles = await db.Profiles.AsNoTracking().Where(x => x.AccountId == s.InternalId).OrderBy(x => x.Id).ToArrayAsync(); var ids = profiles.Select(x => x.Id).ToArray(); return JsonSerializer.Serialize(new { Profiles = profiles, Records = await db.ProfileRecords.AsNoTracking().Where(x => ids.Contains(x.ProfileId)).OrderBy(x => x.ProfileId).ThenBy(x => x.RecordId).ToArrayAsync(), Folders = await db.ProfileFolders.AsNoTracking().Where(x => ids.Contains(x.ProfileId)).OrderBy(x => x.ProfileId).ThenBy(x => x.FolderId).ToArrayAsync(), Collections = await db.ProfileCollections.AsNoTracking().Where(x => ids.Contains(x.ProfileId)).OrderBy(x => x.ProfileId).ThenBy(x => x.CollectionId).ToArrayAsync() }); }
     private static async Task<SetProfileAssociationsOutput> Success(HttpResponseMessage response) { Assert.Equal(HttpStatusCode.OK, response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); var result = await response.Content.ReadFromJsonAsync<DataOutput<SetProfileAssociationsOutput>>(); Assert.True(result!.Success); using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync()); Assert.Equal(["collectionIds", "folderIds", "profileId", "recordIds", "revision", "serverSequence"], doc.RootElement.GetProperty("data").EnumerateObject().Select(x => x.Name).Order()); return result.Data!; }

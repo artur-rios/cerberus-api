@@ -43,7 +43,7 @@ internal static class OfflineAuthorizationTestData
         };
         db.VaultAccessSessions.Add(s);
         await db.SaveChangesAsync();
-        var result = new State(a.Id, s.Id, p.Id, a.PublicId, p.PublicId, new(identity, verifier, p.PublicId, 3));
+        var result = new State(a.Id, s.Id, p.Id, a.PublicId, p.PublicId, new OfflineAuthorizationRequest(identity, verifier, p.PublicId, 3));
         if (!sharing)
             return result;
         var owner = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = Guid.NewGuid() };

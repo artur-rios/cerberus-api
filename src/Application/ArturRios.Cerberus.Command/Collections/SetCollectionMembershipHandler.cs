@@ -24,7 +24,7 @@ public sealed class SetCollectionMembershipHandler(IValidator<SetCollectionMembe
             return output.WithError("validation_failed");
 
         var result = await store.SetAsync(
-            new(command.Actor, verifier, command.CollectionId, command.ToInput()), cancellationToken);
+            new CollectionMembershipRequest(command.Actor, verifier, command.CollectionId, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

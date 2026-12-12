@@ -1,15 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
-using ArturRios.Cerberus.Command.Profiles;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
-using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -34,7 +32,7 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
             "record" => new { recordId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), folderId = (Guid?)null },
             "folder" => new { folderId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), parentFolderId = (Guid?)null },
             "collection" => new { collectionId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), recordIds = Array.Empty<Guid>(), folderIds = Array.Empty<Guid>() },
-            _ => new ProfileCreateInput(id, env, new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
+            _ => new ProfileCreateInput(id, env, new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
         };
         var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : kind + "s");
         using (var r = await Send(s, route, HttpMethod.Post, Bytes(input)))
@@ -73,7 +71,7 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
         using var scoped = new ProtectionFixture();
         var s = await Setup(keys);
         var id = Guid.NewGuid();
-        var input = new ProfileCreateInput(id, Envelope(), new(mode, scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], []);
+        var input = new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UnixEpoch, [], [], []);
         using (var r = await Send(s, "/api/profiles", HttpMethod.Post, Bytes(input)))
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
         var hidden = await CreateTrashRecord(s, []);
@@ -141,13 +139,13 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
         if (kind == "authority")
             request.Headers.Add("X-Cerberus-Owner", Guid.NewGuid().ToString());
         if (kind == "media")
-            request.Content!.Headers.ContentType = new("text/plain");
+            request.Content!.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
         if (kind is "noBearer" or "noBearerOversized")
             request.Headers.Authorization = null;
         if (kind == "wrongScope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -168,7 +166,7 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
         if (kind == "expired")
         { var deadline = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds()); await db.TrashOperations.Where(x => x.Id == op.Id).ExecuteUpdateAsync(x => x.SetProperty(o => o.PurgeAt, deadline).SetProperty(o => o.DeletedAt, deadline.AddDays(-30))); await db.Records.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.PurgeAt, deadline).SetProperty(r => r.DeletedAt, deadline.AddDays(-30))); }
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (kind == "corrupt")
             await db.Records.Where(x => x.PublicId == id).ExecuteUpdateAsync(x => x.SetProperty(r => r.Envelope, "bad"u8.ToArray()));
         if (kind == "revoked")
@@ -191,23 +189,22 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
         Assert.Contains("no-store", context.Response.Headers.CacheControl.ToString());
         Assert.Equal(before, await Snapshot(s));
     }
-    private static string Hash(string access) { Assert.True(OpaqueAccessHandle.TryHash(access, out var verifier)); return verifier!; }
-    private sealed class BodyFeature : IHttpRequestBodyDetectionFeature { public bool CanHaveBody => true; }
+    private static string Hash(string access) { Assert.True(OpaqueAccessHandle.TryHash(access, out var verifier)); return verifier; }
     private sealed record State(Guid Actor, Guid AccountId, long Id, string Access);
     private async Task<State> Setup(ProtectionFixture keys)
     {
         var actor = Guid.NewGuid();
-        fixture.Users[actor + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = Bytes(Envelope()) };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(keys.Material) });
-        db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(keys.Material) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access);
+        return new State(actor, account.PublicId, account.Id, access);
     }
     private async Task<Guid> CreateTrashRecord(State s, Guid[] profiles)
     { var id = Guid.NewGuid(); using (var created = await Send(s, "/api/records", HttpMethod.Post, Bytes(new { recordId = id, envelope = Envelope(), editedAt = DateTimeOffset.UnixEpoch, profileIds = profiles, folderId = (Guid?)null }))) Assert.Equal(HttpStatusCode.Created, created.StatusCode); using var deleted = await Send(s, "/api/records/" + id, HttpMethod.Delete, Bytes(new { expectedRevision = 1 })); await Success(deleted); return id; }
@@ -228,7 +225,7 @@ public partial class TrashRestoreHttpTests(RegistrationApiFixture fixture, Share
     }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), "AQID", ProtocolBinary.Encode(new byte[16]));
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
-    private static HttpRequestMessage Request(State s, string path, HttpMethod method, byte[]? body = null) { var r = new HttpRequestMessage(method, path); r.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); r.Headers.Add("X-Cerberus-Vault-Access", s.Access); if (body is not null) { r.Content = new ByteArrayContent(body); r.Content.Headers.ContentType = new("application/json"); } return r; }
+    private static HttpRequestMessage Request(State s, string path, HttpMethod method, byte[]? body = null) { var r = new HttpRequestMessage(method, path); r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); r.Headers.Add("X-Cerberus-Vault-Access", s.Access); if (body is not null) { r.Content = new ByteArrayContent(body); r.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); } return r; }
     private async Task<HttpResponseMessage> Send(State s, string path = "/api/trash", HttpMethod? method = null, byte[]? body = null) { using var request = Request(s, path, method ?? HttpMethod.Get, body); return await Gateway.Client.SendAsync(request); }
     private static async Task<JsonElement> Success(HttpResponseMessage r, int status = 200) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.True(d.RootElement.GetProperty("success").GetBoolean()); return d.RootElement.GetProperty("data").Clone(); }
     private static async Task Failure(HttpResponseMessage r, int status, string? error = null) { Assert.Equal((HttpStatusCode)status, r.StatusCode); Assert.True(r.Headers.CacheControl?.NoStore); if (status == 413) { Assert.Equal("", await r.Content.ReadAsStringAsync()); return; } using var d = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); Assert.False(d.RootElement.GetProperty("success").GetBoolean()); if (d.RootElement.TryGetProperty("data", out var data)) Assert.Equal(JsonValueKind.Null, data.ValueKind); if (error is not null) Assert.Contains(error, d.RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString())); }

@@ -1,9 +1,8 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Accounts;
-using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
-using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -163,7 +162,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var restore = new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), ct.Token);
+        var restore = new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), ct.Token);
         var empty = Store().EmptyAsync(Request(s), ct.Token);
         var restored = await restore;
         var purged = await empty;
@@ -180,7 +179,7 @@ public partial class TrashEmptyStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         Assert.Equal("persistence_unavailable", (await Store(new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("fixture pending trash"))).EmptyAsync(Request(s), default)).Error);
-        var deleted = await new AccountDeletionStore(fixture, Ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).DeleteAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), s.Verifier, 1), default);
+        var deleted = await new AccountDeletionStore(fixture, Ledger, new CerberusOptions { RetentionInterval = "00:05:00" }, TimeProvider.System).DeleteAsync(new AccountDeletionRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), s.Verifier, 1), default);
         Assert.Null(deleted.Error);
         Assert.Equal("completed", deleted.Details!.State);
         await using var db = fixture.CreateContext();

@@ -110,7 +110,7 @@ public class OfflinePolicyReadStoreTests(PostgresFixture fixture) : IClassFixtur
         if (error is null)
         {
             Assert.Equal(state != "noExpiry", result.Policy!.RenewalEnabled);
-            Assert.Equal(state == "noExpiry" ? null : (TimeSpan?)TimeSpan.FromHours(24), result.Policy.RenewalInterval);
+            Assert.Equal(state == "noExpiry" ? null : TimeSpan.FromHours(24), result.Policy.RenewalInterval);
             Assert.Equal(1, result.Policy.PolicyRevision);
             Assert.Equal(1, result.Policy.RevocationGeneration);
         }

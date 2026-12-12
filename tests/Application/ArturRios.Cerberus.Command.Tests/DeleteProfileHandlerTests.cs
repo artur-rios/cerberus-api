@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using ArturRios.Cerberus.Command.Profiles;
 using ArturRios.Cerberus.Domain.Profiles;
@@ -9,7 +10,7 @@ public class DeleteProfileHandlerTests
 {
     private const string Access = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private readonly Guid _actor = Guid.NewGuid(), _id = Guid.NewGuid();
-    private static readonly DateTimeOffset s_time = DateTimeOffset.Parse("2026-10-08T12:00:00Z");
+    private static readonly DateTimeOffset s_time = DateTimeOffset.Parse("2026-10-08T12:00:00Z", CultureInfo.InvariantCulture);
     [UnitTheory]
     [InlineData("actor", "authentication_required")]
     [InlineData("missing", "vault_access_required")]

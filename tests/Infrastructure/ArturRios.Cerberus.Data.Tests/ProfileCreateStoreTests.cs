@@ -24,7 +24,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         using var scoped = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, client);
         var input = ProfileSetup.Input(s, client, scoped, mode);
-        var result = await Store().CreateAsync(new(s.Actor, s.Verifier, input), default);
+        var result = await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default);
         Assert.Null(result.Error);
         Assert.Equal(input.ProfileId, result.Data!.ProfileId);
         Assert.Equal(1, result.Data.Revision);
@@ -38,7 +38,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         Assert.Null(row.DeletedAt);
         Assert.Null(row.PurgeAt);
         using var secondScoped = new ProtectionFixture();
-        var second = await Store().CreateAsync(new(s.Actor, s.Verifier, ProfileSetup.Input(s, client, secondScoped, mode)), default);
+        var second = await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, secondScoped, mode)), default);
         Assert.Null(second.Error);
         Assert.True(second.Data!.ServerSequence > result.Data.ServerSequence);
         Assert.Equal(s.AccountEnvelope, (await db.Accounts.SingleAsync(x => x.Id == s.InternalId)).DetailsEnvelope);
@@ -73,7 +73,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
             if (state == "closing")
                 a.State = AccountState.ClosurePending;
             if (state == "erased")
-                db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
             if (state == "noProtection")
                 await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync();
             if (state == "corrupt")
@@ -100,7 +100,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
                 v.ExpiresAt = null;
             await db.SaveChangesAsync();
         }
-        var result = await Store().CreateAsync(new(state == "missing" ? Guid.NewGuid() : s.Actor, state == "access" ? new string('a', 64) : s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
+        var result = await Store().CreateAsync(new ProfileCreateRequest(state == "missing" ? Guid.NewGuid() : s.Actor, state == "access" ? new string('a', 64) : s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
         Assert.Equal(error, result.Error);
         await using var check = fixture.CreateContext();
         Assert.Equal(error is null ? 1 : 0, await check.Profiles.CountAsync(x => x.AccountId == s.InternalId));
@@ -116,7 +116,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, client);
         var i = ProfileSetup.Input(s, client, scoped);
         i = kind switch { "records" => i with { RecordIds = [Guid.NewGuid()] }, "folders" => i with { FolderIds = [Guid.NewGuid()] }, _ => i with { CollectionIds = [Guid.NewGuid()] } };
-        Assert.Equal("not_found", (await Store().CreateAsync(new(s.Actor, s.Verifier, i), default)).Error);
+        Assert.Equal("not_found", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         await using var db = fixture.CreateContext();
         Assert.False(await db.Profiles.AnyAsync(x => x.AccountId == s.InternalId));
     }
@@ -137,7 +137,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         if (invalid == "signature")
             w = w with { Signature = ProtectionFixture.Encode(new byte[64]) };
         i = i with { KeyWrappers = i.KeyWrappers with { MasterKeyWrapper = w, UnlockVerifier = invalid == "roleReuse" ? client.Material.UnlockVerifier : i.KeyWrappers.UnlockVerifier } };
-        Assert.Equal("validation_failed", (await Store().CreateAsync(new(s.Actor, s.Verifier, i), default)).Error);
+        Assert.Equal("validation_failed", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         await using var db = fixture.CreateContext();
         Assert.False(await db.Profiles.AnyAsync(x => x.AccountId == s.InternalId));
     }
@@ -153,11 +153,11 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await using (var db = fixture.CreateContext())
         {
             if (erased)
-            { db.TerminalErasures.Add(new() { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceId = i.ProfileId, ResourceKind = "profile", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             else
-                Assert.Null((await Store().CreateAsync(new(s.Actor, s.Verifier, i), default)).Error);
+                Assert.Null((await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         }
-        Assert.Equal("revision_conflict", (await Store().CreateAsync(new(s.Actor, s.Verifier, i), default)).Error);
+        Assert.Equal("revision_conflict", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, i), default)).Error);
         await using var check = fixture.CreateContext();
         Assert.Equal(erased ? 0 : 1, await check.Profiles.CountAsync(x => x.PublicId == i.ProfileId));
     }
@@ -192,7 +192,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         else
             await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE handle_verifier={s.Verifier} FOR UPDATE");
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new Signal(reached, locked))).CreateAsync(new(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
+        var pending = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new Signal(reached, locked))).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         await RealTime.Past(deadline);
@@ -236,7 +236,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await using (var db = fixture.CreateContext())
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
         var store = new ProfileCreateStore(new ProfileSetup.Factory(fixture, new ExpireAtInsert(deadline)));
-        Assert.Equal("vault_access_denied", (await store.CreateAsync(new(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default)).Error);
+        Assert.Equal("vault_access_denied", (await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default)).Error);
         await using var check = fixture.CreateContext();
         Assert.False(await check.Profiles.AnyAsync(x => x.AccountId == s.InternalId));
     }
@@ -251,7 +251,7 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         try
         {
             await db.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',9007199254740991,true)");
-            Assert.Equal("revision_conflict", (await Store().CreateAsync(new(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default)).Error);
+            Assert.Equal("revision_conflict", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, ProfileSetup.Input(s, client, scoped)), default)).Error);
             Assert.False(await db.Profiles.AnyAsync(x => x.AccountId == s.InternalId));
         }
         finally { await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{previous},true)"); }
@@ -263,8 +263,8 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         using var scoped = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, client);
         var input = ProfileSetup.Input(s, client, scoped);
-        Assert.Equal("authentication_required", (await Store().CreateAsync(new(Guid.Empty, s.Verifier, input), default)).Error);
-        Assert.Equal("validation_failed", (await Store().CreateAsync(new(s.Actor, s.Verifier, input with { ProfileId = Guid.Empty }), default)).Error);
+        Assert.Equal("authentication_required", (await Store().CreateAsync(new ProfileCreateRequest(Guid.Empty, s.Verifier, input), default)).Error);
+        Assert.Equal("validation_failed", (await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input with { ProfileId = Guid.Empty }), default)).Error);
     }
     [FunctionalFact]
     public async Task GivenOtherOwnersPublicId_WhenCreating_ThenConflictWithoutContentDisclosure()
@@ -275,10 +275,10 @@ public class ProfileCreateStoreTests(PostgresFixture fixture) : IClassFixture<Po
         var s = await ProfileSetup.Create(fixture, client);
         var foreign = await ProfileSetup.Create(fixture, other);
         var first = ProfileSetup.Input(foreign, other, scoped);
-        Assert.Null((await Store().CreateAsync(new(foreign.Actor, foreign.Verifier, first), default)).Error);
+        Assert.Null((await Store().CreateAsync(new ProfileCreateRequest(foreign.Actor, foreign.Verifier, first), default)).Error);
         var own = ProfileSetup.Input(s, client, scoped);
         own = own with { ProfileId = first.ProfileId, KeyWrappers = own.KeyWrappers with { MasterKeyWrapper = client.Wrap(s.AccountId, "profile", first.ProfileId, s.Actor) } };
-        var result = await Store().CreateAsync(new(s.Actor, s.Verifier, own), default);
+        var result = await Store().CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, own), default);
         Assert.Equal("revision_conflict", result.Error);
         Assert.Null(result.Data);
         await using var db = fixture.CreateContext();
@@ -317,15 +317,15 @@ internal static class ProfileSetup
         db.Accounts.Add(a);
         await db.SaveChangesAsync();
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        db.VaultProtections.Add(new() { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(client.Material, ProtectionFixture.Json), Revision = 1, KeyEpoch = 1, RecoveryGeneration = 1 });
-        db.VaultAccessSessions.Add(new() { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(client.Material, ProtectionFixture.Json), Revision = 1, KeyEpoch = 1, RecoveryGeneration = 1 });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(a.HeimdallPublicId, a.PublicId, a.Id, verifier, a.DetailsEnvelope);
+        return new State(a.HeimdallPublicId, a.PublicId, a.Id, verifier, a.DetailsEnvelope);
     }
     internal static ProfileCreateInput Input(State s, ProtectionFixture client, ProtectionFixture scoped, string mode = "Master")
     {
         var id = Guid.NewGuid();
-        return new(id, Envelope(), new(mode, scoped.Material.UnlockVerifier, client.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), [], [], []);
+        return new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, client.Wrap(s.AccountId, "profile", id, s.Actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), [], [], []);
     }
     internal sealed class Factory : IDbContextFactory<AppDbContext>
     {

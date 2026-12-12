@@ -16,14 +16,14 @@ public sealed class ClosureRecoveryAuthenticationHandler(IValidator<LoginCommand
     public async Task<DataOutput<ClosureRecoveryAuthenticationOutput?>> HandleAsync(ClosureRecoveryLoginCommand command, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!(await loginValidator.ValidateAsync(new() { Email = command.Email, Password = command.Password }, cancellationToken)).IsValid)
+        if (!(await loginValidator.ValidateAsync(new LoginCommand { Email = command.Email, Password = command.Password }, cancellationToken)).IsValid)
             return DataOutput<ClosureRecoveryAuthenticationOutput?>.New.WithError("validation_failed");
         return await Complete(await identity.AuthenticateAsync(command.Email, command.Password, cancellationToken), cancellationToken);
     }
     public async Task<DataOutput<ClosureRecoveryAuthenticationOutput?>> HandleAsync(ClosureRecoveryVerifyChallengeCommand command, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!(await challengeValidator.ValidateAsync(new() { ChallengeToken = command.ChallengeToken, Code = command.Code, RecoveryCode = command.RecoveryCode }, cancellationToken)).IsValid)
+        if (!(await challengeValidator.ValidateAsync(new VerifyChallengeCommand { ChallengeToken = command.ChallengeToken, Code = command.Code, RecoveryCode = command.RecoveryCode }, cancellationToken)).IsValid)
             return DataOutput<ClosureRecoveryAuthenticationOutput?>.New.WithError("validation_failed");
         return await Complete(await identity.VerifyChallengeAsync(command.ChallengeToken, command.Code, command.RecoveryCode, cancellationToken), cancellationToken);
     }
@@ -53,7 +53,7 @@ public sealed class ClosureRecoveryAuthenticationHandler(IValidator<LoginCommand
             return output.WithError("fresh_authentication_required");
         if (login.ExpiresAt is null || login.ExpiresAt <= clock.GetUtcNow() || login.ChallengeToken is not null)
             return output.WithError("identity_unavailable");
-        var result = await accounts.ReadAsync(new(actor, issuedAt), ct);
+        var result = await accounts.ReadAsync(new AccountClosureRecoveryRequest(actor, issuedAt), ct);
         if (result.Error is { } accountError)
             return output.WithError(result.Details is null && accountError is
             "authentication_required" or "fresh_authentication_required" or "closure_expired" or "persistence_unavailable" ? accountError : "persistence_unavailable");

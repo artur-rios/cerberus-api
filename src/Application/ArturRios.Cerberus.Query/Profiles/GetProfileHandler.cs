@@ -16,7 +16,7 @@ public sealed class GetProfileHandler(IProfileReadStore store) : IQueryHandlerAs
             return output.WithError("vault_access_required");
         if (query.ProfileId == Guid.Empty || !OpaqueAccessHandle.TryHash(query.Access, out var verifier))
             return output.WithError("validation_failed");
-        var result = await store.ReadAsync(new(query.Actor, verifier, query.ProfileId), cancellationToken);
+        var result = await store.ReadAsync(new ProfileReadRequest(query.Actor, verifier, query.ProfileId), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

@@ -28,9 +28,9 @@ public sealed class DownloadSyncChangesHandler(ISyncDownloadStore store, Cerberu
         {
             invalid = !cursors.TryDecode(query.Cursor, out var c) || c!.Actor != query.Actor || c.PageSize != size;
             if (!invalid)
-                checkpoint = new(c!.ProfileId, c.StreamId, c.WindowVersion, c.After, c.Boundary);
+                checkpoint = new SyncCheckpoint(c!.ProfileId, c.StreamId, c.WindowVersion, c.After, c.Boundary);
         }
-        var result = await store.DownloadAsync(new(query.Actor, verifier, size, checkpoint, invalid), cancellationToken);
+        var result = await store.DownloadAsync(new SyncDownloadRequest(query.Actor, verifier, size, checkpoint, invalid), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Page is not null || !SyncDownloadMessages.StatusCodes.ContainsKey(result.Error)
             ? "persistence_unavailable" : result.Error);
@@ -69,7 +69,7 @@ public sealed class DownloadSyncChangesHandler(ISyncDownloadStore store, Cerberu
             }
             if (previous != cp.After || !p.HasMore && cp.After != cp.Boundary)
                 return output.WithError("persistence_unavailable");
-            next = cursors.Encode(new(query.Actor, p.ProfileId, cp.StreamId, cp.WindowVersion, cp.After, cp.Boundary, size));
+            next = cursors.Encode(new SyncContinuation(query.Actor, p.ProfileId, cp.StreamId, cp.WindowVersion, cp.After, cp.Boundary, size));
         }
         output.WithData(new SyncChangesOutput
         {

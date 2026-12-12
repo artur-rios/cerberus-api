@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -212,7 +213,7 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         if (invalid == "bom")
             raw = [239, 187, 191, .. raw];
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/vault/protection" + (invalid == "query" ? "?owner=untrusted" : "")) { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid == "gzip")
             request.Content.Headers.ContentEncoding.Add("gzip");
         if (invalid != "missingAccess")
@@ -290,7 +291,7 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
     {
         var actor = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         var envelope = Bytes(new EncryptedEnvelope("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16])));
         var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
@@ -304,10 +305,10 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
             db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddSeconds(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
             await db.SaveChangesAsync();
         }
-        return new(actor, id, access, envelope);
+        return new State(actor, id, access, envelope);
     }
     private static ProtectionChange Change(State s, ProtectionFixture client, string mode = "rewrap") => new(s.Id, 1, 3, mode, client.Rewrap(), mode == "rewrap" ? [] :
-        [new("account", s.Id, 3, new("cerberus-content-v1", 2, ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(12)), "BAUG", ProtectionFixture.Encode(new byte[16])))]);
+        [new ContentReplacement("account", s.Id, 3, new EncryptedEnvelope("cerberus-content-v1", 2, ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(12)), "BAUG", ProtectionFixture.Encode(new byte[16])))]);
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private async Task<VaultProofChallenge> Challenge(byte[] raw, string operation = "change-protection")
     {
@@ -320,7 +321,7 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
         var raw = Bytes(new { expectedProtectionRevision = revision });
         var c = await Challenge(raw, "unlock-account");
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/unlock") { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add("X-Cerberus-Challenge-Id", c.ChallengeId.ToString());
         request.Headers.Add("X-Cerberus-Proof", client.Sign(c));
         using var response = await Gateway.Client.SendAsync(request);
@@ -330,7 +331,7 @@ public class VaultProtectionChangeHttpTests(RegistrationApiFixture fixture, Shar
     private async Task<HttpResponseMessage> Send(byte[] raw, VaultProofChallenge c, string proof, string access)
     {
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/vault/protection") { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add("X-Cerberus-Vault-Access", access);
         request.Headers.Add("X-Cerberus-Challenge-Id", c.ChallengeId.ToString());
         request.Headers.Add("X-Cerberus-Proof", proof);

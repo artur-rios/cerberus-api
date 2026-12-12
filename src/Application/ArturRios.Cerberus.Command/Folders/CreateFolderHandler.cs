@@ -21,7 +21,7 @@ public sealed class CreateFolderHandler(IValidator<CreateFolderCommand> validato
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.CreateAsync(new(command.Actor, verifier, command.ToInput()), cancellationToken);
+        var result = await store.CreateAsync(new FolderCreateRequest(command.Actor, verifier, command.ToInput()), cancellationToken);
         if (result?.Error is not null)
             return output.WithError(FolderCreateMessages.SafeError(result.Error));
         var data = result?.Data;

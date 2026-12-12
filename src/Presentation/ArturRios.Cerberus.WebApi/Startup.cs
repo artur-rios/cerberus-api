@@ -91,7 +91,7 @@ public static class Startup
         builder.Services.AddScoped<QueryMediator>();
         builder.Services.AddScoped<IQueryHandlerAsync<GetAccountQuery, AccountOutput>, GetAccountHandler>();
         builder.Services.AddScoped<IAccountReadStore, AccountReadStore>();
-        builder.Services.AddScoped<IAccountExportStore, ArturRios.Cerberus.Data.Accounts.Export.AccountExportStore>();
+        builder.Services.AddScoped<IAccountExportStore, Data.Accounts.Export.AccountExportStore>();
         builder.Services.AddScoped<IQueryHandlerAsync<ExportAccountQuery, AccountExportOutput>, ExportAccountHandler>();
         builder.Services.AddScoped<IAccountDeletionStore, AccountDeletionStore>();
         builder.Services.AddScoped<ICommandHandlerAsync<DeleteAccountCommand, AccountDeletionOutput>, DeleteAccountHandler>();
@@ -104,13 +104,13 @@ public static class Startup
         builder.Services.AddScoped<ICommandHandlerAsync<RequestAccountClosureCommand, AccountClosureOutput>, RequestAccountClosureHandler>();
         builder.Services.AddScoped<IQueryHandlerAsync<GetOfflinePolicyQuery, OfflinePolicyOutput>, GetOfflinePolicyHandler>();
         builder.Services.AddScoped<IOfflinePolicyReadStore, OfflinePolicyReadStore>();
-        builder.Services.AddScoped<ArturRios.Cerberus.Domain.Sync.ISyncDownloadStore, ArturRios.Cerberus.Data.Sync.SyncDownloadStore>();
-        builder.Services.AddScoped<ArturRios.Cerberus.Domain.Sync.ISyncEditsStore, ArturRios.Cerberus.Data.Sync.SyncEditsStore>();
-        builder.Services.AddScoped<ICommandHandlerAsync<ArturRios.Cerberus.Command.Sync.UploadSyncEditsCommand, ArturRios.Cerberus.Command.Sync.SyncEditsOutput>, ArturRios.Cerberus.Command.Sync.UploadSyncEditsHandler>();
-        builder.Services.AddSingleton<ArturRios.Cerberus.Query.Sync.SyncCursor>();
-        builder.Services.AddScoped<IQueryHandlerAsync<ArturRios.Cerberus.Query.Sync.DownloadSyncChangesQuery, ArturRios.Cerberus.Query.Sync.SyncChangesOutput>, ArturRios.Cerberus.Query.Sync.DownloadSyncChangesHandler>();
+        builder.Services.AddScoped<Domain.Sync.ISyncDownloadStore, Data.Sync.SyncDownloadStore>();
+        builder.Services.AddScoped<Domain.Sync.ISyncEditsStore, Data.Sync.SyncEditsStore>();
+        builder.Services.AddScoped<ICommandHandlerAsync<Command.Sync.UploadSyncEditsCommand, Command.Sync.SyncEditsOutput>, Command.Sync.UploadSyncEditsHandler>();
+        builder.Services.AddSingleton<Query.Sync.SyncCursor>();
+        builder.Services.AddScoped<IQueryHandlerAsync<Query.Sync.DownloadSyncChangesQuery, Query.Sync.SyncChangesOutput>, Query.Sync.DownloadSyncChangesHandler>();
         builder.Services.AddScoped<IOfflinePolicyUpdateStore, OfflinePolicyUpdateStore>();
-        builder.Services.AddSingleton<IOfflineLeaseSigner, ArturRios.Cerberus.Shared.Offline.OfflineLeaseSigner>();
+        builder.Services.AddSingleton<IOfflineLeaseSigner, Shared.Offline.OfflineLeaseSigner>();
         builder.Services.AddScoped<IOfflineAuthorizationStore, OfflineAuthorizationStore>();
         builder.Services.AddScoped<IValidator<RenewOfflineAuthorizationCommand>, RenewOfflineAuthorizationValidator>();
         builder.Services.AddScoped<ICommandHandlerAsync<RenewOfflineAuthorizationCommand, OfflineAuthorizationOutput>, RenewOfflineAuthorizationHandler>();

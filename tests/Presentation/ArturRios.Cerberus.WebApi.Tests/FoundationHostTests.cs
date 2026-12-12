@@ -2,7 +2,6 @@ using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
-using ArturRios.Cerberus.WebApi;
 using ArturRios.Cerberus.WebApi.Operations;
 using ArturRios.Configuration.Enums;
 using ArturRios.Util.Test.Functional;

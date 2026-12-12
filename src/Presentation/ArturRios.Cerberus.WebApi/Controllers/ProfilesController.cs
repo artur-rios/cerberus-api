@@ -101,7 +101,7 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<GetProfileQuery, ProfileDetailsOutput>(new(actor, vaultAccess, profileId), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<GetProfileQuery, ProfileDetailsOutput>(new GetProfileQuery(actor, vaultAccess, profileId), cancellationToken);
         return result.ToActionResult(statusMap: ProfileReadMessages.StatusCodes);
     }
 
@@ -135,7 +135,7 @@ public sealed partial class ProfilesController(CommandMediator commands, QueryMe
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<ListProfilesQuery, ProfileListOutput>(new(actor, vaultAccess, size, cursor), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<ListProfilesQuery, ProfileListOutput>(new ListProfilesQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: ProfileListMessages.StatusCodes);
     }
 

@@ -17,7 +17,7 @@ public class NativeMutationTransactionTests(PostgresFixture fixture) : IClassFix
         var id = Guid.NewGuid();
         await using (var inner = await NativeMutationTransaction.BeginAsync(db, default))
         {
-            db.Accounts.Add(new() { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
+            db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
             await db.SaveChangesAsync();
             if (committed)
                 await inner.CommitAsync(default);
@@ -36,9 +36,9 @@ public class NativeMutationTransactionTests(PostgresFixture fixture) : IClassFix
         await using var db = fixture.CreateContext();
         await using var outer = await db.Database.BeginTransactionAsync();
         var id = Guid.NewGuid();
-        await using (var inner = await NativeMutationTransaction.BeginAsync(db, default))
+        await using (await NativeMutationTransaction.BeginAsync(db, default))
         {
-            db.Accounts.Add(new() { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
+            db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() });
             await db.SaveChangesAsync();
             await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync("SELECT 1/0"));
         }
@@ -59,7 +59,7 @@ public class NativeMutationTransactionTests(PostgresFixture fixture) : IClassFix
         await using var db = fixture.CreateContext();
         var id = Guid.NewGuid();
         await using (var tx = await NativeMutationTransaction.BeginAsync(db, default))
-        { db.Accounts.Add(new() { PublicId = id, HeimdallPublicId = Guid.NewGuid() }); await db.SaveChangesAsync(); if (committed) await tx.CommitAsync(default); }
+        { db.Accounts.Add(new Account { PublicId = id, HeimdallPublicId = Guid.NewGuid() }); await db.SaveChangesAsync(); if (committed) await tx.CommitAsync(default); }
         await using var final = fixture.CreateContext();
         Assert.Equal(committed, await final.Accounts.AnyAsync(x => x.PublicId == id));
     }

@@ -116,7 +116,7 @@ public sealed class FileErasureLedger : IErasureLedger
 
     private void SyncDirectory()
     {
-        using var handle = new SafeFileHandle((IntPtr)Open(_directory, 0x10000), ownsHandle: true);
+        using var handle = new SafeFileHandle(Open(_directory, 0x10000), ownsHandle: true);
         if (handle.IsInvalid || Fsync(handle) != 0)
             throw new IOException("Cannot durably commit the erasure ledger.");
     }

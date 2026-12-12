@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 namespace ArturRios.Cerberus.WebApi.Tests;
 
@@ -10,7 +9,7 @@ public partial class TrashRestoreHttpTests
     [InlineData(true)]
     public async Task GivenFolderCascadeAndIndependentPriorTrash_WhenRestoring_ThenOnlyChosenSurvivorsAndSafeOmissions(bool restoreIndependent)
     {
-        using var keys = new ArturRios.Cerberus.TestSupport.ProtectionFixture();
+        using var keys = new TestSupport.ProtectionFixture();
         var s = await Setup(keys);
         var folder = Guid.NewGuid();
         var active = Guid.NewGuid();

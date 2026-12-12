@@ -20,7 +20,7 @@ public sealed class RetentionRunnerPreparationTests
     [UnitFact]
     public async Task GivenPreparation_WhenRunning_ThenPrepareBeforeDiscoveryAndReportCounts()
     {
-        var preparation = new Preparation(new(3, 5));
+        var preparation = new Preparation(new RetentionPreparationResult(3, 5));
         var store = new EmptyStore { _beforeDiscovery = () => Assert.True(preparation._prepared) };
         var result = await new RetentionRunner(store, new Executor(), TimeProvider.System, preparation).RunOnceAsync(TimeSpan.FromMinutes(1), 17, default);
         Assert.Equal(0, result.Completed);
@@ -33,7 +33,7 @@ public sealed class RetentionRunnerPreparationTests
     public async Task GivenDeniedPreparation_WhenRunning_ThenRefuseBeforeDiscoveringWork()
     {
         var store = new EmptyStore();
-        var preparation = new Preparation(new(0, 0)) { _failure = new UnauthorizedAccessException() };
+        var preparation = new Preparation(new RetentionPreparationResult(0, 0)) { _failure = new UnauthorizedAccessException() };
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new RetentionRunner(store, new Executor(), TimeProvider.System, preparation).RunOnceAsync(TimeSpan.FromMinutes(1), 5, default));
         Assert.False(store._discovered);
     }
@@ -43,14 +43,14 @@ public sealed class RetentionRunnerPreparationTests
     public async Task GivenInvalidPreparationCounts_WhenRunning_ThenFailClosedBeforeClaiming(int jobs, int streams)
     {
         var store = new EmptyStore();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new RetentionRunner(store, new Executor(), TimeProvider.System, new Preparation(new(jobs, streams))).RunOnceAsync(TimeSpan.FromMinutes(1), 5, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new RetentionRunner(store, new Executor(), TimeProvider.System, new Preparation(new RetentionPreparationResult(jobs, streams))).RunOnceAsync(TimeSpan.FromMinutes(1), 5, default));
         Assert.False(store._discovered);
     }
     [UnitFact]
     public async Task GivenCancellation_WhenRunning_ThenNeverPrepareOrDiscover()
     {
         var store = new EmptyStore();
-        var preparation = new Preparation(new(0, 0));
+        var preparation = new Preparation(new RetentionPreparationResult(0, 0));
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new RetentionRunner(store, new Executor(), TimeProvider.System, preparation).RunOnceAsync(TimeSpan.FromMinutes(1), 5, cancellation.Token));
@@ -62,7 +62,7 @@ public sealed class RetentionRunnerPreparationTests
     {
         var store = new EmptyStore();
         using var cancellation = new CancellationTokenSource();
-        var preparation = new Preparation(new(0, 0)) { _before = () => { cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); } };
+        var preparation = new Preparation(new RetentionPreparationResult(0, 0)) { _before = () => { cancellation.Cancel(); cancellation.Token.ThrowIfCancellationRequested(); } };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new RetentionRunner(store, new Executor(), TimeProvider.System, preparation).RunOnceAsync(TimeSpan.FromMinutes(1), 5, cancellation.Token));
         Assert.False(store._discovered);
     }

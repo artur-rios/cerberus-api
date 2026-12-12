@@ -89,7 +89,7 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
                     await db.Accounts.Where(x => x.Id == w.Owner.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
                     break;
                 case "terminalOwner":
-                    db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                    db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = w.Owner.AccountId, DeletedAt = DateTimeOffset.UtcNow });
                     await db.SaveChangesAsync();
                     break;
                 case "foreignVerifier":
@@ -344,15 +344,15 @@ public partial class AccountExportStoreTests(PostgresFixture fixture) : IClassFi
         await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
         items.Record.FolderId = items.Folder.Id;
         for (var i = 0; i < extraRecords; i++)
-            db.Records.Add(new() { AccountId = s.InternalId, PublicId = Guid.NewGuid(), Envelope = JsonSerializer.SerializeToUtf8Bytes(ProfileSetup.Envelope(), ProtectionFixture.Json), EditedAt = items.Record.EditedAt });
+            db.Records.Add(new VaultRecord { AccountId = s.InternalId, PublicId = Guid.NewGuid(), Envelope = JsonSerializer.SerializeToUtf8Bytes(ProfileSetup.Envelope(), ProtectionFixture.Json), EditedAt = items.Record.EditedAt });
         await db.SaveChangesAsync();
-        return new(s, await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == pid), items.Record, items.Folder, items.Collection);
+        return new Graph(s, await db.Profiles.AsNoTracking().SingleAsync(x => x.Id == pid), items.Record, items.Folder, items.Collection);
     }
     private static AccountExportRequest Request(Graph w) => new(w.Owner.Actor, w.Owner.Verifier, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1);
     private async Task<IAccountExportLease> Open(Graph w, IDbContextFactory<AppDbContext>? target = null, Func<string?>? diagnostic = null)
     { var result = await new AccountExportStore(target ?? fixture).OpenAsync(Request(w), default); Assert.True(result.Error is null, diagnostic?.Invoke() ?? result.Error); return Assert.IsAssignableFrom<IAccountExportLease>(result.Lease); }
     private async Task<Captured> Capture(Graph w, IDbContextFactory<AppDbContext>? target = null, Func<string?>? diagnostic = null)
-    { await using var lease = await Open(w, target, diagnostic); var entries = new List<AccountExportEntry>(); await foreach (var e in lease.ReadAsync(default)) entries.Add(e); return new(lease.Header, entries); }
+    { await using var lease = await Open(w, target, diagnostic); var entries = new List<AccountExportEntry>(); await foreach (var e in lease.ReadAsync(default)) entries.Add(e); return new Captured(lease.Header, entries); }
     private IDbContextFactory<AppDbContext> Factory(DbCommandInterceptor? interceptor = null, string? tag = null, Action<NpgsqlConnectionStringBuilder>? change = null)
     {
         using var db = fixture.CreateContext();

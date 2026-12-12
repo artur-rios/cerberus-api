@@ -326,12 +326,12 @@ public class VaultRecoveryStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await db.SaveChangesAsync();
         db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(old.Material, ProtectionFixture.Json) });
         await db.SaveChangesAsync();
-        return new(actor, id, a.Id, envelope);
+        return new State(actor, id, a.Id, envelope);
     }
     private static RecoveryReplacement Replacement(ProtectionFixture old, ProtectionFixture next, long epoch = 2, long generation = 2, long revision = 1)
-    { var m = old.Rewrap(epoch); return new("recover", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
+    { var m = old.Rewrap(epoch); return new RecoveryReplacement("recover", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
     private async Task<RecoveryRequest> Request(State s, ProtectionFixture key, RecoveryReplacement input, string operation = "recover")
-    { var raw = JsonSerializer.SerializeToUtf8Bytes(input, ProtectionFixture.Json); var c = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, operation, ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!; return new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), c.ChallengeId, key.SignRecovery(c), raw, input); }
+    { var raw = JsonSerializer.SerializeToUtf8Bytes(input, ProtectionFixture.Json); var c = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, operation, ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!; return new RecoveryRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), c.ChallengeId, key.SignRecovery(c), raw, input); }
     private async Task<VaultProofChallenge> Challenge(Guid id)
     { await using var db = fixture.CreateContext(); return JsonSerializer.Deserialize<VaultProofChallenge>((await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == id)).Challenge, ProtectionFixture.Json)!; }
     private async Task<string> Snapshot(State s)

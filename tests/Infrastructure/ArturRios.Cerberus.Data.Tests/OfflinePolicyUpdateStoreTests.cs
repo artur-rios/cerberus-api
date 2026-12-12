@@ -106,7 +106,7 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
                 setup.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = Now });
             await setup.SaveChangesAsync();
         }
-        var result = await new OfflinePolicyUpdateStore(fixture).UpdateAsync(new(state == "missingAccount" ? Guid.NewGuid() : identity, verifier, 1, true, TimeSpan.FromSeconds(1)), default);
+        var result = await new OfflinePolicyUpdateStore(fixture).UpdateAsync(new OfflinePolicyUpdateRequest(state == "missingAccount" ? Guid.NewGuid() : identity, verifier, 1, true, TimeSpan.FromSeconds(1)), default);
         Assert.Equal(error, result.Error);
         if (error is null)
         {
@@ -121,7 +121,7 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
         var unchanged = await after.Accounts.SingleAsync(x => x.PublicId == id);
         Assert.Equal(5, unchanged.Revision);
         Assert.Equal(error is null ? 2 : state == "stalePolicy" ? 2 : 1, unchanged.PolicyRevision);
-        Assert.Equal(error is null ? TimeSpan.FromSeconds(1) : state is "noExpiry" or "disabledWithExpiry" ? null : (TimeSpan?)TimeSpan.FromHours(24), unchanged.RenewalInterval);
+        Assert.Equal(error is null ? TimeSpan.FromSeconds(1) : state is "noExpiry" or "disabledWithExpiry" ? null : TimeSpan.FromHours(24), unchanged.RenewalInterval);
         Assert.Equal(new byte[] { 1, 2, 3 }, unchanged.DetailsEnvelope);
     }
 
@@ -147,7 +147,7 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
         });
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET renewal_interval=CAST({interval} AS interval) WHERE id={account.Id}");
-        var result = await new OfflinePolicyUpdateStore(fixture).UpdateAsync(new(identity, verifier, 1, true, TimeSpan.FromSeconds(1)), default);
+        var result = await new OfflinePolicyUpdateStore(fixture).UpdateAsync(new OfflinePolicyUpdateRequest(identity, verifier, 1, true, TimeSpan.FromSeconds(1)), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Policy);
         var saved = await db.Accounts.AsNoTracking().Where(x => x.Id == account.Id)
@@ -161,7 +161,7 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
     [FunctionalFact]
     public async Task GivenUnavailableDatabase_WhenReading_ThenReturn503ErrorWithoutPolicy()
     {
-        var result = await new OfflinePolicyUpdateStore(new UnavailableFactory()).UpdateAsync(new(Guid.NewGuid(), new string('a', 64), 1, true, TimeSpan.FromSeconds(1)), default);
+        var result = await new OfflinePolicyUpdateStore(new UnavailableFactory()).UpdateAsync(new OfflinePolicyUpdateRequest(Guid.NewGuid(), new string('a', 64), 1, true, TimeSpan.FromSeconds(1)), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Policy);
     }
@@ -171,7 +171,7 @@ public class OfflinePolicyUpdateStoreTests(PostgresFixture fixture) : IClassFixt
     {
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new OfflinePolicyUpdateStore(fixture).UpdateAsync(new(Guid.NewGuid(), new string('a', 64), 1, true, TimeSpan.FromSeconds(1)), cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new OfflinePolicyUpdateStore(fixture).UpdateAsync(new OfflinePolicyUpdateRequest(Guid.NewGuid(), new string('a', 64), 1, true, TimeSpan.FromSeconds(1)), cancelled.Token));
     }
 
     private sealed class UnavailableFactory : IDbContextFactory<AppDbContext>

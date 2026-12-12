@@ -9,7 +9,6 @@ using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Query.Accounts;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -182,7 +181,7 @@ public class AccountReadHttpTests(RegistrationApiFixture fixture, SharedApiHost 
     private sealed class UnspecifiedLengthContent : HttpContent
     {
         protected override bool TryComputeLength(out long length) { length = 0; return false; }
-        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
             stream.WriteAsync(Encoding.UTF8.GetBytes("{}")).AsTask();
     }
 
@@ -190,7 +189,7 @@ public class AccountReadHttpTests(RegistrationApiFixture fixture, SharedApiHost 
     {
         var identity = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(identity, "fixture-password");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         var details = new EncryptedEnvelope("cerberus-content-v1", 1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA");

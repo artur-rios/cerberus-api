@@ -141,7 +141,7 @@ public class RecoveryReplacementTests
     private static RecoveryReplacement Replacement(ProtectionFixture current, ProtectionFixture next)
     {
         var fresh = current.Rewrap();
-        return new("recover", Guid.NewGuid(), 1, fresh.PasswordWrapper,
+        return new RecoveryReplacement("recover", Guid.NewGuid(), 1, fresh.PasswordWrapper,
             fresh.RecoveryWrapper with { Generation = 2, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier);
     }
 }

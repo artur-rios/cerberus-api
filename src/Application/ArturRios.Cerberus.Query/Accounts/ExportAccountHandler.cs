@@ -21,7 +21,7 @@ public sealed class ExportAccountHandler(IAccountExportStore store) : IQueryHand
             return output.WithError("validation_failed");
         if (query.AuthenticationIssuedAt <= 0)
             return output.WithError("fresh_authentication_required");
-        var result = await store.OpenAsync(new(query.Actor, verifier, query.AuthenticationIssuedAt, query.ExpectedRevision), cancellationToken);
+        var result = await store.OpenAsync(new AccountExportRequest(query.Actor, verifier, query.AuthenticationIssuedAt, query.ExpectedRevision), cancellationToken);
         var lease = result?.Lease;
         var published = false;
         try

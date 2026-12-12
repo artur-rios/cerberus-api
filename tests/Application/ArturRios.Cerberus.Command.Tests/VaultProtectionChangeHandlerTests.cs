@@ -58,7 +58,7 @@ public class VaultProtectionChangeHandlerTests
         var store = new Mock<IVaultProtectionChangeStore>(MockBehavior.Strict);
         store.Setup(x => x.ChangeAsync(It.Is<ProtectionChangeRequest>(r => r.Actor == s_actor && r.AccessVerifier == hash && r.ChallengeId == s_challenge
             && r.Proof == s_proof && r.RawBody == s_body && r.Change.AccountId == s_account && r.Change.Material == c.Material && r.Change.ExpectedProtectionRevision == 1 && r.Change.ExpectedAccountRevision == 3), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<ProtectionChangeDetails>(new(s_account, 2, 2, 1, 3)));
+            .ReturnsAsync(new VaultResult<ProtectionChangeDetails>(new ProtectionChangeDetails(s_account, 2, 2, 1, 3)));
         var result = await new ChangeVaultProtectionHandler(new ChangeVaultProtectionValidator(), store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Equal(s_account, result.Data!.AccountId);

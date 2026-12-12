@@ -134,7 +134,7 @@ public sealed class RecordsController(CommandMediator commands, QueryMediator qu
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<GetRecordQuery, RecordDetailsOutput>(new(actor, vaultAccess, recordId), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<GetRecordQuery, RecordDetailsOutput>(new GetRecordQuery(actor, vaultAccess, recordId), cancellationToken);
         return result.ToActionResult(statusMap: RecordReadMessages.StatusCodes);
     }
 
@@ -169,7 +169,7 @@ public sealed class RecordsController(CommandMediator commands, QueryMediator qu
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<ListRecordsQuery, RecordListOutput>(new(actor, vaultAccess, size, cursor), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<ListRecordsQuery, RecordListOutput>(new ListRecordsQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: RecordListMessages.StatusCodes);
     }
 

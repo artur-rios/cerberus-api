@@ -30,7 +30,7 @@ public sealed class GetSoftwareSecretHandler(ISoftwareSecretStore store, IHeimda
             return output.WithError("authentication_required");
         VaultResult<SoftwareSecretDetails>? result;
         try
-        { result = await store.ReadAsync(new(identity, query.Input), cancellationToken); }
+        { result = await store.ReadAsync(new SoftwareSecretRequest(identity, query.Input), cancellationToken); }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return output.WithError("persistence_unavailable"); }
         if (result?.Error is not null)
             return output.WithError(result.Data is not null ? "persistence_unavailable" : SoftwareSecretMessages.SafeStoreError(result.Error));

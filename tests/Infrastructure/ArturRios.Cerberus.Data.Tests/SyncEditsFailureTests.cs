@@ -1,6 +1,7 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Sync;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Sync;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -46,7 +47,7 @@ public partial class SyncEditsStoreTests
                 await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
                 break;
             case "terminal":
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
                 await db.SaveChangesAsync();
                 break;
             case "disabled":
@@ -54,7 +55,7 @@ public partial class SyncEditsStoreTests
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, (DateTimeOffset?)null));
                 break;
         }
-        var result = await new SyncEditsStore(fixture, s_options).UploadAsync(new(s.Actor, s.Verifier, new([edit])), default);
+        var result = await new SyncEditsStore(fixture, s_options).UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default);
         Assert.Equal(error, result.Error);
         Assert.Equal(error is null, await db.Records.AnyAsync(x => x.PublicId == edit.ResourceId));
         Assert.Equal(error is null, await db.SyncOperations.AnyAsync(x => x.AccountId == s.InternalId));
@@ -67,7 +68,7 @@ public partial class SyncEditsStoreTests
         using var keys = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, keys);
         var edit = Create();
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new([edit]));
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit]));
         using var ct = new CancellationTokenSource();
         var factory = new ProfileSetup.Factory(fixture, new Fault(c => c.CommandText.Contains("INSERT INTO cerberus.sync_operation", StringComparison.Ordinal),
             () => { if (cancel) { ct.Cancel(); ct.Token.ThrowIfCancellationRequested(); } throw new TimeoutException("fixture ledger failure"); }));
@@ -100,7 +101,7 @@ public partial class SyncEditsStoreTests
             change.Parameters.Add(parameter);
             await change.ExecuteNonQueryAsync();
         }));
-        var result = await new SyncEditsStore(factory, s_options).UploadAsync(new(s.Actor, s.Verifier, new([edit])), default);
+        var result = await new SyncEditsStore(factory, s_options).UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), default);
         Assert.Equal("vault_access_denied", result.Error);
         Assert.Null(result.Details);
         await using var db = fixture.CreateContext();
@@ -115,10 +116,10 @@ public partial class SyncEditsStoreTests
         var s = await ProfileSetup.Create(fixture, keys);
         var store = new SyncEditsStore(fixture, s_options);
         var existing = Create();
-        Assert.Null((await store.UploadAsync(new(s.Actor, s.Verifier, new([existing])), default)).Error);
+        Assert.Null((await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([existing])), default)).Error);
         var earlier = Create();
-        var invalid = new SyncRecordUpdate(Guid.NewGuid(), new(existing.ResourceId, existing.Input.Envelope with { Ciphertext = "BAUG" }, existing.EditedAt.AddSeconds(1)));
-        var result = await store.UploadAsync(new(s.Actor, s.Verifier, new([earlier, invalid])), default);
+        var invalid = new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(existing.ResourceId, existing.Input.Envelope with { Ciphertext = "BAUG" }, existing.EditedAt.AddSeconds(1)));
+        var result = await store.UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([earlier, invalid])), default);
         Assert.Equal("validation_failed", result.Error);
         await using var db = fixture.CreateContext();
         Assert.False(await db.Records.AnyAsync(x => x.PublicId == earlier.ResourceId));

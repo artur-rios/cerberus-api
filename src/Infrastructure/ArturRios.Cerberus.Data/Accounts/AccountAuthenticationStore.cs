@@ -16,15 +16,15 @@ public sealed class AccountAuthenticationStore(IDbContextFactory<AppDbContext> f
                 .Select(x => new { x.PublicId, x.Revision, x.State, Erased = context.TerminalErasures.Any(e => (e.ResourceKind == "account" && e.ResourceId == x.PublicId)) })
                 .SingleOrDefaultAsync(cancellationToken);
             if (account is null)
-                return new();
+                return new AccountAuthenticationResult();
             if (account.State != AccountState.Active || account.Erased)
-                return new(Error: "authentication_required");
-            return new(new AuthenticationAccount(account.PublicId, account.Revision));
+                return new AccountAuthenticationResult(Error: "authentication_required");
+            return new AccountAuthenticationResult(new AuthenticationAccount(account.PublicId, account.Revision));
         }
         catch (Exception exception) when (exception is DbException or TimeoutException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
         {
-            return new(Error: "persistence_unavailable");
+            return new AccountAuthenticationResult(Error: "persistence_unavailable");
         }
     }
 }

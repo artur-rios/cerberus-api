@@ -26,7 +26,7 @@ public sealed class RecordPurgeHandler(IDbContextFactory<AppDbContext> factory, 
             deleted = intent.DeletedAt;
             await tx.CommitAsync(cancellationToken);
         }
-        await ledger.RecordAsync(new(id, "record", deleted), cancellationToken);
+        await ledger.RecordAsync(new ErasureEntry(id, "record", deleted), cancellationToken);
         await using var purge = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await purge.Database.BeginTransactionAsync(cancellationToken);
         await RecordErasure.RemoveAsync(purge, id, claim, cancellationToken);

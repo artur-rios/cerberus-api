@@ -20,11 +20,11 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
     public static readonly Guid Scope = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111");
     private const string Secret = "fixture-only-signing-key-32-characters";
     private static readonly string s_leasePrivatePem = FixtureLeaseKey();
-    public static ArturRios.Cerberus.Domain.Protection.PublicJwk LeasePublicKey
+    public static Domain.Protection.PublicJwk LeasePublicKey
     {
         get
         {
-            ArturRios.Cerberus.Domain.Offline.OfflineLease.TrySigningPublicKey(s_leasePrivatePem, out var key);
+            Domain.Offline.OfflineLease.TrySigningPublicKey(s_leasePrivatePem, out var key);
             return key!;
         }
     }

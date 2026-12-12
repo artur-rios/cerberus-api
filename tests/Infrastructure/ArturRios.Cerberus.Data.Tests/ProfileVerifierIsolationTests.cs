@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.TestSupport;
@@ -19,12 +18,12 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var s = await ProfileSetup.Create(fixture, owner);
         var first = ProfileSetup.Input(s, owner, scoped, mode);
         var store = new ProfileCreateStore(fixture);
-        Assert.Null((await store.CreateAsync(new(s.Actor, s.Verifier, first), default)).Error);
+        Assert.Null((await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, first), default)).Error);
         await using (var db = fixture.CreateContext())
             if (trashed)
                 await db.Profiles.Where(x => x.PublicId == first.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
         var next = ProfileSetup.Input(s, owner, scoped, mode);
-        var result = await store.CreateAsync(new(s.Actor, s.Verifier, next), default);
+        var result = await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, next), default);
         Assert.Equal("validation_failed", result.Error);
         Assert.Null(result.Data);
         await using var check = fixture.CreateContext();
@@ -39,8 +38,8 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var s = await ProfileSetup.Create(fixture, owner);
         var input = ProfileSetup.Input(s, owner, scoped);
         var store = new ProfileCreateStore(fixture);
-        Assert.Null((await store.CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
-        Assert.Equal("revision_conflict", (await store.CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+        Assert.Null((await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
+        Assert.Equal("revision_conflict", (await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
     }
     [FunctionalFact]
     public async Task GivenSameScopedPublicKeyInOtherAccount_WhenCreating_ThenKeepOwnerIdentityBoundary()
@@ -51,8 +50,8 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var one = await ProfileSetup.Create(fixture, owner);
         var two = await ProfileSetup.Create(fixture, other);
         var store = new ProfileCreateStore(fixture);
-        Assert.Null((await store.CreateAsync(new(one.Actor, one.Verifier, ProfileSetup.Input(one, owner, scoped)), default)).Error);
-        Assert.Null((await store.CreateAsync(new(two.Actor, two.Verifier, ProfileSetup.Input(two, other, scoped)), default)).Error);
+        Assert.Null((await store.CreateAsync(new ProfileCreateRequest(one.Actor, one.Verifier, ProfileSetup.Input(one, owner, scoped)), default)).Error);
+        Assert.Null((await store.CreateAsync(new ProfileCreateRequest(two.Actor, two.Verifier, ProfileSetup.Input(two, other, scoped)), default)).Error);
     }
     [FunctionalTheory]
     [InlineData(false)]
@@ -65,11 +64,11 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var s = await ProfileSetup.Create(fixture, owner);
         var first = ProfileSetup.Input(s, owner, scoped);
         var store = new ProfileCreateStore(fixture);
-        Assert.Null((await store.CreateAsync(new(s.Actor, s.Verifier, first), default)).Error);
+        Assert.Null((await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, first), default)).Error);
         await using (var db = fixture.CreateContext())
         { var row = await db.Profiles.SingleAsync(x => x.PublicId == first.ProfileId); row.KeyWrappers = [1]; if (trashed) row.DeletedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); }
         var next = ProfileSetup.Input(s, owner, nextScoped);
-        Assert.Equal("persistence_unavailable", (await store.CreateAsync(new(s.Actor, s.Verifier, next), default)).Error);
+        Assert.Equal("persistence_unavailable", (await store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, next), default)).Error);
         await using var actual = fixture.CreateContext();
         Assert.Single(await actual.Profiles.Where(x => x.AccountId == s.InternalId).ToArrayAsync());
     }
@@ -82,7 +81,7 @@ public class ProfileVerifierIsolationTests(PostgresFixture fixture) : IClassFixt
         var store = new ProfileCreateStore(fixture);
         var one = ProfileSetup.Input(s, owner, scoped);
         var two = ProfileSetup.Input(s, owner, scoped);
-        var results = await Task.WhenAll(store.CreateAsync(new(s.Actor, s.Verifier, one), default), store.CreateAsync(new(s.Actor, s.Verifier, two), default));
+        var results = await Task.WhenAll(store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, one), default), store.CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, two), default));
         Assert.Single(results, x => x.Error is null);
         Assert.Single(results, x => x.Error == "validation_failed");
         await using var db = fixture.CreateContext();

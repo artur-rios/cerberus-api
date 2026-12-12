@@ -17,7 +17,7 @@ public sealed class CancelAccountClosureHandler(IAccountClosureCancellationStore
             return output.WithError("fresh_authentication_required");
         if (!new AccountClosureCancellationInput(command.ExpectedRevision).IsValid())
             return output.WithError("validation_failed");
-        var result = await store.CancelAsync(new(command.Actor, command.AuthenticationIssuedAt, command.ExpectedRevision), cancellationToken);
+        var result = await store.CancelAsync(new AccountClosureCancellationRequest(command.Actor, command.AuthenticationIssuedAt, command.ExpectedRevision), cancellationToken);
         if (result.Error is { } error)
             return output.WithError(result.Details is null && error is
             "validation_failed" or "authentication_required" or "fresh_authentication_required" or "not_found" or "revision_conflict" or "closure_expired" or "persistence_unavailable" ? error : "persistence_unavailable");

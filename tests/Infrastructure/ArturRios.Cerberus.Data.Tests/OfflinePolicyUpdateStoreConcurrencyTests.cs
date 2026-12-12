@@ -219,7 +219,7 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         };
         db.VaultAccessSessions.Add(session);
         await db.SaveChangesAsync();
-        return new(account.Id, session.Id, profile?.Id, profile?.PublicId ?? Guid.Empty, new(identity, verifier, 1, true, TimeSpan.FromSeconds(1)));
+        return new SetupState(account.Id, session.Id, profile?.Id, profile?.PublicId ?? Guid.Empty, new OfflinePolicyUpdateRequest(identity, verifier, 1, true, TimeSpan.FromSeconds(1)));
     }
     private sealed record SetupState(long Owner, long Session, long? Profile, Guid ProfilePublic, OfflinePolicyUpdateRequest Request);
     private OfflinePolicyUpdateStore Store(DbCommandInterceptor hook) => new(new Factory(fixture, hook));
@@ -230,7 +230,7 @@ public class OfflinePolicyUpdateStoreConcurrencyTests(PostgresFixture fixture) :
         public AppDbContext CreateDbContext()
         {
             using var db = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
         }
     }
     private sealed class Before(Func<DbCommand, bool> matches, Func<DbCommand, Task> action) : DbCommandInterceptor

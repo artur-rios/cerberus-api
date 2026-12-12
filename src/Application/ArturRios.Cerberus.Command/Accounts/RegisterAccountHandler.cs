@@ -38,7 +38,7 @@ public sealed class RegisterAccountHandler(IValidator<RegisterAccountCommand> va
             try
             {
                 var identityLock = BinaryPrimitives.ReadInt64BigEndian(HMACSHA256.HashData(key, address));
-                request = new(command.IdempotencyKey, command.AccountId,
+                request = new RegistrationRequest(command.IdempotencyKey, command.AccountId,
                     JsonSerializer.SerializeToUtf8Bytes(command.Details, s_json), fingerprint, identityLock);
             }
             finally { CryptographicOperations.ZeroMemory(address); }

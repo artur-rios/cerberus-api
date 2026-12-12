@@ -72,7 +72,7 @@ public class GetAccountHandlerTests
     {
         var store = new Mock<IAccountReadStore>(MockBehavior.Strict);
         store.Setup(x => x.ReadAsync(s_identity, "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925", s_now, It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object, new Clock());
+        return new GetAccountHandler(store.Object, new Clock());
     }
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => s_now; }
 }

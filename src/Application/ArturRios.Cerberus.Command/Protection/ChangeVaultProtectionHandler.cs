@@ -21,7 +21,7 @@ public sealed class ChangeVaultProtectionHandler(IValidator<ChangeVaultProtectio
             return output.WithError("validation_failed");
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.ChangeAsync(new(command.Actor, verifier, command.ChallengeId, command.Proof, command.RawBody, command.ToChange()), cancellationToken);
+        var result = await store.ChangeAsync(new ProtectionChangeRequest(command.Actor, verifier, command.ChallengeId, command.Proof, command.RawBody, command.ToChange()), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

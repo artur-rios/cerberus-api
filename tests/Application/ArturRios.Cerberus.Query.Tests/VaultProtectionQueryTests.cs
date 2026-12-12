@@ -22,7 +22,7 @@ public class VaultProtectionQueryTests
         var store = new Mock<IVaultProtectionStore>(MockBehavior.Strict);
         if (state != "actor")
             store.Setup(x => x.ReadAsync(actor, It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<VaultProtectionDetails>(
-            state == "missing" ? null : new(id, 1, 1, 1, state == "invalid" ? client.Material with { UnlockVerifier = null! } : client.Material),
+            state == "missing" ? null : new VaultProtectionDetails(id, 1, 1, 1, state == "invalid" ? client.Material with { UnlockVerifier = null! } : client.Material),
             state is "not_found" or "persistence_unavailable" ? state : null));
         var result = await new GetVaultProtectionHandler(store.Object).HandleAsync(new GetVaultProtectionQuery(state == "actor" ? Guid.Empty : actor));
         if (state == "valid")

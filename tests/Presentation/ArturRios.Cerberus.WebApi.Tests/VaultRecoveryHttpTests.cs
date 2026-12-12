@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -117,7 +118,7 @@ public class VaultRecoveryHttpTests(RegistrationApiFixture fixture, SharedApiHos
         if (state == "scope")
             Authorize(RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         if (state == "foreign")
-        { var foreign = Guid.NewGuid(); fixture.Users[Guid.NewGuid() + "@example.test"] = new(foreign, "fixture-password"); Authorize(RegistrationApiFixture.Token(foreign)); }
+        { var foreign = Guid.NewGuid(); fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(foreign, "fixture-password"); Authorize(RegistrationApiFixture.Token(foreign)); }
         if (state is "deletedIdentity" or "identityUnavailable")
         { var pair = fixture.Users.Single(x => x.Value.Id == s.Actor); fixture.Users[pair.Key] = pair.Value with { Deleted = state == "deletedIdentity", IdentityUnavailable = state == "identityUnavailable" }; }
         var before = await Snapshot(s);
@@ -185,7 +186,7 @@ public class VaultRecoveryHttpTests(RegistrationApiFixture fixture, SharedApiHos
         if (invalid == "bom")
             raw = [239, 187, 191, .. raw];
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/recovery" + (invalid == "query" ? "?owner=untrusted" : "")) { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid == "gzip")
             request.Content.Headers.ContentEncoding.Add("gzip");
         if (invalid != "missingChallenge")
@@ -279,7 +280,7 @@ public class VaultRecoveryHttpTests(RegistrationApiFixture fixture, SharedApiHos
     {
         var claims = new List<Claim> { new("id", actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (freshness != "missing")
-            claims.Add(new("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
+            claims.Add(new Claim("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
     }
     private sealed record State(Guid Actor, Guid Id, byte[] Envelope);
@@ -287,7 +288,7 @@ public class VaultRecoveryHttpTests(RegistrationApiFixture fixture, SharedApiHos
     {
         var actor = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         var envelope = Bytes(new EncryptedEnvelope("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16])));
         await using var db = fixture.Context();
         var a = new Account { PublicId = id, HeimdallPublicId = actor, DetailsEnvelope = envelope, Revision = 3 };
@@ -295,15 +296,15 @@ public class VaultRecoveryHttpTests(RegistrationApiFixture fixture, SharedApiHos
         await db.SaveChangesAsync();
         if (initialize)
         { db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = Bytes(old.Material) }); await db.SaveChangesAsync(); }
-        return new(actor, id, envelope);
+        return new State(actor, id, envelope);
     }
     private static RecoveryReplacement Replacement(ProtectionFixture old, ProtectionFixture next, long epoch = 2, long generation = 2, long revision = 1)
-    { var m = old.Rewrap(epoch); return new("recover", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
+    { var m = old.Rewrap(epoch); return new RecoveryReplacement("recover", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private async Task<VaultProofChallenge> Challenge(byte[] raw, string operation = "recover")
     { using var response = await Gateway.Client.PostAsJsonAsync("/api/vault/challenges", new { operation, requestHash = ProtocolBinary.Encode(SHA256.HashData(raw)) }); Assert.Equal(HttpStatusCode.Created, response.StatusCode); return (await response.Content.ReadFromJsonAsync<DataOutput<VaultChallengeOutput>>())!.Data!.Challenge; }
     private async Task<HttpResponseMessage> Send(byte[] raw, VaultProofChallenge c, string proof)
-    { using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/recovery") { Content = new ByteArrayContent(raw) }; request.Content.Headers.ContentType = new("application/json"); request.Headers.Add("X-Cerberus-Challenge-Id", c.ChallengeId.ToString()); request.Headers.Add("X-Cerberus-Proof", proof); return await Gateway.Client.SendAsync(request); }
+    { using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/recovery") { Content = new ByteArrayContent(raw) }; request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); request.Headers.Add("X-Cerberus-Challenge-Id", c.ChallengeId.ToString()); request.Headers.Add("X-Cerberus-Proof", proof); return await Gateway.Client.SendAsync(request); }
     private async Task<string> Snapshot(State s)
     { await using var db = fixture.Context(); var a = await db.Accounts.AsNoTracking().SingleAsync(x => x.PublicId == s.Id); return JsonSerializer.Serialize(new { Account = a, Protection = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == a.Id), Challenges = await db.VaultUnlockChallenges.AsNoTracking().Where(x => x.AccountId == a.Id).OrderBy(x => x.Id).ToListAsync(), Outcomes = await db.VaultRecoveryOperations.AsNoTracking().Where(x => x.AccountId == a.Id).OrderBy(x => x.Id).ToListAsync() }); }
     private static async Task Failure(HttpResponseMessage response, int status)

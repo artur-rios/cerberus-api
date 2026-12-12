@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
-using ArturRios.Cerberus.Data.Trash;
+using ArturRios.Cerberus.Domain.Access;
+using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +29,7 @@ public partial class TrashEmptyStoreTests
             await TrashRestoreSetup.NoOperation(fixture, root.OperationId);
         await TrashEmptyNativeSetup.Gone(fixture, w);
         Assert.Equal(7, Directory.GetFiles(_directory, "*.json").Length);
-        var shared = await new CollectionReadStore(fixture).ReadAsync(new(w.Owner.Actor, w.Owner.Verifier, w.Remote.Collection.PublicId), default);
+        var shared = await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(w.Owner.Actor, w.Owner.Verifier, w.Remote.Collection.PublicId), default);
         Assert.Null(shared.Error);
         await using var db = fixture.CreateContext();
         Assert.False(await db.CollectionGrants.AnyAsync(x => x.Id == w.Outgoing.Id));
@@ -46,17 +47,17 @@ public partial class TrashEmptyStoreTests
         var other = await ProfileSetup.Create(fixture, remoteKeys);
         var remote = await AssociationSetup.Items(fixture, other);
         var id = remote.Collection.PublicId;
-        var created = await new RecordCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, new(id, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], null)), default);
+        var created = await new RecordCreateStore(fixture).CreateAsync(new RecordCreateRequest(s.Actor, s.Verifier, new RecordCreateInput(id, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [], null)), default);
         Assert.Null(created.Error);
-        var deleted = await new RecordTrashStore(fixture).TrashAsync(new(s.Actor, s.Verifier, id, 1), default);
+        var deleted = await new RecordTrashStore(fixture).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, id, 1), default);
         Assert.Null(deleted.Error);
-        var before = await TrashRestoreSetup.Resource(fixture, new("collection", id, 0, Guid.Empty, 0, 0, default, default, default));
+        var before = await TrashRestoreSetup.Resource(fixture, new TrashRestoreSetup.Root("collection", id, 0, Guid.Empty, 0, 0, default, default, default));
         var foreign = await TrashRestoreSetup.Snapshot(fixture, other);
         var result = await Store().EmptyAsync(Request(s), default);
         Assert.Null(result.Error);
         Assert.Equal(1, result.Data!.TotalPurged);
         Assert.Equal(foreign, await TrashRestoreSetup.Snapshot(fixture, other));
-        Assert.Equal(before.GetRawText(), (await TrashRestoreSetup.Resource(fixture, new("collection", id, 0, Guid.Empty, 0, 0, default, default, default))).GetRawText());
+        Assert.Equal(before.GetRawText(), (await TrashRestoreSetup.Resource(fixture, new TrashRestoreSetup.Root("collection", id, 0, Guid.Empty, 0, 0, default, default, default))).GetRawText());
         await using var db = fixture.CreateContext();
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "record" && x.ResourceId == id));
         Assert.False(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "collection" && x.ResourceId == id));
@@ -88,13 +89,13 @@ internal static class TrashEmptyNativeSetup
             db.Records.Add(prior);
             await db.SaveChangesAsync();
             await db.Records.Where(x => x.Id == a.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, a.Folder.Id));
-            db.ProfileRecords.AddRange(new() { AccountId = s.InternalId, ProfileId = p, RecordId = a.Record.Id }, new() { AccountId = s.InternalId, ProfileId = p, RecordId = active.Record.Id });
-            db.ProfileFolders.Add(new() { AccountId = s.InternalId, ProfileId = p, FolderId = a.Folder.Id });
-            db.ProfileCollections.AddRange(new() { ProfileId = p, CollectionId = a.Collection.Id }, new() { ProfileId = p, CollectionId = remote.Collection.Id }, new() { ProfileId = p2, CollectionId = remote.Collection.Id }, new() { ProfileId = fp, CollectionId = a.Collection.Id }, new() { ProfileId = fp, CollectionId = remote.Collection.Id });
-            db.CollectionRecords.AddRange(new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }, new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = active.Record.Id });
-            db.CollectionFolders.AddRange(new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id }, new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = active.Folder.Id });
-            db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = p, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
-            db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = p2, HandleVerifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+            db.ProfileRecords.AddRange(new ProfileRecord { AccountId = s.InternalId, ProfileId = p, RecordId = a.Record.Id }, new ProfileRecord { AccountId = s.InternalId, ProfileId = p, RecordId = active.Record.Id });
+            db.ProfileFolders.Add(new ProfileFolder { AccountId = s.InternalId, ProfileId = p, FolderId = a.Folder.Id });
+            db.ProfileCollections.AddRange(new ProfileCollection { ProfileId = p, CollectionId = a.Collection.Id }, new ProfileCollection { ProfileId = p, CollectionId = remote.Collection.Id }, new ProfileCollection { ProfileId = p2, CollectionId = remote.Collection.Id }, new ProfileCollection { ProfileId = fp, CollectionId = a.Collection.Id }, new ProfileCollection { ProfileId = fp, CollectionId = remote.Collection.Id });
+            db.CollectionRecords.AddRange(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id }, new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = active.Record.Id });
+            db.CollectionFolders.AddRange(new CollectionFolder { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id }, new CollectionFolder { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = active.Folder.Id });
+            db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = p, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+            db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = p2, HandleVerifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
             await db.SaveChangesAsync();
             profileId = await db.Profiles.Where(x => x.Id == p).Select(x => x.PublicId).SingleAsync();
         }
@@ -102,7 +103,7 @@ internal static class TrashEmptyNativeSetup
         await using (var db = f.CreateContext())
         { db.Records.Add(nested); await db.SaveChangesAsync(); }
         await TrashRestoreSetup.TrashAsync(f, other, "record", remote.Record.PublicId, 1, remote.Record.Id, remote.Record.EditedAt);
-        return new(s, other, a, active, remote, p, p2, fp, profileId, child, nested, prior, incoming, outgoing, verifier);
+        return new World(s, other, a, active, remote, p, p2, fp, profileId, child, nested, prior, incoming, outgoing, verifier);
     }
     internal static async Task<TrashRestoreSetup.Root[]> Trash(PostgresFixture f, World w)
     {
@@ -124,7 +125,7 @@ internal static class TrashEmptyNativeSetup
         var rows = new[] { ("record", w.Active.Record.PublicId), ("folder", w.Active.Folder.PublicId), ("collection", w.Active.Collection.PublicId), ("profile", other.PublicId), ("profile", foreignProfile.PublicId) };
         var json = new List<string>();
         foreach (var (kind, id) in rows)
-            json.Add((await TrashRestoreSetup.Resource(f, new(kind, id, 0, Guid.Empty, 0, 0, default, default, default))).GetRawText());
+            json.Add((await TrashRestoreSetup.Resource(f, new TrashRestoreSetup.Root(kind, id, 0, Guid.Empty, 0, 0, default, default, default))).GetRawText());
         return JsonSerializer.Serialize(new { Rows = json, Foreign = await TrashRestoreSetup.Snapshot(f, w.Foreign), Account = await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == w.Owner.InternalId), Protection = await db.VaultProtections.AsNoTracking().SingleAsync(x => x.AccountId == w.Owner.InternalId), Sessions = await db.VaultAccessSessions.AsNoTracking().Where(x => x.AccountId == w.Owner.InternalId && x.ProfileId != w.Profile).OrderBy(x => x.Id).ToArrayAsync(), Incoming = await db.CollectionGrants.AsNoTracking().SingleAsync(x => x.Id == w.Incoming.Id), OtherProfileLink = await db.ProfileCollections.AsNoTracking().Where(x => x.ProfileId == w.OtherProfile).OrderBy(x => x.CollectionId).ToArrayAsync() });
     }
     internal static async Task Gone(PostgresFixture f, World w)

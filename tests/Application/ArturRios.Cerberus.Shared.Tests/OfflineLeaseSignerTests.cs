@@ -42,7 +42,7 @@ public class OfflineLeaseSignerTests
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var options = new CerberusOptions { OfflineLeaseIssuer = "fixture-lease-issuer", OfflineLeasePrivateKeyPem = key.ExportPkcs8PrivateKeyPem() };
-        var result = new OfflineLeaseSigner(options).Sign(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1, 1, 1, [], true, TimeSpan.FromHours(24), DateTimeOffset.FromUnixTimeSeconds(1000)));
+        var result = new OfflineLeaseSigner(options).Sign(new OfflineLeaseSnapshot(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1, 1, 1, [], true, TimeSpan.FromHours(24), DateTimeOffset.FromUnixTimeSeconds(1000)));
         Assert.NotNull(result);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(87400), result.ExpiresAt);
     }
@@ -50,6 +50,6 @@ public class OfflineLeaseSignerTests
     [UnitFact]
     public void GivenUnprovisionedSigner_WhenSigning_ThenFailClosedWithoutGeneratingAKey()
     {
-        Assert.Null(new OfflineLeaseSigner(new()).Sign(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1, 1, 1, [], false, null, DateTimeOffset.FromUnixTimeSeconds(1000))));
+        Assert.Null(new OfflineLeaseSigner(new CerberusOptions()).Sign(new OfflineLeaseSnapshot(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1, 1, 1, [], false, null, DateTimeOffset.FromUnixTimeSeconds(1000))));
     }
 }

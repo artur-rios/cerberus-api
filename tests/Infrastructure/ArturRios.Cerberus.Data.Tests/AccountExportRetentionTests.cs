@@ -238,7 +238,7 @@ public partial class AccountExportStoreTests
         await using var db = fixture.CreateContext();
         db.TrashOperations.Add(op);
         await db.SaveChangesAsync();
-        db.TrashEntries.Add(new() { OperationId = op.Id, ResourceKind = kind, ResourceId = id, AssociationSnapshot = snapshot });
+        db.TrashEntries.Add(new TrashEntry { OperationId = op.Id, ResourceKind = kind, ResourceId = id, AssociationSnapshot = snapshot });
         await db.SaveChangesAsync();
         return op;
     }

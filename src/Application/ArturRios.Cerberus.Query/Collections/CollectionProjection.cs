@@ -23,7 +23,7 @@ internal static class CollectionProjection
         catch (JsonException) { return false; }
         if (envelope?.IsValid() != true || row.KeyEpoch != envelope.KeyEpoch)
             return false;
-        item = new(row.CollectionId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
+        item = new CollectionListItem(row.CollectionId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
         return true;
     }
 }

@@ -78,7 +78,7 @@ public class RevokeCollectionAccessHandlerTests
         {
             received = request;
             receivedToken = token;
-            return Task.FromResult(new VaultResult<CollectionGrantRevocationDetails>(new(s_collection, s_grant, revision)));
+            return Task.FromResult(new VaultResult<CollectionGrantRevocationDetails>(new CollectionGrantRevocationDetails(s_collection, s_grant, revision)));
         });
         var result = await Handler(store).HandleAsync(command, cancellation.Token);
         Assert.True(result.Success);
@@ -114,7 +114,7 @@ public class RevokeCollectionAccessHandlerTests
     [InlineData("collection_access_revoked", "persistence_unavailable", 503)]
     [InlineData("", "persistence_unavailable", 503)]
     public async Task GivenStoreError_WhenHandling_ThenExposeOnlyAllowlistedFailures(string error, string expected, int status) =>
-        AssertFailure(await Handler(ReturningStore(new(Error: error))).HandleAsync(Command()), expected, status);
+        AssertFailure(await Handler(ReturningStore(new VaultResult<CollectionGrantRevocationDetails>(Error: error))).HandleAsync(Command()), expected, status);
 
     [UnitTheory]
     [InlineData("not_found")]
@@ -125,7 +125,7 @@ public class RevokeCollectionAccessHandlerTests
     [InlineData("secret_recipient_123")]
     [InlineData("")]
     public async Task GivenStoreErrorWithData_WhenHandling_ThenFailClosed(string error) =>
-        AssertFailure(await Handler(ReturningStore(new(new(s_collection, s_grant, 2), error))).HandleAsync(Command()), "persistence_unavailable", 503);
+        AssertFailure(await Handler(ReturningStore(new VaultResult<CollectionGrantRevocationDetails>(new CollectionGrantRevocationDetails(s_collection, s_grant, 2), error))).HandleAsync(Command()), "persistence_unavailable", 503);
 
     // Trusting null/corrupt store evidence or an unadvanced revision would falsely acknowledge revocation.
     [UnitTheory]
@@ -157,7 +157,7 @@ public class RevokeCollectionAccessHandlerTests
             "unsafeRevision" => details with { Revision = 9007199254740992 },
             _ => details
         };
-        AssertFailure(await Handler(ReturningStore(kind == "nullResult" ? null! : new(details))).HandleAsync(Command()), "persistence_unavailable", 503);
+        AssertFailure(await Handler(ReturningStore(kind == "nullResult" ? null! : new VaultResult<CollectionGrantRevocationDetails>(details))).HandleAsync(Command()), "persistence_unavailable", 503);
     }
 
     [UnitFact]
@@ -190,7 +190,7 @@ public class RevokeCollectionAccessHandlerTests
     private static RevokeCollectionAccessHandler Handler(ICollectionGrantRevocationStore store) => new(new RevokeCollectionAccessValidator(), store);
     private static Store ReturningStore(VaultResult<CollectionGrantRevocationDetails> result) => new((_, _) => Task.FromResult(result));
     private static Store RejectingStore() => new((_, _) => throw new InvalidOperationException("Rejected input reached persistence"));
-    private static void AssertFailure(ArturRios.Output.DataOutput<RevokeCollectionAccessOutput?> result, string error, int status)
+    private static void AssertFailure(Output.DataOutput<RevokeCollectionAccessOutput?> result, string error, int status)
     {
         Assert.False(result.Success);
         Assert.Null(result.Data);

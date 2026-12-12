@@ -49,7 +49,7 @@ public class UpdateIdentityHandlerTests
         using var source = new CancellationTokenSource();
         var provider = new Mock<IHeimdallClient>(MockBehavior.Strict);
         provider.Setup(x => x.UpdateIdentityAsync("original-token", s_actor, "New Name", "new@example.test", source.Token))
-            .Returns(() => { Assert.True(insideGuard); return Task.FromResult(new IdentityUpdateResult(new(s_actor, "New Name", "new@example.test", false))); });
+            .Returns(() => { Assert.True(insideGuard); return Task.FromResult(new IdentityUpdateResult(new IdentityDetails(s_actor, "New Name", "new@example.test", false))); });
         var store = new Mock<IIdentityUpdateStore>(MockBehavior.Strict);
         store.Setup(x => x.UpdateAsync(s_actor, Verifier, It.IsAny<Func<CancellationToken, Task<IdentityUpdateResult>>>(), source.Token))
             .Returns<Guid, string, Func<CancellationToken, Task<IdentityUpdateResult>>, CancellationToken>(async (_, _, update, ct) =>
@@ -95,7 +95,7 @@ public class UpdateIdentityHandlerTests
     [InlineData("email")]
     public async Task GivenIncompatibleStoreResult_WhenUpdating_ThenFailClosed(string invalid)
     {
-        IdentityDetails? identity = invalid == "missing" ? null : new(invalid == "foreign" ? Guid.NewGuid() : s_actor,
+        IdentityDetails? identity = invalid == "missing" ? null : new IdentityDetails(invalid == "foreign" ? Guid.NewGuid() : s_actor,
             invalid == "name" ? "Other" : "New Name", invalid == "email" ? "other@example.test" : "new@example.test", false);
         var store = new Mock<IIdentityUpdateStore>();
         store.Setup(x => x.UpdateAsync(s_actor, Verifier, It.IsAny<Func<CancellationToken, Task<IdentityUpdateResult>>>(), It.IsAny<CancellationToken>()))

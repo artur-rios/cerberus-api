@@ -1,6 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text;
 using ArturRios.Cerberus.Shared.Configuration;
 using Microsoft.IdentityModel.Tokens;
 

@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
@@ -7,7 +6,6 @@ using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Protection;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -33,7 +31,7 @@ public partial class CollectionGrantChangeStoreTests
         var observed = new ProfileSetup.Factory(fixture, new Before(c => Lock(c, "account"), c => { waiter = ((NpgsqlConnection)c.Connection!).ProcessID; waiting.TrySetResult(); return Task.CompletedTask; }));
         var first = Change(s, factory: paused, ct: ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var second = reciprocal ? Store(observed).ChangeAsync(new(s.Recipient.Actor, s.Recipient.Verifier, other.Collection.PublicId, otherGrant.PublicId, otherInput), ct.Token) : Change(s, factory: observed, ct: ct.Token);
+        var second = reciprocal ? Store(observed).ChangeAsync(new CollectionGrantChangeRequest(s.Recipient.Actor, s.Recipient.Verifier, other.Collection.PublicId, otherGrant.PublicId, otherInput), ct.Token) : Change(s, factory: observed, ct: ct.Token);
         try
         { await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10)); await Blocked(holder, waiter, ct.Token); Assert.False(second.IsCompleted); }
         finally { release.TrySetResult(); }
@@ -47,7 +45,7 @@ public partial class CollectionGrantChangeStoreTests
         if (reciprocal)
         {
             var fresh = await Unlock(s.Recipient, s.RecipientKey);
-            Assert.Null((await Store().ChangeAsync(new(s.Recipient.Actor, fresh, other.Collection.PublicId, otherGrant.PublicId, otherInput), default)).Error);
+            Assert.Null((await Store().ChangeAsync(new CollectionGrantChangeRequest(s.Recipient.Actor, fresh, other.Collection.PublicId, otherGrant.PublicId, otherInput), default)).Error);
         }
     }
 
@@ -69,7 +67,7 @@ public partial class CollectionGrantChangeStoreTests
             var input = new ProtectionChange(s.Recipient.AccountId, 1, 1, "rewrap", s.RecipientKey.Rewrap(), []);
             raw = Bytes(input);
             challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Recipient.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-            protection = new(s.Recipient.Actor, s.Recipient.Verifier, challenge.ChallengeId, s.RecipientKey.Sign(challenge), raw, input);
+            protection = new ProtectionChangeRequest(s.Recipient.Actor, s.Recipient.Verifier, challenge.ChallengeId, s.RecipientKey.Sign(challenge), raw, input);
         }
         if (writer == "unlock")
             challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Recipient.Actor, ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
@@ -112,14 +110,14 @@ public partial class CollectionGrantChangeStoreTests
         Assert.Equal(changeFirst && writer == "protection" ? "vault_access_denied" : changeFirst && writer == "unlock" ? "revision_conflict" : null, await write);
         Assert.Equal(writer == "protection" && !changeFirst ? 3 : writer == "lifecycle" && !changeFirst ? 1 : 2, await Generation(s));
         if (issued is not null)
-            Assert.Equal("vault_access_denied", (await new CollectionReadStore(fixture).ReadAsync(new(s.Recipient.Actor, issued, s.PathCollection), default)).Error);
+            Assert.Equal("vault_access_denied", (await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(s.Recipient.Actor, issued, s.PathCollection), default)).Error);
         if (writer == "unlock")
         {
             await using var db = fixture.CreateContext();
             Assert.Equal(!changeFirst, (await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == challenge!.ChallengeId)).Consumed);
             Assert.Equal(changeFirst ? 1 : 2, await db.VaultAccessSessions.CountAsync(x => x.AccountId == s.Recipient.InternalId));
             var fresh = await Unlock(s.Recipient, s.RecipientKey);
-            Assert.Null((await new CollectionReadStore(fixture).ReadAsync(new(s.Recipient.Actor, fresh, s.PathCollection), default)).Error);
+            Assert.Null((await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(s.Recipient.Actor, fresh, s.PathCollection), default)).Error);
         }
     }
 

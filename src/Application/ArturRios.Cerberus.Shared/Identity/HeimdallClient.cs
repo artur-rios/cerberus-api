@@ -57,7 +57,7 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
     private async Task<HeimdallAuthentication> AuthenticateResponseAsync(DependencyResponse response, bool challengeCompletion, CancellationToken cancellationToken)
     {
         if (response.Data is null)
-            return new(Error: response.HttpStatus switch
+            return new HeimdallAuthentication(Error: response.HttpStatus switch
             {
                 HttpStatusCode.Forbidden => "authentication_forbidden",
                 HttpStatusCode.Unauthorized or HttpStatusCode.NotFound => "authentication_required",
@@ -65,17 +65,17 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
             });
         var login = await ParseLoginAsync(response.Data, challengeCompletion, validateToken: false);
         if (login is null)
-            return new(Error: "identity_unavailable");
+            return new HeimdallAuthentication(Error: "identity_unavailable");
         if (login.RequiresTwoFactor)
-            return new(Login: login);
+            return new HeimdallAuthentication(Login: login);
         var principal = await tokens.ValidateAsync(login.Token!);
         if (principal is null)
-            return new(Error: "authentication_required");
+            return new HeimdallAuthentication(Error: "authentication_required");
         return await RevalidateAsync(login.Token!, cancellationToken) switch
         {
-            HeimdallAuthorization.Authorized => new(Login: login, IdentityId: Guid.Parse(principal.FindFirst("id")!.Value)),
-            HeimdallAuthorization.Denied => new(Error: "authentication_required"),
-            _ => new(Error: "identity_unavailable")
+            HeimdallAuthorization.Authorized => new HeimdallAuthentication(Login: login, IdentityId: Guid.Parse(principal.FindFirst("id")!.Value)),
+            HeimdallAuthorization.Denied => new HeimdallAuthentication(Error: "authentication_required"),
+            _ => new HeimdallAuthentication(Error: "identity_unavailable")
         };
     }
 
@@ -83,7 +83,7 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
         HeimdallRegistration registration, string? proofToken, CancellationToken cancellationToken)
     {
         if (await tokens.ValidateServiceAsync(options.HeimdallServiceCredential ?? string.Empty) is null)
-            return new(RegistrationIdentityStatus.Forbidden);
+            return new RegistrationIdentity(RegistrationIdentityStatus.Forbidden);
         if (proofToken is null)
         {
             var loginResponse = await SendAsync(HttpMethod.Post, "/api/auth/login",
@@ -92,9 +92,9 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
             {
                 var login = await ParseLoginAsync(loginResponse.Data, challengeCompletion: false);
                 if (login is null)
-                    return new(RegistrationIdentityStatus.Unavailable);
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Unavailable);
                 if (login.RequiresTwoFactor)
-                    return new(RegistrationIdentityStatus.Denied);
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Denied);
                 proofToken = login.Token;
             }
             else if (loginResponse.HttpStatus == HttpStatusCode.Unauthorized)
@@ -103,8 +103,8 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
                     registration, options.HeimdallServiceCredential, cancellationToken);
                 var person = ParsePerson(creation.Data, requireDeletionState: false);
                 if (person is { Role: 3, IsDeleted: false } && person.ScopeId == options.HeimdallScopeId)
-                    return new(RegistrationIdentityStatus.Verified, person.Id);
-                return new(creation.HttpStatus switch
+                    return new RegistrationIdentity(RegistrationIdentityStatus.Verified, person.Id);
+                return new RegistrationIdentity(creation.HttpStatus switch
                 {
                     HttpStatusCode.Conflict => RegistrationIdentityStatus.Denied,
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => RegistrationIdentityStatus.Forbidden,
@@ -113,19 +113,19 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
                 });
             }
             else
-                return new(loginResponse.HttpStatus == HttpStatusCode.Forbidden
+                return new RegistrationIdentity(loginResponse.HttpStatus == HttpStatusCode.Forbidden
                 ? RegistrationIdentityStatus.Forbidden : RegistrationIdentityStatus.Unavailable);
         }
 
         var principal = await tokens.ValidateAsync(proofToken ?? string.Empty);
         if (principal is null)
-            return new(RegistrationIdentityStatus.Denied);
+            return new RegistrationIdentity(RegistrationIdentityStatus.Denied);
         var current = await RevalidateAsync(proofToken!, cancellationToken);
         return current switch
         {
-            HeimdallAuthorization.Authorized => new(RegistrationIdentityStatus.Verified, Guid.Parse(principal.FindFirst("id")!.Value)),
-            HeimdallAuthorization.Denied => new(RegistrationIdentityStatus.Denied),
-            _ => new(RegistrationIdentityStatus.Unavailable)
+            HeimdallAuthorization.Authorized => new RegistrationIdentity(RegistrationIdentityStatus.Verified, Guid.Parse(principal.FindFirst("id")!.Value)),
+            HeimdallAuthorization.Denied => new RegistrationIdentity(RegistrationIdentityStatus.Denied),
+            _ => new RegistrationIdentity(RegistrationIdentityStatus.Unavailable)
         };
     }
     public async Task<bool> VerifyScopeAsync(CancellationToken cancellationToken)
@@ -243,7 +243,7 @@ public sealed partial class HeimdallClient(HttpClient client, CerberusOptions op
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, dependencyToken);
-            if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound)
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
                 return s_denied with { HttpStatus = response.StatusCode };
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/json"
                 || response.Content.Headers.ContentLength > options.MaxRequestBytes)

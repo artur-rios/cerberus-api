@@ -14,7 +14,7 @@ public interface IRestoreReconciler
 
 public sealed class RestoreTrafficGate
 {
-    private readonly object _state = new();
+    private readonly Lock _state = new();
     private long _generation;
     private bool _ready;
     public bool IsReady { get { lock (_state) return _ready; } }

@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;

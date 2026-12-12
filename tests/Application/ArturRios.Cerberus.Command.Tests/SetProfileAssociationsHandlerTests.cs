@@ -63,7 +63,7 @@ public class SetProfileAssociationsHandlerTests
         CancellationToken capturedToken = default;
         using var source = new CancellationTokenSource();
         var store = new Mock<IProfileAssociationStore>(MockBehavior.Strict);
-        store.Setup(x => x.SetAsync(It.IsAny<ProfileAssociationRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileAssociationRequest, CancellationToken>((request, token) => { captured = request; capturedToken = token; return Task.FromResult(new VaultResult<ProfileAssociationDetails>(new(_id, 2, 9, [.. c.RecordIds.Reverse()], c.FolderIds, c.CollectionIds))); });
+        store.Setup(x => x.SetAsync(It.IsAny<ProfileAssociationRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileAssociationRequest, CancellationToken>((request, token) => { captured = request; capturedToken = token; return Task.FromResult(new VaultResult<ProfileAssociationDetails>(new ProfileAssociationDetails(_id, 2, 9, [.. c.RecordIds.Reverse()], c.FolderIds, c.CollectionIds))); });
         var r = await Handler(store.Object).HandleAsync(c, source.Token);
         Assert.True(r.Success);
         Assert.Contains("profile_associations_set", r.Messages);
@@ -90,7 +90,7 @@ public class SetProfileAssociationsHandlerTests
     [InlineData("validation_failed")]
     [InlineData("persistence_unavailable")]
     public async Task GivenStoreError_WhenHandling_ThenForwardStableErrorWithoutPayload(string error)
-    { var store = Store(new(Error: error)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var store = Store(new VaultResult<ProfileAssociationDetails>(Error: error)); var r = await Handler(store.Object).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("null")]
     [InlineData("id")]
@@ -131,7 +131,7 @@ public class SetProfileAssociationsHandlerTests
             "wrongFolder" => d with { FolderIds = [Guid.NewGuid()] },
             _ => d with { CollectionIds = [Guid.NewGuid()] }
         };
-        var r = await Handler(Store(new(d)).Object).HandleAsync(c);
+        var r = await Handler(Store(new VaultResult<ProfileAssociationDetails>(d)).Object).HandleAsync(c);
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
         Assert.False(r.Success);

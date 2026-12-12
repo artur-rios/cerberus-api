@@ -22,8 +22,8 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         var before = await Content(db, state.InternalId);
         foreach (var collection in new[] { items.Collection, another.Collection })
         {
-            db.CollectionRecords.Add(new() { AccountId = state.InternalId, CollectionId = collection.Id, RecordId = items.Record.Id });
-            db.CollectionFolders.Add(new() { AccountId = state.InternalId, CollectionId = collection.Id, FolderId = items.Folder.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = state.InternalId, CollectionId = collection.Id, RecordId = items.Record.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = state.InternalId, CollectionId = collection.Id, FolderId = items.Folder.Id });
         }
         await db.SaveChangesAsync();
         Assert.Equal(2, await db.CollectionRecords.CountAsync(x => x.RecordId == items.Record.Id));
@@ -52,9 +52,9 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         var account = invalid == "marker" ? foreign.InternalId : state.InternalId;
         var collection = invalid == "collection" ? other.Collection.Id : own.Collection.Id;
         if (kind == "record")
-            db.CollectionRecords.Add(new() { AccountId = account, CollectionId = collection, RecordId = invalid == "target" ? other.Record.Id : own.Record.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = account, CollectionId = collection, RecordId = invalid == "target" ? other.Record.Id : own.Record.Id });
         else
-            db.CollectionFolders.Add(new() { AccountId = account, CollectionId = collection, FolderId = invalid == "target" ? other.Folder.Id : own.Folder.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = account, CollectionId = collection, FolderId = invalid == "target" ? other.Folder.Id : own.Folder.Id });
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
         Assert.Equal(before, await Content(db, state.InternalId));
@@ -75,9 +75,9 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         void Add()
         {
             if (kind == "record")
-                db.CollectionRecords.Add(new() { AccountId = state.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+                db.CollectionRecords.Add(new CollectionRecord { AccountId = state.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
             else
-                db.CollectionFolders.Add(new() { AccountId = state.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
+                db.CollectionFolders.Add(new CollectionFolder { AccountId = state.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
         }
         Add();
         await db.SaveChangesAsync();
@@ -103,8 +103,8 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
         await using var db = fixture.CreateContext();
         foreach (var collection in new[] { items.Collection, other.Collection })
         {
-            db.CollectionRecords.Add(new() { AccountId = state.InternalId, CollectionId = collection.Id, RecordId = items.Record.Id });
-            db.CollectionFolders.Add(new() { AccountId = state.InternalId, CollectionId = collection.Id, FolderId = items.Folder.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = state.InternalId, CollectionId = collection.Id, RecordId = items.Record.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = state.InternalId, CollectionId = collection.Id, FolderId = items.Folder.Id });
         }
         await db.SaveChangesAsync();
         var otherBefore = JsonSerializer.Serialize(new { other.Record, other.Folder, other.Collection });
@@ -162,8 +162,8 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
             await db.Database.MigrateAsync();
             Assert.Contains("CollectionMembership", string.Join(',', await db.Database.GetAppliedMigrationsAsync()));
             Assert.Equal(before, await Content(db, account.Id));
-            db.CollectionRecords.Add(new() { AccountId = account.Id, CollectionId = collection.Id, RecordId = record.Id });
-            db.CollectionFolders.Add(new() { AccountId = account.Id, CollectionId = collection.Id, FolderId = folder.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = account.Id, CollectionId = collection.Id, RecordId = record.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = account.Id, CollectionId = collection.Id, FolderId = folder.Id });
             await db.SaveChangesAsync();
             Assert.True(await db.CollectionRecords.AnyAsync(x => x.CollectionId == collection.Id && x.RecordId == record.Id));
             Assert.True(await db.CollectionFolders.AnyAsync(x => x.CollectionId == collection.Id && x.FolderId == folder.Id));
@@ -174,7 +174,7 @@ public class CollectionMembershipSchemaTests(PostgresFixture fixture) : IClassFi
             var foreignRecord = new VaultRecord { AccountId = foreign.Id, PublicId = Guid.NewGuid(), Envelope = bytes, EditedAt = DateTimeOffset.UnixEpoch };
             db.Records.Add(foreignRecord);
             await db.SaveChangesAsync();
-            db.CollectionRecords.Add(new() { AccountId = account.Id, CollectionId = collection.Id, RecordId = foreignRecord.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = account.Id, CollectionId = collection.Id, RecordId = foreignRecord.Id });
             var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
             Assert.Equal(before, await Content(db, account.Id));

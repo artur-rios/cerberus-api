@@ -96,7 +96,7 @@ public sealed class TrashController(QueryMediator queries, CommandMediator comma
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
         if (!Guid.TryParse(User.FindFirst("id")?.Value, out var actor))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
-        var result = await queries.ExecuteQueryAsync<ListTrashQuery, TrashListOutput>(new(actor, vaultAccess, size, cursor), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<ListTrashQuery, TrashListOutput>(new ListTrashQuery(actor, vaultAccess, size, cursor), cancellationToken);
         return result.ToActionResult(statusMap: TrashListMessages.StatusCodes);
     }
 }

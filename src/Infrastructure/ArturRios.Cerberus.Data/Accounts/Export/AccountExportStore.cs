@@ -12,16 +12,16 @@ public sealed class AccountExportStore(IDbContextFactory<AppDbContext> factory) 
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new AccountExportOpenResult(Error: "authentication_required");
         if (!new AccountExportInput(request.ExpectedRevision).IsValid())
-            return new(Error: "validation_failed");
+            return new AccountExportOpenResult(Error: "validation_failed");
         AppDbContext? db = null;
         AccountExportLease? lease = null;
         try
         {
             db = await factory.CreateDbContextAsync(cancellationToken);
             var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            lease = new(db, tx, request);
+            lease = new AccountExportLease(db, tx, request);
             await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", cancellationToken);
             await db.Database.ExecuteSqlRawAsync("SET LOCAL TIME ZONE 'UTC'", cancellationToken);
             await db.Database.ExecuteSqlRawAsync(AccountExportSql.Declare, AccountExportSql.Parameters(request, true), cancellationToken);
@@ -32,10 +32,10 @@ public sealed class AccountExportStore(IDbContextFactory<AppDbContext> factory) 
             db = null;
             return result;
         }
-        catch (AccountExportException e) { return new(Error: e.Error); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (AccountExportException e) { return new AccountExportOpenResult(Error: e.Error); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return new AccountExportOpenResult(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or TimeoutException or JsonException or FormatException or InvalidOperationException)
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountExportOpenResult(Error: "persistence_unavailable"); }
         finally
         {
             // Failed admission never transfers ownership, including cancellation at handoff.

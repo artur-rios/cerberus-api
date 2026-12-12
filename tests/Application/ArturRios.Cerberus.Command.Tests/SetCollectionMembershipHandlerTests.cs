@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ArturRios.Cerberus.Command.Collections;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
@@ -94,7 +95,7 @@ public class SetCollectionMembershipHandlerTests
                 command.EditedAt = default;
                 break;
             case "time":
-                command.EditedAt = new(9, TimeSpan.Zero);
+                command.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
                 break;
             case "offset":
                 command.EditedAt = command.EditedAt.ToOffset(TimeSpan.FromHours(1));
@@ -142,7 +143,7 @@ public class SetCollectionMembershipHandlerTests
         if (kind == "empty")
         { command.RecordIds = []; command.FolderIds = []; }
         if (kind == "minimum")
-            command.EditedAt = new(10, TimeSpan.Zero);
+            command.EditedAt = new DateTimeOffset(10, TimeSpan.Zero);
         if (kind == "pre2000")
             command.EditedAt = new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19);
         if (kind == "laterEpoch")
@@ -213,7 +214,7 @@ public class SetCollectionMembershipHandlerTests
     [InlineData("", "persistence_unavailable", 503)]
     public async Task GivenStoreError_WhenHandling_ThenAllowlistOnlyExpectedPersistenceFailures(string error, string expected, int status)
     {
-        var result = await Handler(Store(new(Error: error)).Object).HandleAsync(Command());
+        var result = await Handler(Store(new VaultResult<CollectionMembershipDetails>(Error: error)).Object).HandleAsync(Command());
 
         Assert.False(result.Success);
         Assert.Null(result.Data);
@@ -231,7 +232,7 @@ public class SetCollectionMembershipHandlerTests
     public async Task GivenStoreErrorAndData_WhenHandling_ThenFailClosedWithoutPayload(string error)
     {
         var command = Command();
-        var result = await Handler(Store(new(Details(command), error)).Object).HandleAsync(command);
+        var result = await Handler(Store(new VaultResult<CollectionMembershipDetails>(Details(command), error)).Object).HandleAsync(command);
 
         Assert.False(result.Success);
         Assert.Null(result.Data);
@@ -309,7 +310,7 @@ public class SetCollectionMembershipHandlerTests
             _ => details
         };
 
-        var result = await Handler(Store(kind == "nullResult" ? null! : new(details)).Object).HandleAsync(command);
+        var result = await Handler(Store(kind == "nullResult" ? null! : new VaultResult<CollectionMembershipDetails>(details)).Object).HandleAsync(command);
 
         Assert.False(result.Success);
         Assert.Null(result.Data);
@@ -413,7 +414,7 @@ public class SetCollectionMembershipHandlerTests
         var command = new SetCollectionMembershipCommand
         {
             ExpectedRevision = 1,
-            Envelope = new("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
+            Envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
             EditedAt = DateTimeOffset.UnixEpoch.AddTicks(19),
             RecordIds = [s_last, s_first],
             FolderIds = [s_last, s_first]

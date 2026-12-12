@@ -35,7 +35,7 @@ public sealed record TrashAssociations(Guid? Parent, Guid[] ProfileIds, Guid[] C
                 var value = root.GetProperty(parentName);
                 parent = value.ValueKind == JsonValueKind.Null ? null : Id(value);
             }
-            data = new(parent, profiles, collections, records, folders);
+            data = new TrashAssociations(parent, profiles, collections, records, folders);
             return true;
         }
         catch (JsonException) { return false; }

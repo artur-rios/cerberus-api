@@ -1,9 +1,8 @@
 using System.Data.Common;
-using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Folders;
-using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Data.Trash;
-using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -48,8 +47,8 @@ public partial class TrashExpiryHandlerTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new AfterExpiryStatement(c => c.CommandText.Contains("DELETE FROM cerberus.retention_work_item", StringComparison.Ordinal), async () => { admitted.TrySetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(25)); });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var restoring = new TrashRestoreStore(new ProfileSetup.Factory(fixture, gate)).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), timeout.Token);
-        Task? expiring = null;
+        var restoring = new TrashRestoreStore(new ProfileSetup.Factory(fixture, gate)).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), timeout.Token);
+        Task? expiring;
         try
         {
             await admitted.Task.WaitAsync(TimeSpan.FromSeconds(15));
@@ -77,7 +76,7 @@ public partial class TrashExpiryHandlerTests
         var independent = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await using (var db = fixture.CreateContext())
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
-        var deleted = await new FolderTrashStore(fixture).TrashAsync(new(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
+        var deleted = await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
         Assert.Null(deleted.Error);
         var root = new TrashRestoreSetup.Root("folder", items.Folder.PublicId, items.Folder.Id, deleted.Data!.TrashOperationId, deleted.Data.Revision, deleted.Data.ServerSequence, items.Folder.EditedAt, deleted.Data.DeletedAt, deleted.Data.PurgeAt);
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
@@ -101,7 +100,7 @@ public partial class TrashExpiryHandlerTests
         var items = await AssociationSetup.Items(fixture, s);
         await using (var db = fixture.CreateContext())
             await db.Records.Where(x => x.Id == items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, items.Folder.Id));
-        var deleted = await new FolderTrashStore(fixture).TrashAsync(new(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
+        var deleted = await new FolderTrashStore(fixture).TrashAsync(new FolderTrashRequest(s.Actor, s.Verifier, items.Folder.PublicId, 1), default);
         Assert.Null(deleted.Error);
         var root = new TrashRestoreSetup.Root("folder", items.Folder.PublicId, items.Folder.Id, deleted.Data!.TrashOperationId, deleted.Data.Revision, deleted.Data.ServerSequence, items.Folder.EditedAt, deleted.Data.DeletedAt, deleted.Data.PurgeAt);
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));

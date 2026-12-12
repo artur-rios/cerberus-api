@@ -18,10 +18,10 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<FolderCreateDetails>(Error: "authentication_required");
         var input = request.Input;
         if (input?.IsValid() != true)
-            return new(Error: "validation_failed");
+            return new VaultResult<FolderCreateDetails>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -31,7 +31,7 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
                 .Select(x => new { x.Id, x.PublicId, x.State, x.PolicyRevision, x.RevocationGeneration, x.RenewalEnabled }).SingleOrDefaultAsync(ct);
             if (account is null || account.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == account.PublicId, ct))
-                return new(Error: "not_found");
+                return new VaultResult<FolderCreateDetails>(Error: "not_found");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var session = await db.VaultAccessSessions.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.HandleVerifier == request.AccessVerifier, ct);
             async Task<bool> Permitted()
@@ -44,21 +44,21 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
                         && p.DeletedAt == null && !db.TerminalErasures.Any(e => e.ResourceKind == "profile" && e.ResourceId == p.PublicId), ct));
             }
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
             if (session!.ProfileId is not null && input.ProfileIds.Length == 0)
-                return new(Error: "vault_access_denied");
+                return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
 
             var profiles = new List<ParentMetadata>();
             foreach (var id in input.ProfileIds.Order())
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE account_id={account.Id} AND public_id={id} FOR UPDATE", ct);
                 if (!await Permitted())
-                    return new(Error: "vault_access_denied");
+                    return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
                 var profile = await db.Profiles.AsNoTracking().Where(x => x.AccountId == account.Id && x.PublicId == id
                     && x.DeletedAt == null && !db.TerminalErasures.Any(e => e.ResourceKind == "profile" && e.ResourceId == x.PublicId))
                     .Select(x => new ParentMetadata(x.Id, x.PublicId, x.Revision, x.ServerSequence)).SingleOrDefaultAsync(ct);
                 if (profile is null || session.ProfileId is not null && (input.ProfileIds.Length != 1 || session.ProfileId != profile.Id))
-                    return new(Error: "not_found");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 profiles.Add(profile);
             }
 
@@ -87,42 +87,42 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
             {
                 var folder = await Folder(null, input.ParentFolderId);
                 if (folder is null)
-                    return new(Error: "not_found");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 var visited = new HashSet<long>();
                 while (true)
                 {
                     if (!visited.Add(folder.Id))
-                        return new(Error: await ParentPermitted([.. folders.Select(x => x.Id)]) ? "persistence_unavailable" : "not_found");
+                        return new VaultResult<FolderCreateDetails>(Error: await ParentPermitted([.. folders.Select(x => x.Id)]) ? "persistence_unavailable" : "not_found");
                     await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.folder WHERE account_id={account.Id} AND id={folder.Id} FOR UPDATE", ct);
                     if (!await Permitted())
-                        return new(Error: "vault_access_denied");
+                        return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
                     folder = await Folder(folder.Id, null);
                     if (folder is null)
-                        return new(Error: "not_found");
+                        return new VaultResult<FolderCreateDetails>(Error: "not_found");
                     folders.Add(folder);
                     if (folder.ParentFolderId is null)
                         break;
                     folder = await Folder(folder.ParentFolderId, null);
                     if (folder is null)
-                        return new(Error: "not_found");
+                        return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 }
                 if (!await ParentPermitted([.. folders.Select(x => x.Id)]))
-                    return new(Error: "not_found");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
             }
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
             var parent = folders.FirstOrDefault();
             foreach (var metadata in profiles.Select(x => (x.Revision, x.ServerSequence))
                 .Concat(parent is null ? [] : new[] { (parent.Revision, parent.ServerSequence) }))
             {
                 if (!Safe(metadata.Revision) || !Safe(metadata.ServerSequence))
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
                 if (metadata.Revision == ProtocolBinary.MaxInteger)
-                    return new(Error: "revision_conflict");
+                    return new VaultResult<FolderCreateDetails>(Error: "revision_conflict");
             }
             if (await db.Folders.AnyAsync(x => x.PublicId == input.FolderId, ct)
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "folder" && x.ResourceId == input.FolderId, ct))
-                return new(Error: "revision_conflict");
+                return new VaultResult<FolderCreateDetails>(Error: "revision_conflict");
 
             var envelope = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
             var editedAt = input.EditedAt.AddTicks(-(input.EditedAt.Ticks % TimeSpan.TicksPerMicrosecond));
@@ -158,23 +158,23 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
             if (inserted != 1)
             {
                 if (await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == account.PublicId, ct))
-                    return new(Error: "not_found");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 if (!await Permitted())
-                    return new(Error: "vault_access_denied");
+                    return new VaultResult<FolderCreateDetails>(Error: "vault_access_denied");
                 if (await db.Profiles.CountAsync(x => x.AccountId == account.Id && input.ProfileIds.Contains(x.PublicId)
                     && x.DeletedAt == null && !db.TerminalErasures.Any(e => e.ResourceKind == "profile" && e.ResourceId == x.PublicId), ct) != input.ProfileIds.Length)
-                    return new(Error: "not_found");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 foreach (var folder in folders)
                     if (await Folder(folder.Id, null) is null)
-                        return new(Error: "not_found");
+                        return new VaultResult<FolderCreateDetails>(Error: "not_found");
                 if (parent is not null && !await ParentPermitted(folderIds))
-                    return new(Error: "not_found");
-                return new(Error: "revision_conflict");
+                    return new VaultResult<FolderCreateDetails>(Error: "not_found");
+                return new VaultResult<FolderCreateDetails>(Error: "revision_conflict");
             }
             var created = await db.Folders.AsNoTracking().Where(x => x.PublicId == input.FolderId)
                 .Select(x => new FolderCreateDetails(x.PublicId, x.Revision, x.ServerSequence, x.EditedAt)).SingleAsync(ct);
             if (created.Revision != 1 || !Safe(created.ServerSequence) || created.EditedAt != editedAt)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
             var createdId = await db.Folders.Where(x => x.PublicId == input.FolderId).Select(x => x.Id).SingleAsync(ct);
             db.ProfileFolders.AddRange(profiles.Select(p => new ProfileFolder { AccountId = account.Id, ProfileId = p.Id, FolderId = createdId }));
             await db.SaveChangesAsync(ct);
@@ -184,10 +184,10 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
                     UPDATE cerberus.profile SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={Guid.NewGuid()}
                     WHERE id={profile.Id} AND account_id={account.Id} AND revision={profile.Revision}
                     """, ct) != 1)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
                 var current = await db.Profiles.Where(x => x.Id == profile.Id).Select(x => new { x.Revision, x.ServerSequence }).SingleAsync(ct);
                 if (current.Revision != profile.Revision + 1 || !Safe(current.ServerSequence) || current.ServerSequence <= profile.ServerSequence)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
             }
             if (parent is not null)
             {
@@ -195,19 +195,19 @@ public sealed class FolderCreateStore(IDbContextFactory<AppDbContext> factory) :
                     UPDATE cerberus.folder SET revision=revision+1,server_sequence=nextval('cerberus.server_sequence'),concurrency_stamp={Guid.NewGuid()}
                     WHERE id={parent.Id} AND account_id={account.Id} AND revision={parent.Revision}
                     """, ct) != 1)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
                 var current = await db.Folders.Where(x => x.Id == parent.Id).Select(x => new { x.Revision, x.ServerSequence }).SingleAsync(ct);
                 if (current.Revision != parent.Revision + 1 || !Safe(current.ServerSequence) || current.ServerSequence <= parent.ServerSequence)
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable");
             }
             await tx.CommitAsync(ct);
-            return new(created);
+            return new VaultResult<FolderCreateDetails>(created);
         }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new(Error: "revision_conflict"); }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new VaultResult<FolderCreateDetails>(Error: "revision_conflict"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<FolderCreateDetails>(Error: "persistence_unavailable"); }
     }
 
     private static bool Safe(long value) => value is > 0 and <= ProtocolBinary.MaxInteger;

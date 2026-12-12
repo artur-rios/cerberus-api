@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ArturRios.Cerberus.Command.Profiles;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
@@ -47,7 +48,7 @@ public class ProfileCreateHandlerTests
         var c = Command(client, scoped);
         ProfileCreateRequest? captured = null;
         var store = new Mock<IProfileCreateStore>(MockBehavior.Strict);
-        store.Setup(x => x.CreateAsync(It.IsAny<ProfileCreateRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileCreateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<ProfileCreateDetails>(new(c.ProfileId, 1, 7, c.EditedAt))); });
+        store.Setup(x => x.CreateAsync(It.IsAny<ProfileCreateRequest>(), It.IsAny<CancellationToken>())).Returns<ProfileCreateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<ProfileCreateDetails>(new ProfileCreateDetails(c.ProfileId, 1, 7, c.EditedAt))); });
         var result = await Handler(store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Contains("profile_created", result.Messages);
@@ -112,8 +113,8 @@ public class ProfileCreateHandlerTests
         var c = new CreateProfileCommand
         {
             ProfileId = id,
-            Envelope = new("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
-            KeyWrappers = new("Master", scoped.Material.UnlockVerifier, client.Wrap(_account, "profile", id, _actor), null),
+            Envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"),
+            KeyWrappers = new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, client.Wrap(_account, "profile", id, _actor), null),
             EditedAt = DateTimeOffset.UtcNow,
             RecordIds = [],
             FolderIds = [],

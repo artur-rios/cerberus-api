@@ -1,6 +1,5 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using Microsoft.EntityFrameworkCore;
@@ -15,30 +14,30 @@ public sealed class AccountClosureCancellationStore(IDbContextFactory<AppDbConte
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new AccountClosureCancellationResult(Error: "authentication_required");
         if (!new AccountClosureCancellationInput(request.ExpectedRevision).IsValid())
-            return new(Error: "validation_failed");
+            return new AccountClosureCancellationResult(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var initial = await Actor(db, request.Actor, ct);
             if (initial is null || await Erased(db, initial, ct))
-                return new(Error: "not_found");
+                return new AccountClosureCancellationResult(Error: "not_found");
             var ids = (await Connections(db, initial.Id, ct)).Append(initial.Id).Distinct().ToArray();
             var roots = await db.Accounts.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.PublicId).ToArrayAsync(ct);
             if (roots.Length != ids.Length || roots.Any(x => x == Guid.Empty))
-                return new(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: "persistence_unavailable");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE public_id=ANY({roots}) ORDER BY public_id FOR UPDATE", ct);
             var owner = await Actor(db, request.Actor, ct);
             var now = await Now(db, ct);
             if (owner is null || owner.Id != initial.Id || await Erased(db, owner, ct))
-                return new(Error: "not_found");
+                return new AccountClosureCancellationResult(Error: "not_found");
             var error = Authority(owner, request, now);
             if (error is not null)
-                return new(Error: error);
+                return new AccountClosureCancellationResult(Error: error);
             if (!(await Connections(db, owner.Id, ct)).Append(owner.Id).ToHashSet().SetEquals(ids))
-                return new(Error: "revision_conflict");
+                return new AccountClosureCancellationResult(Error: "revision_conflict");
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT FROM cerberus.collection c WHERE c.account_id={owner.Id}
                   OR EXISTS(SELECT FROM cerberus.collection_grant g WHERE g.collection_id=c.id AND g.recipient_account_id={owner.Id})
@@ -47,16 +46,16 @@ public sealed class AccountClosureCancellationStore(IDbContextFactory<AppDbConte
             now = await Now(db, ct);
             error = Authority(owner, request, now);
             if (error is not null)
-                return new(Error: error);
+                return new AccountClosureCancellationResult(Error: error);
             var key = "account-purge/" + owner.PublicId;
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.retention_work_item WHERE operation_key={key} FOR UPDATE", ct);
             var work = await db.RetentionWorkItems.AsNoTracking().SingleOrDefaultAsync(x => x.OperationKey == key, ct);
             if (work is null || work.PublicId == Guid.Empty || work.DueAt != owner.ClosurePurgeAt || work.CompletedAt is not null
                 || work.Attempts is < 0 or int.MaxValue || (work.ClaimToken is null) != (work.ClaimExpiresAt is null)
                 || work.ClaimToken == Guid.Empty || work.ClaimExpiresAt is { } expiry && !Utc(expiry))
-                return new(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: "persistence_unavailable");
             if (!await Reduced(db, owner.Id, ct))
-                return new(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: "persistence_unavailable");
             var collateral = await AccountLifecycleSnapshot.ReadAsync(db, owner.Id, ids, [], false, ct);
             var workJson = await db.Database.SqlQuery<string>($"SELECT to_jsonb(w)::text AS \"Value\" FROM cerberus.retention_work_item w WHERE w.id={work.Id}").SingleAsync(ct);
             var stamp = Guid.NewGuid();
@@ -86,8 +85,8 @@ public sealed class AccountClosureCancellationStore(IDbContextFactory<AppDbConte
             {
                 var current = await Actor(db, request.Actor, ct);
                 if (current?.ConcurrencyStamp == stamp)
-                    return new(Error: "persistence_unavailable");
-                return new(Error: current is null ? "not_found" : Authority(current, request, await Now(db, ct)) ?? "persistence_unavailable");
+                    return new AccountClosureCancellationResult(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: current is null ? "not_found" : Authority(current, request, await Now(db, ct)) ?? "persistence_unavailable");
             }
             var written = writes[0];
             var post = await Actor(db, request.Actor, ct);
@@ -99,18 +98,18 @@ public sealed class AccountClosureCancellationStore(IDbContextFactory<AppDbConte
                 || postWork is null || postWork.PublicId != work.PublicId || postWork.OperationKey != key || postWork.DueAt != work.DueAt || postWork.Attempts != work.Attempts
                 || postWork.CompletedAt != written.CancelledAt || postWork.ClaimToken is not null || postWork.ClaimExpiresAt is not null || postWork.ConcurrencyStamp != stamp
                 || await AccountLifecycleSnapshot.ReadAsync(db, owner.Id, ids, [], false, ct) != collateral || !await Reduced(db, owner.Id, ct))
-                return new(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: "persistence_unavailable");
             var details = new AccountClosureCancellationDetails(post.PublicId, post.Revision, post.RevocationGeneration, written.CancelledAt, now);
             if (!details.IsValid())
-                return new(Error: "persistence_unavailable");
+                return new AccountClosureCancellationResult(Error: "persistence_unavailable");
             await tx.CommitAsync(ct);
-            return new(details);
+            return new AccountClosureCancellationResult(details);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
-        catch (DbUpdateConcurrencyException) { return new(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new AccountClosureCancellationResult(Error: "persistence_unavailable"); }
+        catch (DbUpdateConcurrencyException) { return new AccountClosureCancellationResult(Error: "revision_conflict"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountClosureCancellationResult(Error: "persistence_unavailable"); }
     }
     private static string? Authority(Account a, AccountClosureCancellationRequest r, DateTimeOffset now)
     {

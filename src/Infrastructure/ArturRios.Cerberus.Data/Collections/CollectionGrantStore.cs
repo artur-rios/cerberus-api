@@ -21,11 +21,11 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<CollectionGrantDetails>(Error: "authentication_required");
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+            return new VaultResult<CollectionGrantDetails>(Error: "vault_access_required");
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid() != true)
-            return new(Error: "validation_failed");
+            return new VaultResult<CollectionGrantDetails>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -35,11 +35,11 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
             var initial = await SnapshotAsync(db, request, ct);
             var error = AuthorityError(initial);
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionGrantDetails>(Error: error);
             if (initial.OwnerPublicId == request.Input.RecipientAccountId)
-                return new(Error: "validation_failed");
+                return new VaultResult<CollectionGrantDetails>(Error: "validation_failed");
             if (initial.RecipientId is null)
-                return new(Error: "not_found");
+                return new VaultResult<CollectionGrantDetails>(Error: "not_found");
             var accounts = new[] { initial.OwnerPublicId, request.Input.RecipientAccountId };
             // The INSERT also takes recipient FK KEY SHARE. Lock both accounts in
             // one ordered statement before either collection to avoid reciprocal deadlock.
@@ -47,16 +47,16 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
             var locked = await SnapshotAsync(db, request, ct);
             error = OwnerError(locked);
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionGrantDetails>(Error: error);
             if (locked.OwnerId != initial.OwnerId || locked.RecipientId != initial.RecipientId)
-                return new(Error: "revision_conflict");
+                return new VaultResult<CollectionGrantDetails>(Error: "revision_conflict");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={locked.OwnerId} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var captured = await SnapshotAsync(db, request, ct);
             error = OwnerError(captured);
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionGrantDetails>(Error: error);
             if (captured.Selection != initial.Selection)
-                return new(Error: "revision_conflict");
+                return new VaultResult<CollectionGrantDetails>(Error: "revision_conflict");
             var item = JsonSerializer.Deserialize<Item>(captured.Item!, s_json)!;
             async Task<string?> Recheck()
             {
@@ -68,25 +68,25 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE account_id={captured.OwnerId} AND id={profile} FOR NO KEY UPDATE", ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                    return new VaultResult<CollectionGrantDetails>(Error: error);
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE account_id={captured.OwnerId} AND id={item.Id} FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionGrantDetails>(Error: error);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id=ANY({captured.GrantIds}) ORDER BY public_id FOR UPDATE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionGrantDetails>(Error: error);
             // Parse each party's current protection once after account locks.
             var protections = await db.VaultProtections.AsNoTracking().Where(x => x.AccountId == captured.OwnerId || x.AccountId == captured.RecipientId).ToArrayAsync(ct);
             if (!CollectionGrantBinding.TryReadPins(protections.SingleOrDefault(x => x.AccountId == captured.OwnerId), out var ownerPins)
                 || !CollectionGrantBinding.TryReadPins(protections.SingleOrDefault(x => x.AccountId == captured.RecipientId), out var recipientPins))
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable");
             var collectionEnvelope = JsonSerializer.Deserialize<EncryptedEnvelope>(Convert.FromHexString(item.Envelope), s_json);
             if (collectionEnvelope?.IsValid() != true || collectionEnvelope.KeyEpoch != item.KeyEpoch || item.PurgeAt is not null
                 || item.Revision is <= 0 or > ProtocolBinary.MaxInteger || item.Sequence is <= 0 or > ProtocolBinary.MaxInteger)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable");
             var rows = JsonSerializer.Deserialize<GrantRow[]>(captured.Rows, s_json)!;
             var pair = rows.SingleOrDefault(x => x.CollectionId == item.Id && x.RecipientId == captured.RecipientId);
             var input = request.Input;
@@ -94,11 +94,11 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
                 || pair is null && input.ExpectedRevision is not null
                 || pair is not null && (pair.State != (int)CollectionGrantState.Revoked || pair.PublicId != input.GrantId
                     || pair.Revision != input.ExpectedRevision || pair.Revision is <= 0 or >= ProtocolBinary.MaxInteger))
-                return new(Error: "revision_conflict");
+                return new VaultResult<CollectionGrantDetails>(Error: "revision_conflict");
             var revision = (input.ExpectedRevision ?? 0) + 1;
             if (!input.KeyEnvelope.Verify(captured.OwnerPublicId, "collection", request.CollectionId, item.KeyEpoch,
                 input.GrantId, revision, captured.RecipientIdentity!.Value, recipientPins!.RecipientKey, ownerPins!.AuthorKey))
-                return new(Error: "validation_failed");
+                return new VaultResult<CollectionGrantDetails>(Error: "validation_failed");
             var bytes = JsonSerializer.SerializeToUtf8Bytes(input.KeyEnvelope, s_json);
             var stamp = Guid.NewGuid();
             var access = input.Access == "read-only" ? CollectionGrantAccess.ReadOnly : CollectionGrantAccess.ReadWrite;
@@ -129,26 +129,26 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
                 """);
             var count = await db.Database.ExecuteSqlRawAsync(writeSql, parameters, ct);
             if (count != 1)
-                return new(Error: OwnerError(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
+                return new VaultResult<CollectionGrantDetails>(Error: OwnerError(await SnapshotAsync(db, request, ct)) ?? "revision_conflict");
             // Natural expiry after authorization cannot cancel the operation.
             // This private post-write snapshot bypasses only the time predicate.
             var post = await SnapshotAsync(db, request, ct, authorized: true);
             if (post.Stable != captured.Stable || post.CorruptAncestry || post.Reserved || post.Item is null
                 || !CollectionMembershipInput.ValidIds(post.RecordIds) || !CollectionMembershipInput.ValidIds(post.FolderIds))
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable");
             var saved = await db.CollectionGrants.AsNoTracking().SingleOrDefaultAsync(x => x.PublicId == input.GrantId, ct);
             if (saved is null || pair is not null && saved.Id != pair.Id || saved.CollectionId != item.Id || saved.RecipientAccountId != captured.RecipientId
                 || saved.State != CollectionGrantState.Active || saved.Access != access || saved.Revision != revision
                 || saved.ConcurrencyStamp != stamp || !saved.RecipientKeyEnvelope.AsSpan().SequenceEqual(bytes))
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable");
             await tx.CommitAsync(ct);
-            return new(new(request.CollectionId, input.GrantId, revision, input.Access, [.. post.RecordIds.Order()], [.. post.FolderIds.Order()]));
+            return new VaultResult<CollectionGrantDetails>(new CollectionGrantDetails(request.CollectionId, input.GrantId, revision, input.Access, [.. post.RecordIds.Order()], [.. post.FolderIds.Order()]));
         }
-        catch (PostgresException e) when (e.SqlState is "23505" or "2200H") { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (PostgresException e) when (e.SqlState is "23505" or "2200H") { return new VaultResult<CollectionGrantDetails>(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<CollectionGrantDetails>(Error: "persistence_unavailable"); }
     }
 
     private static string? AuthorityError(Snapshot s)
@@ -165,13 +165,13 @@ public sealed class CollectionGrantStore(IDbContextFactory<AppDbContext> factory
         var g = s.Native is null ? null : JsonSerializer.Deserialize<Native>(s.Native, s_json);
         return g is not null && CollectionGrantBinding.TryReadPins(Pins(g.OwnerMaterial, g.OwnerRevision, g.OwnerEpoch, g.OwnerGeneration), out var owner)
             && CollectionGrantBinding.TryReadPins(Pins(g.RecipientMaterial, g.RecipientRevision, g.RecipientEpoch, g.RecipientGeneration), out var recipient)
-            && CollectionGrantBinding.IsBound(new() { PublicId = g.GrantId, Revision = g.Revision, RecipientKeyEnvelope = Convert.FromHexString(g.Envelope) },
-                new() { PublicId = item.PublicId, KeyEpoch = item.KeyEpoch, Envelope = Convert.FromHexString(item.Envelope) }, s.OwnerPublicId, g.Identity, owner!, recipient!)
+            && CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = g.GrantId, Revision = g.Revision, RecipientKeyEnvelope = Convert.FromHexString(g.Envelope) },
+                new VaultCollection { PublicId = item.PublicId, KeyEpoch = item.KeyEpoch, Envelope = Convert.FromHexString(item.Envelope) }, s.OwnerPublicId, g.Identity, owner!, recipient!)
             ? "vault_access_denied" : "persistence_unavailable";
     }
     private static string? OwnerError(Snapshot s) => AuthorityError(s) ?? (s.RecipientId is null ? "not_found" : s.CorruptAncestry ? "persistence_unavailable" : null);
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
     private static object[] Parameters(CollectionGrantRequest r, bool authorized = false) =>
     [new NpgsqlParameter("actor", r.Actor), new NpgsqlParameter("verifier", r.AccessVerifier), new NpgsqlParameter("target", r.CollectionId),

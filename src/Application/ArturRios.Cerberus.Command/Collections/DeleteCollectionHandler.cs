@@ -23,7 +23,7 @@ public sealed class DeleteCollectionHandler(IValidator<DeleteCollectionCommand> 
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
 
-        var result = await store.TrashAsync(new(command.Actor, verifier, command.CollectionId, command.ExpectedRevision),
+        var result = await store.TrashAsync(new CollectionTrashRequest(command.Actor, verifier, command.CollectionId, command.ExpectedRevision),
             cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");

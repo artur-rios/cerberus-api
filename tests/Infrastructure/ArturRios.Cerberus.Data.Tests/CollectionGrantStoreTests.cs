@@ -3,8 +3,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
 using ArturRios.Cerberus.Data.Protection;
+using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
@@ -58,7 +61,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         if (old is not null)
         { Assert.Equal(old.Id, row.Id); Assert.NotEqual(old.ConcurrencyStamp, row.ConcurrencyStamp); }
         Assert.Empty(await db.ProfileCollections.Where(x => x.CollectionId == a.Collection.Id).ToArrayAsync());
-        Assert.Null((await new CollectionReadStore(fixture).ReadAsync(new(r.Actor, r.Verifier, a.Collection.PublicId), default)).Error);
+        Assert.Null((await new CollectionReadStore(fixture).ReadAsync(new CollectionReadRequest(r.Actor, r.Verifier, a.Collection.PublicId), default)).Error);
     }
 
     [FunctionalTheory]
@@ -75,7 +78,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var r = await ProfileSetup.Create(fixture, client);
         var a = await AssociationSetup.Items(fixture, s);
         var input = ProfileSetup.Input(s, owner, scoped, mode) with { CollectionIds = linked ? [a.Collection.PublicId] : [] };
-        Assert.Null((await new ArturRios.Cerberus.Data.Profiles.ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+        Assert.Null((await new Profiles.ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         var p = await db.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         s = s with { Verifier = await Selected(s, p.Id) };
@@ -435,10 +438,10 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         {
             var actor = writer == "protection" ? r : s;
             var key = writer == "protection" ? client : owner;
-            var input = new ProtectionChange(actor.AccountId, 1, 1, writer == "protection" ? "rewrap" : "rotate-content", key.Rewrap(), writer == "protection" ? [] : [new("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new("collection", a.Collection.PublicId, 1, ProfileSetup.Envelope(2)), new("record", a.Record.PublicId, 1, ProfileSetup.Envelope(2)), new("folder", a.Folder.PublicId, 1, ProfileSetup.Envelope(2))]);
+            var input = new ProtectionChange(actor.AccountId, 1, 1, writer == "protection" ? "rewrap" : "rotate-content", key.Rewrap(), writer == "protection" ? [] : [new ContentReplacement("account", s.AccountId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("collection", a.Collection.PublicId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("record", a.Record.PublicId, 1, ProfileSetup.Envelope(2)), new ContentReplacement("folder", a.Folder.PublicId, 1, ProfileSetup.Envelope(2))]);
             var raw = Bytes(input);
             var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(actor.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-            change = new(actor.Actor, actor.Verifier, challenge.ChallengeId, key.Sign(challenge), raw, input);
+            change = new ProtectionChangeRequest(actor.Actor, actor.Verifier, challenge.ChallengeId, key.Sign(challenge), raw, input);
         }
         var reached = Signal();
         var release = Signal();
@@ -457,8 +460,8 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
             }
             return writer switch
             {
-                "membership" => (await new CollectionMembershipStore(f).SetAsync(new(s.Actor, s.Verifier, a.Collection.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [a.Record.PublicId], [a.Folder.PublicId])), ct.Token)).Error,
-                "trash" => (await new CollectionTrashStore(f).TrashAsync(new(s.Actor, s.Verifier, a.Collection.PublicId, 1), ct.Token)).Error,
+                "membership" => (await new CollectionMembershipStore(f).SetAsync(new CollectionMembershipRequest(s.Actor, s.Verifier, a.Collection.PublicId, new CollectionMembershipInput(1, ProfileSetup.Envelope(), DateTimeOffset.UnixEpoch, [a.Record.PublicId], [a.Folder.PublicId])), ct.Token)).Error,
+                "trash" => (await new CollectionTrashStore(f).TrashAsync(new CollectionTrashRequest(s.Actor, s.Verifier, a.Collection.PublicId, 1), ct.Token)).Error,
                 _ => (await new VaultProtectionChangeStore(f).ChangeAsync(change!, ct.Token)).Error
             };
         }
@@ -512,7 +515,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
                 throw new TimeoutException("controlled post-write fault");
             if (stage == "lateGrant")
                 return;
-            await Execute(c, stage switch { "projection" => "DELETE FROM cerberus.collection_grant WHERE public_id=@grant", "collection" => "UPDATE cerberus.collection SET revision=revision+1 WHERE id=@target", "members" => "DELETE FROM cerberus.collection_record WHERE collection_id=@target", _ => "UPDATE cerberus.vault_protection SET revision=revision+1 WHERE account_id=@account" }, new("grant", input.GrantId), new("target", a.Collection.Id), new("account", r.InternalId));
+            await Execute(c, stage switch { "projection" => "DELETE FROM cerberus.collection_grant WHERE public_id=@grant", "collection" => "UPDATE cerberus.collection SET revision=revision+1 WHERE id=@target", "members" => "DELETE FROM cerberus.collection_record WHERE collection_id=@target", _ => "UPDATE cerberus.vault_protection SET revision=revision+1 WHERE account_id=@account" }, new NpgsqlParameter("grant", input.GrantId), new NpgsqlParameter("target", a.Collection.Id), new NpgsqlParameter("account", r.InternalId));
         });
         DbCommandInterceptor actual = stage == "lateGrant" ? new Before(c => c.CommandText.StartsWith("WITH RECURSIVE") && c.Parameters.Cast<DbParameter>().Any(p => p.ParameterName == "authorized" && Equals(p.Value, true)), c => Execute(c, "UPDATE cerberus.collection_grant SET revision=revision+1 WHERE public_id=@grant", new NpgsqlParameter("grant", input.GrantId))) : hook;
         var result = await Grant(s, a.Collection, input, new ProfileSetup.Factory(fixture, actual));
@@ -663,7 +666,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         if (state == "recipientState")
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.account SET state={(int)AccountState.ClosurePending} WHERE id={r.InternalId}");
         if (state == "recipientTerminal")
-        { blocker.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = r.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await blocker.SaveChangesAsync(); }
+        { blocker.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = r.AccountId, DeletedAt = DateTimeOffset.UtcNow }); await blocker.SaveChangesAsync(); }
         if (state == "recipientKey")
             await blocker.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.vault_protection SET material={Bytes(other.Material)} WHERE account_id={r.InternalId}");
         if (state == "ownerPolicy")
@@ -709,7 +712,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         var id = Guid.NewGuid();
         var input = new CollectionGrantInput(id, Guid.NewGuid(), null, "read-only", owner.WrapGrant(Guid.NewGuid(), Guid.NewGuid(), id, Guid.NewGuid(), owner.Material.RecipientKey));
         Exception exception = kind switch { "cancel" => new OperationCanceledException("private"), "db" => new NpgsqlException("private"), "update" => new DbUpdateException("private"), "json" => new JsonException("private"), "format" => new FormatException("private"), "wrapped" => new InvalidOperationException("private", new TimeoutException("private")), "unique" => new PostgresException("private", "ERROR", "ERROR", "23505"), _ => new TimeoutException("private") };
-        Assert.Equal(kind == "unique" ? "revision_conflict" : "persistence_unavailable", (await new CollectionGrantStore(new ThrowingFactory(exception)).GrantAsync(new(Guid.NewGuid(), "v", Guid.NewGuid(), input), default)).Error);
+        Assert.Equal(kind == "unique" ? "revision_conflict" : "persistence_unavailable", (await new CollectionGrantStore(new ThrowingFactory(exception)).GrantAsync(new CollectionGrantRequest(Guid.NewGuid(), "v", Guid.NewGuid(), input), default)).Error);
     }
 
     [FunctionalFact]
@@ -796,7 +799,7 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
             "collection" => "UPDATE cerberus.collection SET revision=revision+1 WHERE id=@target",
             "grant" => "INSERT INTO cerberus.collection_grant(public_id,collection_id,recipient_account_id,access,state,revision,recipient_key_envelope,concurrency_stamp) VALUES(@grant,@target,@recipient,0,0,1,@envelope,@grant)",
             _ => "INSERT INTO cerberus.terminal_erasure(resource_kind,resource_id,deleted_at) VALUES('grant',@grant,statement_timestamp())"
-        }, new("owner", s.InternalId), new("recipient", r.InternalId), new("closing", (object)(int)AccountState.ClosurePending), new("profile", p), new("target", a.Collection.Id), new("grant", input.GrantId), new("envelope", Bytes(input.KeyEnvelope))));
+        }, new NpgsqlParameter("owner", s.InternalId), new NpgsqlParameter("recipient", r.InternalId), new NpgsqlParameter("closing", (object)(int)AccountState.ClosurePending), new NpgsqlParameter("profile", p), new NpgsqlParameter("target", a.Collection.Id), new NpgsqlParameter("grant", input.GrantId), new NpgsqlParameter("envelope", Bytes(input.KeyEnvelope))));
         Assert.Equal(error, (await Grant(s, a.Collection, input, new ProfileSetup.Factory(fixture, hook))).Error);
         Assert.Equal(stable, await Stable(s, r, a.Collection));
         Assert.Equal("[]", await Grants(a.Collection));
@@ -835,12 +838,12 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         { Assert.Null(result.Data); Assert.Equal(grants, await Grants(c)); }
     }
     private async Task<string> Grants(VaultCollection c) { await using var db = fixture.CreateContext(); return await db.Database.SqlQuery<string>($"SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY id),'[]'::jsonb)::text AS \"Value\" FROM cerberus.collection_grant g WHERE collection_id={c.Id}").SingleAsync(); }
-    private async Task Terminal(string kind, Guid id) { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+    private async Task Terminal(string kind, Guid id) { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
     private async Task<string> Selected(ProfileSetup.State s, long p)
     {
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         await using var db = fixture.CreateContext();
-        db.VaultAccessSessions.Add(new() { AccountId = s.InternalId, ProfileId = p, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = s.InternalId, ProfileId = p, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
         return verifier;
     }
@@ -859,17 +862,17 @@ public class CollectionGrantStoreTests(PostgresFixture fixture) : IClassFixture<
         ProtectionFixture client, VaultCollection c, string access = "read-only", Guid? id = null, long? expected = null)
     {
         var grant = id ?? Guid.NewGuid();
-        return new(grant, r.AccountId, expected, access, owner.WrapGrant(s.AccountId, c.PublicId, grant, r.Actor, client.Material.RecipientKey, c.KeyEpoch, (expected ?? 0) + 1));
+        return new CollectionGrantInput(grant, r.AccountId, expected, access, owner.WrapGrant(s.AccountId, c.PublicId, grant, r.Actor, client.Material.RecipientKey, c.KeyEpoch, (expected ?? 0) + 1));
     }
     private Task<VaultResult<CollectionGrantDetails>> Grant(ProfileSetup.State s, VaultCollection c, CollectionGrantInput input, IDbContextFactory<AppDbContext>? factory = null, CancellationToken ct = default)
-        => new CollectionGrantStore(factory ?? fixture).GrantAsync(new(s.Actor, s.Verifier, c.PublicId, input), ct);
+        => new CollectionGrantStore(factory ?? fixture).GrantAsync(new CollectionGrantRequest(s.Actor, s.Verifier, c.PublicId, input), ct);
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private async Task Sql(string sql, params object[] values) { await using var db = fixture.CreateContext(); await db.Database.ExecuteSqlRawAsync(sql, values); }
     private async Task Members(ProfileSetup.State s, AssociationSetup.ResourceSet a)
     {
         await using var db = fixture.CreateContext();
-        db.CollectionFolders.Add(new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id });
-        db.CollectionRecords.Add(new() { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id });
+        db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = a.Collection.Id, FolderId = a.Folder.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = a.Collection.Id, RecordId = a.Record.Id });
         await db.SaveChangesAsync();
     }
     private async Task<string> Stable(ProfileSetup.State s, ProfileSetup.State r, VaultCollection c)

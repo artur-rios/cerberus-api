@@ -18,10 +18,10 @@ public sealed class RecordListStore(IDbContextFactory<AppDbContext> factory) : I
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<RecordListPage>(Error: "authentication_required");
         if (request.PageSize <= 0 || request.After < 0 || request.After > ProtocolBinary.MaxInteger
             || request.Boundary is < 0 or > ProtocolBinary.MaxInteger)
-            return new(Error: "validation_failed");
+            return new VaultResult<RecordListPage>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -141,22 +141,22 @@ public sealed class RecordListStore(IDbContextFactory<AppDbContext> factory) : I
                 """).ToListAsync(ct);
             var snapshot = snapshots.Single();
             if (!snapshot.ActorActive)
-                return new(Error: "not_found");
+                return new VaultResult<RecordListPage>(Error: "not_found");
             if (!snapshot.Allowed)
-                return new(Error: "vault_access_denied");
+                return new VaultResult<RecordListPage>(Error: "vault_access_denied");
             if (snapshot.CorruptOrdering || snapshot.CorruptAncestry)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<RecordListPage>(Error: "persistence_unavailable");
             foreach (var evidence in JsonSerializer.Deserialize<GrantEvidence[]>(snapshot.Grants, s_json)!)
                 if (!evidence.IsBound())
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<RecordListPage>(Error: "persistence_unavailable");
             var items = JsonSerializer.Deserialize<Item[]>(snapshot.Items, s_json)!
                 .Select(x => new RecordListRow(x.RecordId, x.Revision, x.ServerSequence, x.EditedAt, Convert.FromHexString(x.Envelope))).ToArray();
-            return new(new(items, snapshot.Boundary, snapshot.HasMore));
+            return new VaultResult<RecordListPage>(new RecordListPage(items, snapshot.Boundary, snapshot.HasMore));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<RecordListPage>(Error: "persistence_unavailable"); }
         catch (Exception exception) when (exception is DbException or TimeoutException or JsonException or FormatException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<RecordListPage>(Error: "persistence_unavailable"); }
     }
 
     private sealed record Item(Guid RecordId, long Revision, long ServerSequence, DateTimeOffset EditedAt, string Envelope);
@@ -179,12 +179,12 @@ public sealed class RecordListStore(IDbContextFactory<AppDbContext> factory) : I
         internal bool IsBound()
         {
             static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-                material is null || revision is null || epoch is null || generation is null ? null : new()
+                material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
                 { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
             return CollectionGrantBinding.TryReadPins(Pins(OwnerMaterial, OwnerRevision, OwnerEpoch, OwnerGeneration), out var owner)
                 && CollectionGrantBinding.TryReadPins(Pins(RecipientMaterial, RecipientRevision, RecipientEpoch, RecipientGeneration), out var recipient)
-                && CollectionGrantBinding.IsBound(new() { PublicId = GrantId, Revision = GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(GrantEnvelope) },
-                    new() { PublicId = CollectionId, KeyEpoch = CollectionEpoch, Envelope = Convert.FromHexString(CollectionEnvelope) }, OwnerId, RecipientIdentity, owner!, recipient!);
+                && CollectionGrantBinding.IsBound(new CollectionGrant { PublicId = GrantId, Revision = GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(GrantEnvelope) },
+                    new VaultCollection { PublicId = CollectionId, KeyEpoch = CollectionEpoch, Envelope = Convert.FromHexString(CollectionEnvelope) }, OwnerId, RecipientIdentity, owner!, recipient!);
         }
     }
 }

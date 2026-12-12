@@ -20,7 +20,7 @@ public sealed class MoveFolderHandler(IValidator<MoveFolderCommand> validator, I
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.MoveAsync(new(command.Actor, verifier, command.FolderId, command.ExpectedRevision, command.ParentFolderId), cancellationToken);
+        var result = await store.MoveAsync(new FolderMoveRequest(command.Actor, verifier, command.FolderId, command.ExpectedRevision, command.ParentFolderId), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

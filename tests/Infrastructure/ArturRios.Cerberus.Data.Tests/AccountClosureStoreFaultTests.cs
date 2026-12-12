@@ -42,7 +42,7 @@ public partial class AccountClosureStoreTests
         };
         db.SoftwareGrants.Add(software);
         await db.SaveChangesAsync();
-        db.SoftwareGrantRecords.Add(new() { AccountId = s.InternalId, GrantId = software.Id, RecordId = items.Record.Id, RecipientKeyEnvelope = [3, 4] });
+        db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = s.InternalId, GrantId = software.Id, RecordId = items.Record.Id, RecipientKeyEnvelope = [3, 4] });
         await db.SaveChangesAsync();
         var hook = new ClosureAfter(fault == "target" ? "DELETE FROM cerberus.software_grant_record" : "UPDATE cerberus.collection_grant", async c =>
         {

@@ -31,7 +31,7 @@ public sealed class GrantSoftwareAccessHandler(IValidator<GrantSoftwareAccessCom
         if (identity != HeimdallApplicationStatus.Active)
             return output.WithError("identity_unavailable");
 
-        var result = await store.GrantAsync(new(command.Actor, verifier, command.ToInput()), cancellationToken);
+        var result = await store.GrantAsync(new SoftwareGrantRequest(command.Actor, verifier, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

@@ -52,8 +52,8 @@ public partial class AccountDeletionStoreTests
         var store = new RetentionWorkStore(fixture);
         var claim = await store.TryClaimAsync(work.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(claim);
-        await new AccountPurgeHandler(fixture, Ledger).ExecuteAsync(claim!, default);
-        Assert.True(await store.TryCompleteAsync(claim!, DateTimeOffset.UtcNow, default));
+        await new AccountPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default);
+        Assert.True(await store.TryCompleteAsync(claim, DateTimeOffset.UtcNow, default));
         await Purged(db, w);
     }
     private sealed class CorruptIntent(World w, string kind) : SaveChangesInterceptor

@@ -1,3 +1,4 @@
+using System.Globalization;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Operations;
@@ -13,7 +14,7 @@ public sealed class RestoreReconcilerTests(PostgresFixture fixture) : IClassFixt
     public async Task GivenBackupBeforeErasure_WhenRestoringActualPostgresDump_ThenReplayLedgerBeforeOpeningTraffic()
     {
         var backup = await fixture.BackupAsync();
-        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z"));
+        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture));
         var ledger = new FileErasureLedger(_directory);
         var erasures = new TerminalErasureStore(fixture);
         await ledger.RecordAsync(entry, default);
@@ -32,7 +33,7 @@ public sealed class RestoreReconcilerTests(PostgresFixture fixture) : IClassFixt
     [FunctionalFact]
     public async Task GivenRolledBackDatabase_WhenReplayingExternalLedger_ThenKeepDeletedIdErased()
     {
-        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z"));
+        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture));
         var ledger = new FileErasureLedger(_directory);
         await ledger.RecordAsync(entry, default);
         await using (var database = fixture.CreateContext())

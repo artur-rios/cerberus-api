@@ -106,7 +106,7 @@ public class UpdateAccountHandlerTests
         var command = new UpdateAccountCommand
         {
             ExpectedRevision = 3,
-            Details = new("cerberus-content-v1", 1, Handle, "AAAAAAAAAAAAAAAA", "BAUG", "AAAAAAAAAAAAAAAAAAAAAA")
+            Details = new EncryptedEnvelope("cerberus-content-v1", 1, Handle, "AAAAAAAAAAAAAAAA", "BAUG", "AAAAAAAAAAAAAAAAAAAAAA")
         };
         command.SetAccess(s_identity, Handle);
         return command;

@@ -17,7 +17,7 @@ internal sealed class TrashErasureTarget
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset? PurgeAt { get; set; }
     public DateTimeOffset? MarkerAt { get; set; }
-    internal ErasureEntry Entry() => MarkerAt is { } at ? new(ResourceId, Kind, at) : throw new InvalidOperationException("Typed terminal intent is required.");
+    internal ErasureEntry Entry() => MarkerAt is { } at ? new ErasureEntry(ResourceId, Kind, at) : throw new InvalidOperationException("Typed terminal intent is required.");
 }
 internal static class TrashErasureInventory
 {
@@ -110,7 +110,7 @@ internal static class TrashErasureInventory
             args =
             [
                 .. args,
-                .. new object[] { new NpgsqlParameter("work", claim.WorkId), new NpgsqlParameter("work_key", claim.OperationKey), new NpgsqlParameter("token", claim.Token) },
+                new NpgsqlParameter("work", claim.WorkId), new NpgsqlParameter("work_key", claim.OperationKey), new NpgsqlParameter("token", claim.Token),
             ];
         var result = await db.Database.SqlQueryRaw<DateTimeOffset>(sql, args).ToListAsync(ct);
         if (result.Count != 1)

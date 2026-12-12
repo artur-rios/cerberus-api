@@ -1,7 +1,9 @@
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Offline;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
@@ -40,9 +42,9 @@ public partial class AccountClosureStoreTests
         if (kind == "pendingNoTime")
             a.State = AccountState.ClosurePending;
         if (kind == "terminal")
-            db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = a.PublicId, DeletedAt = DateTimeOffset.UtcNow });
+            db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = a.PublicId, DeletedAt = DateTimeOffset.UtcNow });
         if (kind == "activeWork")
-            db.RetentionWorkItems.Add(new() { OperationKey = "account-purge/" + a.PublicId, DueAt = DateTimeOffset.UtcNow.AddDays(30) });
+            db.RetentionWorkItems.Add(new RetentionWorkItem { OperationKey = "account-purge/" + a.PublicId, DueAt = DateTimeOffset.UtcNow.AddDays(30) });
         await db.SaveChangesAsync();
         var before = await AccountSnapshot(db, a.Id);
         var result = await new AccountClosureStore(fixture).RequestAsync(Request(s) with { ExpectedRevision = a.Revision > 0 ? a.Revision : 1 }, default);
@@ -115,23 +117,23 @@ public partial class AccountClosureStoreTests
         Assert.Null((await new AccountClosureStore(fixture).RequestAsync(Request(s), default)).Error);
         await using var db = fixture.CreateContext();
         Assert.Equal(2, await db.Accounts.Where(x => x.Id == recipient.InternalId).Select(x => x.RevocationGeneration).SingleAsync());
-        var read = await new ArturRios.Cerberus.Data.Records.RecordReadStore(fixture).ReadAsync(new(s.Actor, s.Verifier, a.Record.PublicId), default);
+        var read = await new Records.RecordReadStore(fixture).ReadAsync(new RecordReadRequest(s.Actor, s.Verifier, a.Record.PublicId), default);
         Assert.NotNull(read.Error);
         Assert.Null(read.Data);
         var account = await new AccountReadStore(fixture).ReadAsync(s.Actor, s.Verifier, DateTimeOffset.UtcNow, default);
         Assert.NotNull(account.Error);
         Assert.Null(account.Account);
-        var challenge = await new ArturRios.Cerberus.Data.Protection.VaultProtectionStore(fixture).ChallengeAsync(s.Actor,
+        var challenge = await new Protection.VaultProtectionStore(fixture).ChallengeAsync(s.Actor,
             ProtocolBinary.Encode(System.Security.Cryptography.SHA256.HashData("{}"u8.ToArray())), default);
         Assert.NotNull(challenge.Error);
         Assert.Null(challenge.Data);
-        var renewal = await new ArturRios.Cerberus.Data.Offline.OfflineAuthorizationStore(fixture, new ClosureSigner()).RenewAsync(new(s.Actor, s.Verifier, Guid.NewGuid(), 1), default);
+        var renewal = await new Offline.OfflineAuthorizationStore(fixture, new ClosureSigner()).RenewAsync(new OfflineAuthorizationRequest(s.Actor, s.Verifier, Guid.NewGuid(), 1), default);
         Assert.NotNull(renewal.Error);
         Assert.Null(renewal.Details);
     }
-    private sealed class ClosureSigner : ArturRios.Cerberus.Domain.Offline.IOfflineLeaseSigner
+    private sealed class ClosureSigner : IOfflineLeaseSigner
     {
-        public ArturRios.Cerberus.Domain.Offline.SignedOfflineLease? Sign(ArturRios.Cerberus.Domain.Offline.OfflineLeaseSnapshot snapshot)
+        public SignedOfflineLease Sign(OfflineLeaseSnapshot snapshot)
             => throw new InvalidOperationException("closed accounts must never reach lease signing");
     }
     private static Task<string> AccountSnapshot(AppDbContext db, long id) => db.Database.SqlQuery<string>($"SELECT to_jsonb(a)::text AS \"Value\" FROM cerberus.account a WHERE a.id={id}").SingleAsync();

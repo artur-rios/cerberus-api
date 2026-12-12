@@ -1,11 +1,12 @@
 using System.Data.Common;
 using System.Security.Cryptography;
-using System.Text.Json;
 using ArturRios.Cerberus.Data.Collections;
 using ArturRios.Cerberus.Data.Protection;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Software;
+using ArturRios.Cerberus.Domain.Collections;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Software;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -226,18 +227,18 @@ public class SoftwareGrantStoreConcurrencyTests(PostgresFixture fixture) : IClas
             var input = new ProtectionChange(s.Owner.AccountId, 1, 1, "rewrap", s.Protection.Rewrap() with { AuthorKey = ProtectionFixture.Public(s.Author) }, []);
             var raw = SoftwareGrantSetup.Bytes(input);
             var challenge = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-            protection = new(s.Owner.Actor, s.Owner.Verifier, challenge.ChallengeId, s.Protection.Sign(challenge), raw, input);
+            protection = new ProtectionChangeRequest(s.Owner.Actor, s.Owner.Verifier, challenge.ChallengeId, s.Protection.Sign(challenge), raw, input);
         }
         async Task<string?> Write(IDbContextFactory<AppDbContext> factory, CancellationToken ct)
         {
             var time = DateTimeOffset.UtcNow;
             return writer switch
             {
-                "recordUpdate" => (await new RecordUpdateStore(factory).UpdateAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, new(1, ProfileSetup.Envelope(), time)), ct)).Error,
-                "collectionUpdate" => (await new CollectionUpdateStore(factory).UpdateAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new(1, ProfileSetup.Envelope(), time)), ct)).Error,
-                "membership" => (await new CollectionMembershipStore(factory).SetAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new(1, ProfileSetup.Envelope(), time, [s.Items.Record.PublicId], [])), ct)).Error,
-                "recordTrash" => (await new RecordTrashStore(factory).TrashAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, 1), ct)).Error,
-                "collectionTrash" => (await new CollectionTrashStore(factory).TrashAsync(new(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, 1), ct)).Error,
+                "recordUpdate" => (await new RecordUpdateStore(factory).UpdateAsync(new RecordUpdateRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), time)), ct)).Error,
+                "collectionUpdate" => (await new CollectionUpdateStore(factory).UpdateAsync(new CollectionUpdateRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new CollectionUpdateInput(1, ProfileSetup.Envelope(), time)), ct)).Error,
+                "membership" => (await new CollectionMembershipStore(factory).SetAsync(new CollectionMembershipRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, new CollectionMembershipInput(1, ProfileSetup.Envelope(), time, [s.Items.Record.PublicId], [])), ct)).Error,
+                "recordTrash" => (await new RecordTrashStore(factory).TrashAsync(new RecordTrashRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Record.PublicId, 1), ct)).Error,
+                "collectionTrash" => (await new CollectionTrashStore(factory).TrashAsync(new CollectionTrashRequest(s.Owner.Actor, s.Owner.Verifier, s.Items.Collection.PublicId, 1), ct)).Error,
                 _ => (await new VaultProtectionChangeStore(factory).ChangeAsync(protection!, ct)).Error
             };
         }

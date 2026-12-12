@@ -1,10 +1,12 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Data.Software;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Software;
 using ArturRios.Cerberus.Query.Software;
@@ -188,7 +190,7 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         using var host = Host(identity);
         using var client = host.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
-        request.Headers.Authorization = new("Bearer", Token(c.Identity));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(c.Identity));
         if (method != "GET")
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
         using var response = await client.SendAsync(request);
@@ -198,7 +200,7 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
     [FunctionalFact]
     public async Task GivenOversizedDeclaredBodyWithoutBearer_WhenGetting_ThenReturnEmptyNoStore413BeforeProvider()
     {
-        using var identity = new LiveIdentity(new(Guid.NewGuid(), RegistrationApiFixture.Scope, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(1)));
+        using var identity = new LiveIdentity(new SoftwareIdentity(Guid.NewGuid(), RegistrationApiFixture.Scope, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(1)));
         using var host = Host(identity);
         using var client = host.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/software-secrets") { Content = new ByteArrayContent(new byte[65537]) };
@@ -217,29 +219,29 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
         var account = new Account { PublicId = c.Details.OwnerAccountId, HeimdallPublicId = Guid.NewGuid(), DetailsEnvelope = Bytes(c.Details.Target.Envelope) };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(protection.Material with { AuthorKey = c.Details.AuthorKey }) });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(protection.Material with { AuthorKey = c.Details.AuthorKey }) });
         VaultRecord? record = null;
         VaultCollection? collection = null;
         if (kind == "record")
-        { record = new() { AccountId = account.Id, PublicId = c.Input.Id, Envelope = Bytes(c.Details.Target.Envelope), EditedAt = DateTimeOffset.UtcNow }; db.Records.Add(record); }
+        { record = new VaultRecord { AccountId = account.Id, PublicId = c.Input.Id, Envelope = Bytes(c.Details.Target.Envelope), EditedAt = DateTimeOffset.UtcNow }; db.Records.Add(record); }
         if (kind == "collection" || member)
-        { collection = new() { AccountId = account.Id, PublicId = c.Details.Provisioning.Resource.Id, Envelope = Bytes(c.Details.Provisioning.Resource.Envelope), EditedAt = DateTimeOffset.UtcNow }; db.Collections.Add(collection); }
+        { collection = new VaultCollection { AccountId = account.Id, PublicId = c.Details.Provisioning.Resource.Id, Envelope = Bytes(c.Details.Provisioning.Resource.Envelope), EditedAt = DateTimeOffset.UtcNow }; db.Collections.Add(collection); }
         var grant = new SoftwareGrant { AccountId = account.Id, PublicId = c.Input.GrantId, HeimdallSoftwarePublicId = c.Identity.ApplicationId, RecipientKey = Bytes(c.Details.RecipientKey) };
         db.SoftwareGrants.Add(grant);
         await db.SaveChangesAsync();
         if (member || kind == "collection")
-            db.SoftwareGrantCollections.Add(new() { AccountId = account.Id, GrantId = grant.Id, CollectionId = collection!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
+            db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = account.Id, GrantId = grant.Id, CollectionId = collection!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
         else
-            db.SoftwareGrantRecords.Add(new() { AccountId = account.Id, GrantId = grant.Id, RecordId = record!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
+            db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = account.Id, GrantId = grant.Id, RecordId = record!.Id, RecipientKeyEnvelope = Bytes(c.Details.Provisioning.KeyEnvelope) });
         if (member)
-            db.CollectionRecords.Add(new() { AccountId = account.Id, CollectionId = collection!.Id, RecordId = record!.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = account.Id, CollectionId = collection!.Id, RecordId = record!.Id });
         await db.SaveChangesAsync();
         return c;
     }
     private static WebApplicationFactory<Program> Host(LiveIdentity identity, bool unavailable = false) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
     {
         services.RemoveAll<IHeimdallApplicationClient>();
-        services.AddScoped<IHeimdallApplicationClient>(sp => new HeimdallApplicationClient(new HttpClient(identity, false) { BaseAddress = new("http://fixture.test") }, sp.GetRequiredService<CerberusOptions>(), sp.GetRequiredService<HeimdallApplicationTokenValidator>()));
+        services.AddScoped<IHeimdallApplicationClient>(sp => new HeimdallApplicationClient(new HttpClient(identity, false) { BaseAddress = new Uri("http://fixture.test") }, sp.GetRequiredService<CerberusOptions>(), sp.GetRequiredService<HeimdallApplicationTokenValidator>()));
         if (unavailable)
         { services.RemoveAll<ISoftwareSecretStore>(); services.AddScoped<ISoftwareSecretStore>(_ => new SoftwareSecretStore(new UnavailableDatabase())); }
     }));
@@ -264,7 +266,7 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
     private static HttpRequestMessage Request(SoftwareSecretFixture.Case c, string token)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/software-secrets?grantId={c.Input.GrantId:D}&kind={c.Input.Kind}&id={c.Input.Id:D}" + (c.Input.CollectionId is { } collection ? $"&collectionId={collection:D}" : ""));
-        request.Headers.Authorization = new("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return request;
     }
     private static string Token(SoftwareIdentity identity, string mode = "active")

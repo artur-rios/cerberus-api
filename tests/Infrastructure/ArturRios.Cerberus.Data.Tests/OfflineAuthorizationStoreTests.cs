@@ -33,7 +33,7 @@ public class OfflineAuthorizationStoreTests(PostgresFixture fixture) : IClassFix
     public async Task GivenUnavailableDatabase_WhenRenewing_ThenReturn503WithoutSigning()
     {
         using var signer = new OfflineAuthorizationTestData.Signer();
-        var result = await new OfflineAuthorizationStore(new UnavailableFactory(), signer).RenewAsync(new(Guid.NewGuid(), new string('a', 64), Guid.NewGuid(), 3), default);
+        var result = await new OfflineAuthorizationStore(new UnavailableFactory(), signer).RenewAsync(new OfflineAuthorizationRequest(Guid.NewGuid(), new string('a', 64), Guid.NewGuid(), 3), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Details);
         Assert.Equal(0, signer.Calls);
@@ -44,7 +44,7 @@ public class OfflineAuthorizationStoreTests(PostgresFixture fixture) : IClassFix
         using var signer = new OfflineAuthorizationTestData.Signer();
         using var ct = new CancellationTokenSource();
         ct.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new OfflineAuthorizationStore(fixture, signer).RenewAsync(new(Guid.NewGuid(), new string('a', 64), Guid.NewGuid(), 3), ct.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new OfflineAuthorizationStore(fixture, signer).RenewAsync(new OfflineAuthorizationRequest(Guid.NewGuid(), new string('a', 64), Guid.NewGuid(), 3), ct.Token));
     }
     private sealed class UnavailableFactory : IDbContextFactory<AppDbContext>
     {
@@ -67,9 +67,9 @@ public class OfflineAuthorizationStoreTests(PostgresFixture fixture) : IClassFix
         var s = await OfflineAuthorizationTestData.Setup(fixture, sharing: true);
         await using var db = fixture.CreateContext();
         if (state == "write")
-            await db.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, ArturRios.Cerberus.Domain.Resources.CollectionGrantAccess.ReadWrite));
+            await db.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, Domain.Resources.CollectionGrantAccess.ReadWrite));
         if (state == "revoked")
-            await db.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, ArturRios.Cerberus.Domain.Resources.CollectionGrantState.Revoked));
+            await db.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.State, Domain.Resources.CollectionGrantState.Revoked));
         if (state == "missing")
             await db.CollectionGrants.Where(x => x.Id == s.Grant).ExecuteDeleteAsync();
         if (state == "ownerClosing")
@@ -174,7 +174,7 @@ public class OfflineAuthorizationStoreTests(PostgresFixture fixture) : IClassFix
             { ResourceId = state == "erased" ? account.PublicId : profileId, ResourceKind = state == "erased" ? "account" : "profile", DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         using var signer = new Signer(state == "signerUnavailable");
-        var result = await new OfflineAuthorizationStore(fixture, signer).RenewAsync(new(state == "missingAccount" ? Guid.NewGuid() : identity, verifier,
+        var result = await new OfflineAuthorizationStore(fixture, signer).RenewAsync(new OfflineAuthorizationRequest(state == "missingAccount" ? Guid.NewGuid() : identity, verifier,
             state == "missingProfile" ? Guid.NewGuid() : profileId, state == "staleExpected" ? 2 : 3), default);
         Assert.Equal(error, result.Error);
         if (error is null)

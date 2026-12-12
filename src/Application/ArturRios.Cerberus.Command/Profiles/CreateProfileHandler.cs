@@ -18,7 +18,7 @@ public sealed class CreateProfileHandler(IValidator<CreateProfileCommand> valida
             return output.WithError("vault_access_required");
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier) || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.CreateAsync(new(command.Actor, verifier, command.ToInput()), cancellationToken);
+        var result = await store.CreateAsync(new ProfileCreateRequest(command.Actor, verifier, command.ToInput()), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

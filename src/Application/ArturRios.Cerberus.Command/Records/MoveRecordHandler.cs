@@ -20,7 +20,7 @@ public sealed class MoveRecordHandler(IValidator<MoveRecordCommand> validator, I
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.MoveAsync(new(command.Actor, verifier, command.RecordId, command.ExpectedRevision, command.FolderId), cancellationToken);
+        var result = await store.MoveAsync(new RecordMoveRequest(command.Actor, verifier, command.RecordId, command.ExpectedRevision, command.FolderId), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

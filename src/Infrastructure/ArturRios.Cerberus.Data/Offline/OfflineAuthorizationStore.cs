@@ -16,13 +16,13 @@ public sealed class OfflineAuthorizationStore(IDbContextFactory<AppDbContext> fa
     {
         ct.ThrowIfCancellationRequested();
         if (request is null)
-            return new(Error: "validation_failed");
+            return new OfflineAuthorizationResult(Error: "validation_failed");
         if (request.IdentityId == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new OfflineAuthorizationResult(Error: "authentication_required");
         if (string.IsNullOrWhiteSpace(request.Verifier))
-            return new(Error: "vault_access_required");
+            return new OfflineAuthorizationResult(Error: "vault_access_required");
         if (!request.IsValid())
-            return new(Error: "validation_failed");
+            return new OfflineAuthorizationResult(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -30,7 +30,7 @@ public sealed class OfflineAuthorizationStore(IDbContextFactory<AppDbContext> fa
             var initial = await Read(db, request, ct);
             var error = AuthorityError(initial);
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             var original = initial!;
             var related = JsonSerializer.Deserialize<RelatedCollection[]>(original.Related, s_json) ?? throw new JsonException();
             async Task<string?> Recheck() => RecheckError(await Read(db, request, ct), original);
@@ -40,72 +40,72 @@ public sealed class OfflineAuthorizationStore(IDbContextFactory<AppDbContext> fa
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.account WHERE public_id=ANY({accounts}) ORDER BY public_id FOR SHARE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE id={original.SessionId} AND account_id={original.OwnerId} FOR SHARE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.profile WHERE id={original.ProfileInternalId} AND account_id={original.OwnerId} FOR SHARE", ct);
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             foreach (var collection in related.OrderBy(c => c.PublicId.ToString("D"), StringComparer.Ordinal))
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE id={collection.Id} FOR SHARE", ct);
                 error = await Recheck();
                 if (error is not null)
-                    return new(Error: error);
+                    return new OfflineAuthorizationResult(Error: error);
                 if (collection.GrantId is { } grantId)
                 {
                     await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection_grant WHERE id={grantId} AND collection_id={collection.Id} FOR SHARE", ct);
                     error = await Recheck();
                     if (error is not null)
-                        return new(Error: error);
+                        return new OfflineAuthorizationResult(Error: error);
                 }
             }
             if (original.ProfileRevision != request.ExpectedProfileRevision)
-                return new(Error: "revision_conflict");
+                return new OfflineAuthorizationResult(Error: "revision_conflict");
             var epoch = await KeyEpoch(db, original, ct);
             if (epoch is <= 0 or > ProtocolBinary.MaxInteger)
-                return new(Error: "persistence_unavailable");
+                return new OfflineAuthorizationResult(Error: "persistence_unavailable");
             var grants = new List<OfflineGrantRevision>();
             foreach (var c in related.Where(c => c.OwnerPublicId != original.AccountId && c.CollectionActive && c.GrantActive))
             {
                 if (c.PublicId == Guid.Empty || c.OwnerPublicId == Guid.Empty || c.Revision is <= 0 or > ProtocolBinary.MaxInteger
                     || c.KeyEpoch is <= 0 or > ProtocolBinary.MaxInteger || c.GrantPublicId is null)
-                    return new(Error: "persistence_unavailable");
+                    return new OfflineAuthorizationResult(Error: "persistence_unavailable");
                 if (c.GrantPublicId == Guid.Empty || c.GrantRevision is null or <= 0 or > ProtocolBinary.MaxInteger)
-                    return new(Error: "persistence_unavailable");
-                grants.Add(new(c.GrantPublicId!.Value, c.GrantRevision.Value));
+                    return new OfflineAuthorizationResult(Error: "persistence_unavailable");
+                grants.Add(new OfflineGrantRevision(c.GrantPublicId!.Value, c.GrantRevision.Value));
             }
             var before = await Read(db, request, ct);
             error = RecheckError(before, original);
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             var snapshot = new OfflineLeaseSnapshot(request.IdentityId, original.AccountId, request.ProfileId, epoch, original.ProfileRevision!.Value,
                 original.PolicyRevision, original.Generation, [.. grants.OrderBy(g => g.GrantId.ToString("D"), StringComparer.Ordinal)],
                 original.RenewalEnabled, original.RenewalInterval, before!.DatabaseNow);
             if (!snapshot.IsValid())
-                return new(Error: "persistence_unavailable");
+                return new OfflineAuthorizationResult(Error: "persistence_unavailable");
             ct.ThrowIfCancellationRequested();
             var lease = signer.Sign(snapshot);
             ct.ThrowIfCancellationRequested();
             if (lease?.MatchesMetadata(snapshot) != true)
-                return new(Error: "persistence_unavailable");
+                return new OfflineAuthorizationResult(Error: "persistence_unavailable");
             // A slow signer may outlive online authority. Revalidate before any
             // signed result leaves the transaction; cached leases cannot renew it.
             error = await Recheck();
             if (error is not null)
-                return new(Error: error);
+                return new OfflineAuthorizationResult(Error: error);
             if (await KeyEpoch(db, original, ct) != epoch)
-                return new(Error: "persistence_unavailable");
+                return new OfflineAuthorizationResult(Error: "persistence_unavailable");
             await tx.CommitAsync(ct);
-            return new(new(snapshot, lease));
+            return new OfflineAuthorizationResult(new OfflineAuthorizationDetails(snapshot, lease));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new OfflineAuthorizationResult(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or JsonException
             || e is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new OfflineAuthorizationResult(Error: "persistence_unavailable"); }
     }
 
     private static string? AuthorityError(Snapshot? s)

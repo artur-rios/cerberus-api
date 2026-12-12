@@ -1,10 +1,7 @@
 using System.Net;
-using System.Text.Json;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.TestSupport;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -60,7 +57,7 @@ public partial class TrashRestoreHttpTests
             {
                 "folder" => new { folderId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), parentFolderId = (Guid?)null },
                 "collection" => new { collectionId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), recordIds = Array.Empty<Guid>(), folderIds = Array.Empty<Guid>() },
-                _ => new ProfileCreateInput(id, env, new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
+                _ => new ProfileCreateInput(id, env, new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
             };
             var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : "folders");
             using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))

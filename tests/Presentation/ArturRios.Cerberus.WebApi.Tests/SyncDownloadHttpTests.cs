@@ -131,7 +131,7 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
         Assert.Equal("removed", item.GetProperty("eventType").GetString());
         Assert.Equal(JsonValueKind.Null, item.GetProperty("data").ValueKind);
         cursor = removed.RootElement.GetProperty("data").GetProperty("nextCursor").GetString()!;
-        db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = s.RecordId, DeletedAt = DateTimeOffset.UtcNow });
+        db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = s.RecordId, DeletedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         await db.Records.Where(x => x.PublicId == s.RecordId).ExecuteDeleteAsync();
         using var terminal = await Send("pageSize=10&cursor=" + Uri.EscapeDataString(cursor), s.Access);
@@ -154,7 +154,7 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
         using var client = new ProtectionFixture();
         using var scoped = new ProtectionFixture();
         var actor = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(actor, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         var access = ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32));
         Assert.True(OpaqueAccessHandle.TryHash(access, out var verifier));
         await using var db = fixture.Context();
@@ -179,7 +179,7 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
             var record = new VaultRecord { PublicId = Guid.NewGuid(), AccountId = a.Id, Envelope = JsonSerializer.SerializeToUtf8Bytes(envelope, ProtectionFixture.Json), EditedAt = DateTimeOffset.UtcNow };
             db.Records.Add(record);
             await db.SaveChangesAsync();
-            db.ProfileRecords.Add(new() { AccountId = a.Id, ProfileId = p.Id, RecordId = record.Id });
+            db.ProfileRecords.Add(new ProfileRecord { AccountId = a.Id, ProfileId = p.Id, RecordId = record.Id });
             recordId = record.PublicId;
         }
         db.VaultAccessSessions.Add(new VaultAccessSession
@@ -193,7 +193,7 @@ public class SyncDownloadHttpTests(RegistrationApiFixture fixture, SharedApiHost
             RevocationGeneration = 1
         });
         await db.SaveChangesAsync();
-        return new(actor, access, verifier, id, a.Id, recordId);
+        return new State(actor, access, verifier, id, a.Id, recordId);
     }
     private async Task<HttpResponseMessage> Send(string query, string? access, string kind = "")
     {

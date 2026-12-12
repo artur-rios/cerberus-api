@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
@@ -24,7 +25,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         { await db.VaultAccessSessions.Where(x => x.AccountId == s.InternalId).ExecuteDeleteAsync(); await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.PolicyRevision, 2).SetProperty(v => v.RevocationGeneration, 3)); }
         var before = await Snapshot(input.ProfileId);
         var hash = Hash();
-        var result = await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, hash), default);
+        var result = await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, hash), default);
         Assert.Null(result.Error);
         var d = result.Data!;
         var c = d.Challenge;
@@ -79,13 +80,13 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
             if (kind == "trash")
                 await db.Profiles.Where(x => x.PublicId == input.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
             if (kind is "erased" or "erasedAccount")
-            { db.TerminalErasures.Add(new() { ResourceId = kind == "erased" ? input.ProfileId : s.AccountId, ResourceKind = kind == "erased" ? "profile" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceId = kind == "erased" ? input.ProfileId : s.AccountId, ResourceKind = kind == "erased" ? "profile" : "account", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (kind == "closingAccount")
                 await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
             await db.VaultProtections.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Material, [1]));
         }
         var before = await Snapshot(input.ProfileId);
-        var result = await Store().ChallengeAsync(new(kind == "missingAccount" ? Guid.NewGuid() : s.Actor, kind == "missing" ? Guid.NewGuid() : input.ProfileId, 55, Hash()), default);
+        var result = await Store().ChallengeAsync(new ProfileChallengeRequest(kind == "missingAccount" ? Guid.NewGuid() : s.Actor, kind == "missing" ? Guid.NewGuid() : input.ProfileId, 55, Hash()), default);
         Assert.Equal("not_found", result.Error);
         Assert.Null(result.Data);
         Assert.Equal(before, await Snapshot(input.ProfileId));
@@ -100,7 +101,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         var input = await Add(s, owner, scoped);
         await using (var db = fixture.CreateContext())
             await db.Profiles.Where(x => x.PublicId == input.ProfileId).ExecuteUpdateAsync(x => x.SetProperty(v => v.KeyWrappers, [1]));
-        Assert.Equal("revision_conflict", (await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 2, Hash()), default)).Error);
+        Assert.Equal("revision_conflict", (await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 2, Hash()), default)).Error);
         await NoChallenge(s);
     }
     [FunctionalTheory]
@@ -170,7 +171,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
             await db.SaveChangesAsync();
         }
         var before = await Snapshot(input.ProfileId);
-        var result = await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default);
+        var result = await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Data);
         Assert.Equal(before, await Snapshot(input.ProfileId));
@@ -187,8 +188,8 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         var input = await Add(s, owner, scoped);
         var other = ProfileSetup.Input(s, owner, scoped);
         await using (var db = fixture.CreateContext())
-        { db.Profiles.Add(new() { PublicId = other.ProfileId, AccountId = s.InternalId, Envelope = JsonSerializer.SerializeToUtf8Bytes(other.Envelope, ProtectionFixture.Json), KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(other.KeyWrappers, ProtectionFixture.Json), EditedAt = other.EditedAt, DeletedAt = trashed ? DateTimeOffset.UtcNow : null }); await db.SaveChangesAsync(); }
-        Assert.Equal("persistence_unavailable", (await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
+        { db.Profiles.Add(new Profile { PublicId = other.ProfileId, AccountId = s.InternalId, Envelope = JsonSerializer.SerializeToUtf8Bytes(other.Envelope, ProtectionFixture.Json), KeyWrappers = JsonSerializer.SerializeToUtf8Bytes(other.KeyWrappers, ProtectionFixture.Json), EditedAt = other.EditedAt, DeletedAt = trashed ? DateTimeOffset.UtcNow : null }); await db.SaveChangesAsync(); }
+        Assert.Equal("persistence_unavailable", (await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
         await NoChallenge(s);
     }
     [FunctionalTheory]
@@ -204,7 +205,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         var other = await Add(s, owner, otherScoped);
         await using (var db = fixture.CreateContext())
         { var row = await db.Profiles.SingleAsync(x => x.PublicId == other.ProfileId); row.KeyWrappers = [1]; if (trashed) row.DeletedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); }
-        Assert.Equal("persistence_unavailable", (await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
+        Assert.Equal("persistence_unavailable", (await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
         await NoChallenge(s);
     }
     [FunctionalFact]
@@ -214,8 +215,8 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         using var scoped = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, owner);
         var input = await Add(s, owner, scoped);
-        Assert.Null((await new ProfileAssociationStore(fixture).SetAsync(new(s.Actor, s.Verifier, input.ProfileId, new(1, [], [], [])), default)).Error);
-        var result = await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 2, Hash()), default);
+        Assert.Null((await new ProfileAssociationStore(fixture).SetAsync(new ProfileAssociationRequest(s.Actor, s.Verifier, input.ProfileId, new ProfileAssociationInput(1, [], [], [])), default)).Error);
+        var result = await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 2, Hash()), default);
         Assert.Null(result.Error);
         Assert.Equal(2, result.Data!.Challenge.ProtectionRevision);
         Assert.Equal(1, result.Data.Profile.KeyWrappers.MasterKeyWrapper.GrantRevision);
@@ -234,7 +235,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         var other = Seed(foreign.InternalId, false, true);
         await using (var db = fixture.CreateContext())
         { db.VaultUnlockChallenges.AddRange(expired, consumed, live, other); await db.SaveChangesAsync(); }
-        Assert.Null((await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
+        Assert.Null((await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
         await using var actual = fixture.CreateContext();
         Assert.False(await actual.VaultUnlockChallenges.AnyAsync(x => x.PublicId == expired.PublicId || x.PublicId == consumed.PublicId));
         Assert.True(await actual.VaultUnlockChallenges.AnyAsync(x => x.PublicId == live.PublicId));
@@ -251,11 +252,11 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         var expired = Seed(s.InternalId, false, true);
         await using (var db = fixture.CreateContext())
         { db.VaultUnlockChallenges.Add(expired); await db.SaveChangesAsync(); }
-        var result = await new ProfileAccessStore(new ProfileSetup.Factory(fixture, new FailAfterInsert())).ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default);
+        var result = await new ProfileAccessStore(new ProfileSetup.Factory(fixture, new FailAfterInsert())).ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default);
         Assert.Equal("persistence_unavailable", result.Error);
         await using (var check = fixture.CreateContext())
             Assert.Equal(expired.PublicId, (await check.VaultUnlockChallenges.SingleAsync(x => x.AccountId == s.InternalId)).PublicId);
-        Assert.Null((await Store().ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
+        Assert.Null((await Store().ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default)).Error);
     }
     [FunctionalFact]
     public async Task GivenInvalidContextOrOutageAndCancellation_WhenIssuing_ThenRejectBeforeDependencyAndPropagateCallerCancellation()
@@ -286,7 +287,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
         else
             await held.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.profile WHERE public_id={input.ProfileId} FOR UPDATE");
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = new ProfileAccessStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).ChallengeAsync(new(s.Actor, input.ProfileId, 1, Hash()), default);
+        var pending = new ProfileAccessStore(new ProfileSetup.Factory(fixture, new Signal(reached, kind))).ChallengeAsync(new ProfileChallengeRequest(s.Actor, input.ProfileId, 1, Hash()), default);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(pending.IsCompleted);
         await RealTime.Past(RealTime.Now.ToUnixTimeSeconds() + 1);
@@ -299,7 +300,7 @@ public class ProfileAccessChallengeTests(PostgresFixture fixture) : IClassFixtur
     }
     private ProfileAccessStore Store() => new(fixture);
     private static string Hash() => ProtectionFixture.Encode(System.Security.Cryptography.SHA256.HashData("{\"expectedRevision\":1}"u8));
-    private async Task<ProfileCreateInput> Add(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master") { var input = ProfileSetup.Input(s, owner, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error); return input; }
+    private async Task<ProfileCreateInput> Add(ProfileSetup.State s, ProtectionFixture owner, ProtectionFixture scoped, string mode = "Master") { var input = ProfileSetup.Input(s, owner, scoped, mode); Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error); return input; }
     private async Task<string> Snapshot(Guid profile) { await using var db = fixture.CreateContext(); return JsonSerializer.Serialize(await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == profile)); }
     private async Task NoChallenge(ProfileSetup.State s) { await using var db = fixture.CreateContext(); Assert.False(await db.VaultUnlockChallenges.AnyAsync(x => x.AccountId == s.InternalId)); }
     private static VaultUnlockChallenge Seed(long account, bool consumed, bool expired) => new() { AccountId = account, PublicId = Guid.NewGuid(), Challenge = [1], PolicyRevision = 1, RevocationGeneration = 1, Consumed = consumed, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 5) };

@@ -32,8 +32,8 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
         var nativeRecipient = await ProfileSetup.Create(fixture, nativeRecipientKey);
         var native = await AssociationSetup.Grant(fixture, s.Owner, s.Protection, nativeRecipient, nativeRecipientKey, s.Items.Collection);
         await using var db = fixture.CreateContext();
-        db.CollectionRecords.Add(new() { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
-        db.ProfileRecords.Add(new() { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
+        db.ProfileRecords.Add(new ProfileRecord { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
         await db.SaveChangesAsync();
         var old = await db.SoftwareGrants.AsNoTracking().SingleAsync(x => x.PublicId == s.Grant);
         var vault = await SoftwareGrantSetup.Vault(fixture, s.Owner.InternalId);
@@ -132,7 +132,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                     await Sql("INSERT INTO cerberus.terminal_erasure(resource_kind,resource_id,deleted_at) SELECT 'profile',public_id,statement_timestamp() FROM cerberus.profile WHERE id={0}", profile);
                 break;
             case "stale":
-                request = request with { Input = new(2) };
+                request = request with { Input = new SoftwareGrantRevocationInput(2) };
                 break;
             default:
                 await Sql("UPDATE cerberus.software_grant SET revision={1} WHERE public_id={0}", s.Grant, mode == "zero" ? 0L : mode == "unsafe" ? ProtocolBinary.MaxInteger + 1 : ProtocolBinary.MaxInteger);
@@ -283,7 +283,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
             "session" => "UPDATE cerberus.vault_access_session SET revoked=true WHERE account_id=@owner",
             "record" => "UPDATE cerberus.record SET envelope='bad'::bytea WHERE account_id=@owner",
             _ => "UPDATE cerberus.vault_protection SET material='bad'::bytea WHERE account_id=@owner"
-        }, new("grant", s.Grant), new("owner", s.Owner.InternalId)));
+        }, new NpgsqlParameter("grant", s.Grant), new NpgsqlParameter("owner", s.Owner.InternalId)));
         await Outcome(s, Request(s), "persistence_unavailable", new ProfileSetup.Factory(fixture, hook));
         Assert.Null((await Store().RevokeAsync(Request(s), default)).Error);
     }
@@ -306,7 +306,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
             if (kind == "duplicate")
             {
                 await Execute(c, "DROP INDEX cerberus.ix_software_grant_public_id");
-                await Execute(c, "UPDATE cerberus.software_grant SET public_id=@grant WHERE public_id=@other", new("grant", s.Grant), new("other", other.Grant));
+                await Execute(c, "UPDATE cerberus.software_grant SET public_id=@grant WHERE public_id=@other", new NpgsqlParameter("grant", s.Grant), new NpgsqlParameter("other", other.Grant));
             }
             else
                 await Execute(c, kind switch
@@ -317,9 +317,9 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
                     "collectionTarget" => "UPDATE cerberus.software_grant_collection SET collection_id=@target WHERE account_id=@owner",
                     "wrongGrant" => "UPDATE cerberus.software_grant_record SET grant_id=(SELECT id FROM cerberus.software_grant WHERE public_id=@otherGrant) WHERE account_id=@owner",
                     _ => "UPDATE cerberus.software_grant SET account_id=@other WHERE public_id=@grant"
-                }, new("owner", s.Owner.InternalId), new("other", other.Owner.InternalId), new("grant", s.Grant),
-                new("otherGrant", other.Grant),
-                new("target", kind == "recordTarget" ? other.Items.Record.Id : other.Items.Collection.Id));
+                }, new NpgsqlParameter("owner", s.Owner.InternalId), new NpgsqlParameter("other", other.Owner.InternalId), new NpgsqlParameter("grant", s.Grant),
+                new NpgsqlParameter("otherGrant", other.Grant),
+                new NpgsqlParameter("target", kind == "recordTarget" ? other.Items.Record.Id : other.Items.Collection.Id));
         });
         // Changing the grant's owner makes it foreign before the first snapshot; children cannot grant authority.
         await Outcome(s, Request(s), kind == "grantOwner" ? "not_found" : "persistence_unavailable", new ProfileSetup.Factory(fixture, hook));
@@ -336,7 +336,7 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
     public async Task GivenInvalidRequest_WhenRevoking_ThenRejectBeforeOpeningDatabase(string mode, string error)
     {
         var request = new SoftwareGrantRevocationRequest(mode == "actor" ? Guid.Empty : Guid.NewGuid(), mode == "access" ? " " : "verifier",
-            mode == "grant" ? Guid.Empty : Guid.NewGuid(), mode == "input" ? null! : new(mode == "revision" ? ProtocolBinary.MaxInteger : 1));
+            mode == "grant" ? Guid.Empty : Guid.NewGuid(), mode == "input" ? null! : new SoftwareGrantRevocationInput(mode == "revision" ? ProtocolBinary.MaxInteger : 1));
         Assert.Equal(error, (await Store(new ThrowingFactory(new Exception("must not open"))).RevokeAsync(mode == "null" ? null! : request, default)).Error);
     }
 
@@ -454,5 +454,5 @@ public class SoftwareGrantRevocationStoreTests(PostgresFixture fixture) : IClass
     private sealed class ThrowingFactory(Exception failure) : IDbContextFactory<AppDbContext>
     { public AppDbContext CreateDbContext() => throw failure; }
     private SoftwareGrantRevocationStore Store(IDbContextFactory<AppDbContext>? factory = null) => new(factory ?? fixture);
-    private static SoftwareGrantRevocationRequest Request(SoftwareGrantSetup s) => new(s.Owner.Actor, s.Owner.Verifier, s.Grant, new(1));
+    private static SoftwareGrantRevocationRequest Request(SoftwareGrantSetup s) => new(s.Owner.Actor, s.Owner.Verifier, s.Grant, new SoftwareGrantRevocationInput(1));
 }

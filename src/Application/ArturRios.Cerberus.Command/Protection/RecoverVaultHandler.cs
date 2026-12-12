@@ -25,7 +25,7 @@ public sealed class RecoverVaultHandler(IValidator<RecoverVaultCommand> validato
         }
         if (!(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.RecoverAsync(new(command.Actor, command.IdentityIssuedAt, command.ChallengeId, command.Proof, command.RawBody, command.ToReplacement(), verifier), cancellationToken);
+        var result = await store.RecoverAsync(new RecoveryRequest(command.Actor, command.IdentityIssuedAt, command.ChallengeId, command.Proof, command.RawBody, command.ToReplacement(), verifier), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

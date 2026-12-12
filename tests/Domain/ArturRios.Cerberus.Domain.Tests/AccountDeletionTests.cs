@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.Domain.Protection;
 
 namespace ArturRios.Cerberus.Domain.Tests;
 
@@ -32,7 +32,7 @@ public class AccountDeletionTests
     [InlineData("epoch", false)]
     public void GivenErasureResult_WhenValidating_ThenRequireTypedIdentityMinimalStateAndUtcTime(string kind, bool valid)
     {
-        var time = DateTimeOffset.Parse("2026-10-15T04:00:00Z");
+        var time = DateTimeOffset.Parse("2026-10-15T04:00:00Z", CultureInfo.InvariantCulture);
         var value = new AccountDeletionDetails(Guid.NewGuid(), time, kind is "pending" ? "pending" : "completed");
         value = kind switch
         {

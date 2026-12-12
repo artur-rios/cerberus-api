@@ -4,7 +4,6 @@ using ArturRios.Cerberus.Data.Software;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Software;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -102,7 +101,7 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
         var result = await reactivate;
         Assert.Null(result.Error);
         Assert.Equal(new SoftwareGrantDetails(s.Grant, 3), result.Data);
-        var loser = await stale!;
+        var loser = await stale;
         Assert.Equal(capturedActive ? "revision_conflict" : "not_found", loser.Error);
         Assert.Null(loser.Data);
         await using var db = fixture.CreateContext();
@@ -430,7 +429,7 @@ public class SoftwareGrantRevocationStoreConcurrencyTests(PostgresFixture fixtur
         Assert.Empty(await db.SoftwareGrantCollections.Where(x => x.GrantId == saved.Id).ToArrayAsync());
     }
     private SoftwareGrantRevocationStore Store(DbCommandInterceptor? hook = null) => new(hook is null ? fixture : new ProfileSetup.Factory(fixture, hook));
-    private static SoftwareGrantRevocationRequest Request(SoftwareGrantSetup s) => new(s.Owner.Actor, s.Owner.Verifier, s.Grant, new(1));
+    private static SoftwareGrantRevocationRequest Request(SoftwareGrantSetup s) => new(s.Owner.Actor, s.Owner.Verifier, s.Grant, new SoftwareGrantRevocationInput(1));
     private async Task Sql(string statement, params object[] parameters)
     { await using var db = fixture.CreateContext(); await db.Database.ExecuteSqlRawAsync(statement, parameters); }
     private static bool Cas(DbCommand c) => c.CommandText.Contains("UPDATE cerberus.software_grant AS g");

@@ -1,3 +1,4 @@
+using System.Globalization;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Domain.Operations;
 
@@ -35,7 +36,7 @@ public class ErasureLedgerTests : IDisposable
     [FunctionalFact]
     public async Task GivenRecordedDeletion_WhenReopeningLedger_ThenRetainIdentifier()
     {
-        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z"));
+        var entry = new ErasureEntry(Guid.NewGuid(), "record", DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture));
         await new FileErasureLedger(_directory).RecordAsync(entry, default);
         var entries = new List<ErasureEntry>();
         await foreach (var recovered in new FileErasureLedger(_directory).ReadAsync(default))
@@ -48,7 +49,7 @@ public class ErasureLedgerTests : IDisposable
     [FunctionalFact]
     public async Task GivenConcurrentDuplicateDeletion_WhenRecording_ThenKeepOneOriginalEntry()
     {
-        var entry = new ErasureEntry(Guid.NewGuid(), "account", DateTimeOffset.Parse("2026-10-07T00:00:00Z"));
+        var entry = new ErasureEntry(Guid.NewGuid(), "account", DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture));
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => new FileErasureLedger(_directory).RecordAsync(entry, default)));
         var entries = new List<ErasureEntry>();
         await foreach (var recovered in new FileErasureLedger(_directory).ReadAsync(default))

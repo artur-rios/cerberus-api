@@ -66,8 +66,8 @@ public partial class AccountClosureStoreTests(PostgresFixture fixture) : IClassF
         };
         db.SoftwareGrants.Add(software);
         await db.SaveChangesAsync();
-        db.SoftwareGrantRecords.Add(new() { AccountId = s.InternalId, GrantId = software.Id, RecordId = owned.Record.Id, RecipientKeyEnvelope = [4, 5] });
-        db.SoftwareGrantCollections.Add(new() { AccountId = s.InternalId, GrantId = software.Id, CollectionId = owned.Collection.Id, RecipientKeyEnvelope = [6, 7] });
+        db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = s.InternalId, GrantId = software.Id, RecordId = owned.Record.Id, RecipientKeyEnvelope = [4, 5] });
+        db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = s.InternalId, GrantId = software.Id, CollectionId = owned.Collection.Id, RecipientKeyEnvelope = [6, 7] });
         await db.SaveChangesAsync();
         var result = await new AccountClosureStore(fixture).RequestAsync(Request(s), default);
         Assert.Null(result.Error);

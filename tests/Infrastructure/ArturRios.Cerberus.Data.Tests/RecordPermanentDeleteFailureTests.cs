@@ -1,9 +1,10 @@
 using System.Data.Common;
 using System.Text.Json;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
-using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
+using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -104,7 +105,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var w = await PermanentDeleteSetup.Create(fixture, "direct", false);
         await using var db = fixture.CreateContext();
         await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.FolderId, w.Items.Folder.Id));
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         await db.SaveChangesAsync();
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
         Assert.Equal("persistence_unavailable", (await Store(factory: new ProfileSetup.Factory(fixture, new FailMutation(table))).DeleteAsync(w.Request(), default)).Error);
@@ -122,7 +123,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
     {
         using var w = await PermanentDeleteSetup.Create(fixture, "folder", false);
         await using var setup = fixture.CreateContext();
-        var root = new ArturRios.Cerberus.Domain.Resources.VaultFolder { AccountId = w.State.InternalId, PublicId = Guid.NewGuid(), Envelope = w.Items.Folder.Envelope, EditedAt = w.Items.Folder.EditedAt };
+        var root = new VaultFolder { AccountId = w.State.InternalId, PublicId = Guid.NewGuid(), Envelope = w.Items.Folder.Envelope, EditedAt = w.Items.Folder.EditedAt };
         setup.Folders.Add(root);
         await setup.SaveChangesAsync();
         await setup.Folders.Where(x => x.Id == w.Items.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ParentFolderId, root.Id));
@@ -130,7 +131,7 @@ public sealed partial class RecordPermanentDeleteStoreTests
         {
             await using var db = fixture.CreateContext();
             if (change.EndsWith("Terminal"))
-            { db.TerminalErasures.Add(new() { ResourceKind = change == "ownerTerminal" ? "account" : "record", ResourceId = change == "ownerTerminal" ? w.State.AccountId : w.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = change == "ownerTerminal" ? "account" : "record", ResourceId = change == "ownerTerminal" ? w.State.AccountId : w.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
             if (change == "ancestorHidden")
                 await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, DateTimeOffset.UtcNow));
             if (change == "ancestorCycle")
@@ -166,9 +167,9 @@ public sealed partial class RecordPermanentDeleteStoreTests
         using var w = await PermanentDeleteSetup.Create(fixture, "wide", false);
         var other = writer switch
         {
-            "edit" => new RecordUpdateStore(fixture).UpdateAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, new(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default).ContinueWith(t => t.Result.Error),
-            "move" => new RecordMoveStore(fixture).MoveAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1, w.Items.Folder.PublicId), default).ContinueWith(t => t.Result.Error),
-            "trash" => new RecordTrashStore(fixture).TrashAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1), default).ContinueWith(t => t.Result.Error),
+            "edit" => new RecordUpdateStore(fixture).UpdateAsync(new RecordUpdateRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, new RecordUpdateInput(1, ProfileSetup.Envelope(), DateTimeOffset.UtcNow)), default).ContinueWith(t => t.Result.Error),
+            "move" => new RecordMoveStore(fixture).MoveAsync(new RecordMoveRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1, w.Items.Folder.PublicId), default).ContinueWith(t => t.Result.Error),
+            "trash" => new RecordTrashStore(fixture).TrashAsync(new RecordTrashRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, 1), default).ContinueWith(t => t.Result.Error),
             _ => Store().DeleteAsync(w.Request(), default).ContinueWith(t => t.Result.Error)
         };
         var deletion = Store().DeleteAsync(w.Request(), default);

@@ -18,10 +18,10 @@ public sealed class ProfileCreateStore(IDbContextFactory<AppDbContext> factory) 
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<ProfileCreateDetails>(Error: "authentication_required");
         var input = request.Input;
         if (input?.IsValid() != true)
-            return new(Error: "validation_failed");
+            return new VaultResult<ProfileCreateDetails>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
@@ -30,7 +30,7 @@ public sealed class ProfileCreateStore(IDbContextFactory<AppDbContext> factory) 
             var account = await db.Accounts.AsNoTracking().Where(x => x.HeimdallPublicId == request.Actor)
                 .Select(x => new { x.Id, x.PublicId, x.State, x.PolicyRevision, x.RevocationGeneration, x.RenewalEnabled }).SingleOrDefaultAsync(cancellationToken);
             if (account is null || account.State != AccountState.Active || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "account" && x.ResourceId == account.PublicId), cancellationToken))
-                return new(Error: "not_found");
+                return new VaultResult<ProfileCreateDetails>(Error: "not_found");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", cancellationToken);
             async Task<bool> Permitted()
             {
@@ -40,26 +40,26 @@ public sealed class ProfileCreateStore(IDbContextFactory<AppDbContext> factory) 
                     && x.IssuedAt <= now && (account.RenewalEnabled ? x.ExpiresAt > now : x.ExpiresAt == null), cancellationToken);
             }
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<ProfileCreateDetails>(Error: "vault_access_denied");
             var p = await db.VaultProtections.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id, cancellationToken);
             if (p is null)
-                return new(Error: "not_found");
+                return new VaultResult<ProfileCreateDetails>(Error: "not_found");
             var material = JsonSerializer.Deserialize<ProtectionMaterial>(p.Material, s_json);
             if (material?.IsValid() != true || p.KeyEpoch != material.PasswordWrapper.KeyEpoch || p.RecoveryGeneration != material.RecoveryWrapper.Generation
                 || p.Revision is <= 0 or > ProtocolBinary.MaxInteger)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<ProfileCreateDetails>(Error: "persistence_unavailable");
             if (!input.KeyWrappers.IsBound(account.PublicId, input.ProfileId, 1, 1, request.Actor, material))
-                return new(Error: "validation_failed");
+                return new VaultResult<ProfileCreateDetails>(Error: "validation_failed");
             var resolved = await ProfileAssociationResolver.ResolveAsync(db, account.Id, request.Actor, input.RecordIds, input.FolderIds, input.CollectionIds, cancellationToken);
             if (!await Permitted())
-                return new(Error: "vault_access_denied");
+                return new VaultResult<ProfileCreateDetails>(Error: "vault_access_denied");
             if (resolved.Error is not null)
-                return new(Error: resolved.Error);
+                return new VaultResult<ProfileCreateDetails>(Error: resolved.Error);
             if (await db.Profiles.AnyAsync(x => x.PublicId == input.ProfileId, cancellationToken)
                 || await db.TerminalErasures.AnyAsync(x => (x.ResourceKind == "profile" && x.ResourceId == input.ProfileId), cancellationToken))
-                return new(Error: "revision_conflict");
+                return new VaultResult<ProfileCreateDetails>(Error: "revision_conflict");
             if (!await ProfileVerifierIsolation.IsUniqueAsync(db, account.Id, input.KeyWrappers.UnlockVerifier, null, cancellationToken))
-                return new(Error: "validation_failed");
+                return new VaultResult<ProfileCreateDetails>(Error: "validation_failed");
             var envelope = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
             var wrappers = JsonSerializer.SerializeToUtf8Bytes(input.KeyWrappers, s_json);
             // Normalize before binding: provider truncation is relative to its 2000 epoch.
@@ -90,7 +90,7 @@ public sealed class ProfileCreateStore(IDbContextFactory<AppDbContext> factory) 
                             AND NOT EXISTS(SELECT 1 FROM cerberus.terminal_erasure e WHERE (e.resource_kind='grant' AND e.resource_id=g.public_id)))))=cardinality({input.CollectionIds})
                 """, cancellationToken);
             if (inserted != 1)
-                return new(Error: await Permitted() ? "not_found" : "vault_access_denied");
+                return new VaultResult<ProfileCreateDetails>(Error: await Permitted() ? "not_found" : "vault_access_denied");
             var profile = await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == input.ProfileId, cancellationToken);
             db.ProfileRecords.AddRange(resolved.Records.Select(id => new ProfileRecord { AccountId = account.Id, ProfileId = profile.Id, RecordId = id }));
             db.ProfileFolders.AddRange(resolved.Folders.Select(id => new ProfileFolder { AccountId = account.Id, ProfileId = profile.Id, FolderId = id }));
@@ -99,12 +99,12 @@ public sealed class ProfileCreateStore(IDbContextFactory<AppDbContext> factory) 
             var result = await db.Profiles.AsNoTracking().Where(x => x.PublicId == input.ProfileId)
                 .Select(x => new ProfileCreateDetails(x.PublicId, x.Revision, x.ServerSequence, x.EditedAt)).SingleAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return new(result);
+            return new VaultResult<ProfileCreateDetails>(result);
         }
-        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new(Error: "revision_conflict"); }
+        catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UniqueViolation or "2200H") { return new VaultResult<ProfileCreateDetails>(Error: "revision_conflict"); }
         catch (Exception exception) when (exception is DbException or DbUpdateException or TimeoutException or JsonException
             || exception is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<ProfileCreateDetails>(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return new VaultResult<ProfileCreateDetails>(Error: "persistence_unavailable"); }
     }
 }

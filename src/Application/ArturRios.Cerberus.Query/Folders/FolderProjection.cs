@@ -23,7 +23,7 @@ internal static class FolderProjection
         catch (JsonException) { return false; }
         if (envelope?.IsValid() != true)
             return false;
-        item = new(row.FolderId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
+        item = new FolderListItem(row.FolderId, row.Revision, row.ServerSequence, row.EditedAt, envelope);
         return true;
     }
 }

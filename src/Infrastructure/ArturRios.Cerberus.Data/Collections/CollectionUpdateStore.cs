@@ -27,11 +27,11 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<CollectionCreateDetails>(Error: "authentication_required");
         if (string.IsNullOrWhiteSpace(request.AccessVerifier))
-            return new(Error: "vault_access_required");
+            return new VaultResult<CollectionCreateDetails>(Error: "vault_access_required");
         if (request.CollectionId == Guid.Empty || request.Input?.IsValid() != true)
-            return new(Error: "validation_failed");
+            return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -42,7 +42,7 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
             if (account is null || account.State != AccountState.Active
                 || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == account.PublicId, ct))
-                return new(Error: "not_found");
+                return new VaultResult<CollectionCreateDetails>(Error: "not_found");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={account.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
             var session = await db.VaultAccessSessions.AsNoTracking().SingleOrDefaultAsync(x => x.AccountId == account.Id && x.HandleVerifier == request.AccessVerifier, ct);
             if (session?.ProfileId is not null)
@@ -51,9 +51,9 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             var initial = await SnapshotAsync(db, request, ct);
             var error = StateError(initial);
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionCreateDetails>(Error: error);
             if (initial.ForeignTarget)
-                return new(Error: ValidNative(initial) ? "vault_access_denied" : "persistence_unavailable");
+                return new VaultResult<CollectionCreateDetails>(Error: ValidNative(initial) ? "vault_access_denied" : "persistence_unavailable");
 
             var target = JsonSerializer.Deserialize<Item>(initial.Item!, s_json)!;
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.collection WHERE public_id={request.CollectionId} AND account_id={account.Id} FOR NO KEY UPDATE", ct);
@@ -61,45 +61,45 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             var current = await SnapshotAsync(db, request, ct);
             error = StateError(current);
             if (error is not null)
-                return new(Error: error);
+                return new VaultResult<CollectionCreateDetails>(Error: error);
             if (current.ForeignTarget)
-                return new(Error: ValidNative(current) ? "vault_access_denied" : "persistence_unavailable");
+                return new VaultResult<CollectionCreateDetails>(Error: ValidNative(current) ? "vault_access_denied" : "persistence_unavailable");
             var lockedTarget = target.Id;
             target = JsonSerializer.Deserialize<Item>(current.Item!, s_json)!;
             if (target.Id != lockedTarget || target.AccountId != account.Id || current.Selection != session?.ProfileId)
-                return new(Error: "revision_conflict");
+                return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
 
             if (!Safe(target.Revision) || !Safe(target.Sequence) || !Safe(target.KeyEpoch)
                 || !DateTimeOffset.TryParse(target.EditedAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var storedTime)
                 || storedTime.Offset != TimeSpan.Zero || storedTime.Ticks < 10 || storedTime.Ticks % 10 != 0)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
             var original = Convert.FromHexString(target.Envelope);
             var old = JsonSerializer.Deserialize<EncryptedEnvelope>(original, s_json);
             if (old?.IsValid() != true || old.KeyEpoch != target.KeyEpoch)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
             if (request.OfflineInspectOnly)
             {
                 if (!request.OfflineLatestEdit)
-                    return new(Error: "validation_failed");
+                    return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
                 await tx.CommitAsync(ct);
-                return new(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime));
+                return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime));
             }
             var input = request.Input;
             if (!request.OfflineLatestEdit && (target.Revision != input.ExpectedRevision || target.Revision == ProtocolBinary.MaxInteger))
-                return new(Error: "revision_conflict");
+                return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
             if (input.Envelope.KeyEpoch != target.KeyEpoch
                 || input.Envelope != old && (input.Envelope.KeySalt == old.KeySalt || input.Envelope.Nonce == old.Nonce))
-                return new(Error: "validation_failed");
+                return new VaultResult<CollectionCreateDetails>(Error: "validation_failed");
 
             if (request.OfflineLatestEdit)
             {
                 if (!OfflineEditOrder.ShouldApply(input.EditedAt, storedTime))
                 {
                     await tx.CommitAsync(ct);
-                    return new(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime), "superseded");
+                    return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(target.CollectionId, target.Revision, target.Sequence, storedTime), "superseded");
                 }
                 if (target.Revision == ProtocolBinary.MaxInteger)
-                    return new(Error: "revision_conflict");
+                    return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict");
                 input = input with { ExpectedRevision = target.Revision };
             }
             var replacement = JsonSerializer.SerializeToUtf8Bytes(input.Envelope, s_json);
@@ -129,7 +129,7 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             if (changed != 1)
             {
                 var after = await SnapshotAsync(db, request, ct);
-                return new(Error: StateError(after) ?? (after.ForeignTarget
+                return new VaultResult<CollectionCreateDetails>(Error: StateError(after) ?? (after.ForeignTarget
                     ? ValidNative(after) ? "vault_access_denied" : "persistence_unavailable"
                     : "revision_conflict"));
             }
@@ -139,15 +139,15 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
                 || result.Revision != target.Revision + 1 || !Safe(result.ServerSequence) || result.ServerSequence <= target.Sequence
                 || result.EditedAt != edited || result.KeyEpoch != target.KeyEpoch || result.ConcurrencyStamp != stamp
                 || !result.Envelope.AsSpan().SequenceEqual(replacement) || result.DeletedAt is not null || result.PurgeAt != target.PurgeAt)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable");
             await tx.CommitAsync(ct);
-            return new(new(result.PublicId, result.Revision, result.ServerSequence, result.EditedAt));
+            return new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(result.PublicId, result.Revision, result.ServerSequence, result.EditedAt));
         }
-        catch (PostgresException exception) when (exception.SqlState == "2200H") { return new(Error: "revision_conflict"); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (PostgresException exception) when (exception.SqlState == "2200H") { return new VaultResult<CollectionCreateDetails>(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable"); }
         catch (Exception exception) when (exception is DbException or DbUpdateException or TimeoutException or JsonException or FormatException
             || exception is InvalidOperationException { InnerException: DbException or DbUpdateException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<CollectionCreateDetails>(Error: "persistence_unavailable"); }
     }
 
     private static bool Safe(long value) => value is > 0 and <= ProtocolBinary.MaxInteger;
@@ -162,13 +162,13 @@ public sealed class CollectionUpdateStore(IDbContextFactory<AppDbContext> factor
             && CollectionGrantBinding.TryReadPins(Pins(grant.OwnerMaterial, grant.OwnerRevision, grant.OwnerEpoch, grant.OwnerGeneration), out var owner)
             && CollectionGrantBinding.TryReadPins(Pins(grant.RecipientMaterial, grant.RecipientRevision, grant.RecipientEpoch, grant.RecipientGeneration), out var recipient)
             && CollectionGrantBinding.IsBound(
-                new() { PublicId = grant.GrantId, Revision = grant.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(grant.GrantEnvelope) },
-                new() { PublicId = item.CollectionId, KeyEpoch = item.KeyEpoch, Envelope = Convert.FromHexString(item.Envelope) },
+                new CollectionGrant { PublicId = grant.GrantId, Revision = grant.GrantRevision, RecipientKeyEnvelope = Convert.FromHexString(grant.GrantEnvelope) },
+                new VaultCollection { PublicId = item.CollectionId, KeyEpoch = item.KeyEpoch, Envelope = Convert.FromHexString(item.Envelope) },
                 grant.OwnerId, grant.RecipientIdentity, owner!, recipient!);
     }
 
     private static VaultProtection? Pins(string? material, long? revision, long? epoch, long? generation) =>
-        material is null || revision is null || epoch is null || generation is null ? null : new()
+        material is null || revision is null || epoch is null || generation is null ? null : new VaultProtection
         { Material = Convert.FromHexString(material), Revision = revision.Value, KeyEpoch = epoch.Value, RecoveryGeneration = generation.Value };
 
     private static object[] Parameters(CollectionUpdateRequest request) =>

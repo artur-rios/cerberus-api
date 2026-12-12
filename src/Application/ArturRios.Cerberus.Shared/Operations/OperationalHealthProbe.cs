@@ -25,7 +25,7 @@ public sealed class OperationalHealthProbe(IDatabaseReadinessProbe database, IHe
         // Restore may close while either dependency is pending. It is sampled last.
         var restore = new HealthComponent("restore", options.RestoreRequired != true || gate.IsReady ? "healthy" : "unhealthy", 0);
         HealthComponent[] components = [dependencies[0], dependencies[1], restore];
-        return new(components.All(x => x.Status == "healthy") ? "healthy" : "unhealthy", components);
+        return new HealthDetails(components.All(x => x.Status == "healthy") ? "healthy" : "unhealthy", components);
     }
 
     private async Task<HealthComponent> Component(string name, Func<CancellationToken, Task<bool>> check, CancellationToken ct)
@@ -39,6 +39,6 @@ public sealed class OperationalHealthProbe(IDatabaseReadinessProbe database, IHe
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception) { healthy = false; }
         ct.ThrowIfCancellationRequested();
-        return new(name, healthy ? "healthy" : "unhealthy", Math.Max(0, (long)clock.GetElapsedTime(start).TotalMilliseconds));
+        return new HealthComponent(name, healthy ? "healthy" : "unhealthy", Math.Max(0, (long)clock.GetElapsedTime(start).TotalMilliseconds));
     }
 }

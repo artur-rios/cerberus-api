@@ -52,7 +52,7 @@ public class VaultRecoveryHandlerTests
         var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json);
         c.SetContext(s_actor, s_issued, s_challenge, s_proof, raw);
         var store = new Mock<IVaultRecoveryStore>(MockBehavior.Strict);
-        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.Actor == s_actor && r.IdentityIssuedAt == s_issued && r.ChallengeId == s_challenge && r.Proof == s_proof && r.RawBody == raw && r.Replacement == c.ToReplacement()), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new("committed", 2, 2, 7)));
+        store.Setup(x => x.RecoverAsync(It.Is<RecoveryRequest>(r => r.Actor == s_actor && r.IdentityIssuedAt == s_issued && r.ChallengeId == s_challenge && r.Proof == s_proof && r.RawBody == raw && r.Replacement == c.ToReplacement()), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecoveryDetails>(new RecoveryDetails("committed", 2, 2, 7)));
         var result = await Handler(store.Object).HandleAsync(c);
         Assert.True(result.Success);
         Assert.Equal(7, result.Data!.RevocationGeneration);

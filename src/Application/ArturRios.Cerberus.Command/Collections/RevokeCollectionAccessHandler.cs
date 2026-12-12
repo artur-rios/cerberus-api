@@ -24,7 +24,7 @@ public sealed class RevokeCollectionAccessHandler(IValidator<RevokeCollectionAcc
             return output.WithError("validation_failed");
 
         var result = await store.RevokeAsync(
-            new(command.Actor, verifier, command.CollectionId, command.GrantId, command.ToInput()), cancellationToken);
+            new CollectionGrantRevocationRequest(command.Actor, verifier, command.CollectionId, command.GrantId, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

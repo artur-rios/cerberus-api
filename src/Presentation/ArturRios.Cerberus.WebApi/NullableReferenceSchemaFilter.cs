@@ -27,7 +27,7 @@ internal sealed class NullableReferenceSchemaFilter(ISerializerDataContractResol
         }
     }
 
-    internal static bool CanBeNull(MemberInfo? member, NullabilityInfoContext nullability)
+    private static bool CanBeNull(MemberInfo? member, NullabilityInfoContext nullability)
     {
         if (member is not PropertyInfo and not FieldInfo || IsGenericPayload(member))
             return false;

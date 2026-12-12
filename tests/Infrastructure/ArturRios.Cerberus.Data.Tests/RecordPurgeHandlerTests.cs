@@ -1,12 +1,12 @@
 using System.Data.Common;
-using System.Text.Json;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Records;
+using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Operations;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -69,7 +69,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         await check.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         var next = await new RetentionWorkStore(fixture).TryClaimAsync(work.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(next);
-        await new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(next!, default);
+        await new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(next, default);
         Assert.False(await check.Records.AnyAsync(x => x.Id == w.Record.Id));
     }
 
@@ -78,7 +78,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
     {
         using var w = await PermanentDeleteSetup.Create(fixture, "wide", false);
         var (_, claim) = await Pending(w, "record");
-        await Assert.ThrowsAsync<TimeoutException>(() => new RecordPurgeHandler(new ArturRios.Cerberus.Data.Tests.ProfileSetup.Factory(fixture, new FailAfterDelete()), Ledger).ExecuteAsync(claim, default));
+        await Assert.ThrowsAsync<TimeoutException>(() => new RecordPurgeHandler(new ProfileSetup.Factory(fixture, new FailAfterDelete()), Ledger).ExecuteAsync(claim, default));
         await using var db = fixture.CreateContext();
         Assert.True(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
         Assert.Single(Directory.EnumerateFiles(_directory, "*.json"));
@@ -96,7 +96,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         await using var db = fixture.CreateContext();
         var entry = await db.TrashEntries.SingleAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId);
         var operation = await db.TrashOperations.SingleAsync(x => x.Id == entry.OperationId);
-        db.TrashEntries.Add(new() { ResourceKind = "folder", ResourceId = w.Record.PublicId, OperationId = operation.Id, AssociationSnapshot = "{}"u8.ToArray() });
+        db.TrashEntries.Add(new TrashEntry { ResourceKind = "folder", ResourceId = w.Record.PublicId, OperationId = operation.Id, AssociationSnapshot = "{}"u8.ToArray() });
         await db.SaveChangesAsync();
         var (_, claim) = await Pending(w, "record");
         await new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default);
@@ -128,8 +128,8 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         Assert.True(await db.Folders.AnyAsync(x => x.PublicId == w.Record.PublicId));
         Assert.True(await new TerminalErasureStore(fixture).IsErasedAsync("record", w.Record.PublicId, default));
         Assert.False(await new TerminalErasureStore(fixture).IsErasedAsync("folder", w.Record.PublicId, default));
-        Assert.Equal("revision_conflict", (await new RecordCreateStore(fixture).CreateAsync(new(w.State.Actor, w.State.Verifier,
-            new(w.Record.PublicId, ArturRios.Cerberus.Data.Tests.ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], null)), default)).Error);
+        Assert.Equal("revision_conflict", (await new RecordCreateStore(fixture).CreateAsync(new RecordCreateRequest(w.State.Actor, w.State.Verifier,
+            new RecordCreateInput(w.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], null)), default)).Error);
     }
 
     [FunctionalTheory]
@@ -182,7 +182,7 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
         await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, deadline));
         var hook = new ExpireBeforeCompletion(work.Id);
         var factory = afterLock ? new ProfileSetup.Factory(fixture, hook) : fixture as IDbContextFactory<AppDbContext>;
-        Assert.False(await new RetentionWorkStore(factory!).TryCompleteAsync(claim, old.AddMinutes(-1), default));
+        Assert.False(await new RetentionWorkStore(factory).TryCompleteAsync(claim, old.AddMinutes(-1), default));
         Assert.Null((await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.Id == work.Id)).CompletedAt);
         if (afterLock)
             Assert.True(hook.Reached);
@@ -200,13 +200,13 @@ public sealed class RecordPurgeHandlerTests(PostgresFixture fixture) : IClassFix
     {
         await using var db = fixture.CreateContext();
         if (terminalKind is not null)
-            db.TerminalErasures.Add(new() { ResourceKind = terminalKind, ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) });
+            db.TerminalErasures.Add(new TerminalErasure { ResourceKind = terminalKind, ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) });
         var work = new RetentionWorkItem { OperationKey = "record-purge/" + w.Record.PublicId, DueAt = DateTimeOffset.UtcNow.AddMinutes(-1) };
         db.RetentionWorkItems.Add(work);
         await db.SaveChangesAsync();
         var claim = await new RetentionWorkStore(fixture).TryClaimAsync(work.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(claim);
-        return (work, claim!);
+        return (work, claim);
     }
     private sealed class RestorePermit : IRestoreAuthorizationVerifier
     { public Task<bool> VerifyAsync(CancellationToken ct) => Task.FromResult(true); }

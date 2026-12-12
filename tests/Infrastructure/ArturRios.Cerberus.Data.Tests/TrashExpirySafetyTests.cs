@@ -1,5 +1,4 @@
-using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Trash;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
@@ -87,7 +86,7 @@ public partial class TrashExpiryHandlerTests
         var root = await TrashRestoreSetup.RootAsync(fixture, s, keys, "record");
         await TrashRestoreSetup.Deadline(fixture, root, DateTimeOffset.UtcNow.AddSeconds(-1));
         await using (var db = fixture.CreateContext())
-        { db.TerminalErasures.Add(new() { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UnixEpoch }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "folder", ResourceId = root.ResourceId, DeletedAt = DateTimeOffset.UnixEpoch }); await db.SaveChangesAsync(); }
         await Executor().ExecuteAsync(await Claim(root), default);
         Assert.False(await Exists(root));
         await using var check = fixture.CreateContext();

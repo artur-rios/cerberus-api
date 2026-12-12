@@ -430,12 +430,12 @@ public class VaultRecoveryRefreshStoreTests(PostgresFixture fixture) : IClassFix
         OpaqueAccessHandle.TryHash(access, out var verifier);
         db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddSeconds(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, id, a.Id, envelope, verifier);
+        return new State(actor, id, a.Id, envelope, verifier);
     }
     private static RecoveryReplacement Replacement(ProtectionFixture old, ProtectionFixture next, long epoch = 2, long generation = 2, long revision = 1)
-    { var m = old.Rewrap(epoch); return new("refresh-recovery", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
+    { var m = old.Rewrap(epoch); return new RecoveryReplacement("refresh-recovery", Guid.NewGuid(), revision, m.PasswordWrapper, m.RecoveryWrapper with { Generation = generation, ProofKeyFingerprint = next.Material.RecoveryVerifier.Fingerprint() }, next.Material.RecoveryVerifier); }
     private async Task<RecoveryRequest> Request(State s, ProtectionFixture key, RecoveryReplacement input, string operation = "refresh-recovery")
-    { var raw = JsonSerializer.SerializeToUtf8Bytes(input, ProtectionFixture.Json); var issued = await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, operation, ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(issued.Error); var c = issued.Data!; return new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), c.ChallengeId, operation == "recover" ? key.SignRecovery(c) : key.Sign(c), raw, input, s.Verifier); }
+    { var raw = JsonSerializer.SerializeToUtf8Bytes(input, ProtectionFixture.Json); var issued = await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, operation, ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(issued.Error); var c = issued.Data!; return new RecoveryRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), c.ChallengeId, operation == "recover" ? key.SignRecovery(c) : key.Sign(c), raw, input, s.Verifier); }
     private async Task<State> CurrentAccess(State s, ProtectionFixture key, long revision)
     {
         var raw = JsonSerializer.SerializeToUtf8Bytes(new { expectedProtectionRevision = revision }, ProtectionFixture.Json);

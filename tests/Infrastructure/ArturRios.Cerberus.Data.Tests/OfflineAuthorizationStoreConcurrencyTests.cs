@@ -118,7 +118,7 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
             using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var signer = new OfflineAuthorizationTestData.Signer();
             var pending = Store(signer, new Before("account", () => { ready.TrySetResult(); return Task.CompletedTask; })).RenewAsync(s.Request, ct.Token);
-            var observed = false;
+            bool observed;
             try
             {
                 await Task.WhenAny(ready.Task, pending).WaitAsync(ct.Token);
@@ -172,7 +172,7 @@ public class OfflineAuthorizationStoreConcurrencyTests(PostgresFixture fixture) 
         public AppDbContext CreateDbContext()
         {
             using var db = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(hook).Options);
         }
     }
     private sealed class Before(string table, Func<Task> action) : DbCommandInterceptor

@@ -24,7 +24,7 @@ public sealed class RevokeSoftwareAccessHandler(IValidator<RevokeSoftwareAccessC
             return output.WithError("validation_failed");
 
         var result = await store.RevokeAsync(
-            new(command.Actor, verifier, command.GrantId, command.ToInput()), cancellationToken);
+            new SoftwareGrantRevocationRequest(command.Actor, verifier, command.GrantId, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

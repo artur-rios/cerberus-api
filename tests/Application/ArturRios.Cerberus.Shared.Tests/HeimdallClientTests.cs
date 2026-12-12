@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Identity;
@@ -202,7 +203,7 @@ public sealed class HeimdallClientTests
             options.MaxRequestBytes = Encoding.UTF8.GetByteCount(body) - 1;
         var response = new HttpResponseMessage(HttpStatusCode.OK)
         { Content = kind == "oversized-stream" ? new StreamContent(new NonSeekableStream(Encoding.UTF8.GetBytes(body))) : new StringContent(body, Encoding.UTF8) };
-        response.Content.Headers.ContentType = new(kind == "wrong-media" ? "text/plain" : "application/json");
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue(kind == "wrong-media" ? "text/plain" : "application/json");
         if (kind == "oversized-stream")
             Assert.Null(response.Content.Headers.ContentLength);
 
@@ -228,7 +229,7 @@ public sealed class HeimdallClientTests
     {
         var options = ApplicationOptions();
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) };
-        response.Content.Headers.ContentType = new("application/json");
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var transport = new HttpClient(new FixtureHandler(_ => Task.FromResult(response)))
         { BaseAddress = new Uri(options.HeimdallBaseUrl!), Timeout = TimeSpan.FromMilliseconds(50) };
         var client = new HeimdallClient(transport, options, new HeimdallTokenValidator(options));
@@ -266,7 +267,7 @@ public sealed class HeimdallClientTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(handler, ApplicationOptions()).VerifyApplicationAsync(s_application, cancellation.Token));
     }
 
-    private static ArturRios.Cerberus.Shared.Configuration.CerberusOptions ApplicationOptions()
+    private static Configuration.CerberusOptions ApplicationOptions()
     {
         var options = CerberusOptionsValidatorTests.ValidOptions();
         options.HeimdallServiceCredential = ServiceToken("2", options.HeimdallScopeId.ToString());
@@ -480,7 +481,7 @@ public sealed class HeimdallClientTests
     {
         var options = CerberusOptionsValidatorTests.ValidOptions();
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) };
-        response.Content.Headers.ContentType = new("application/json");
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var transport = new HttpClient(new FixtureHandler(_ => Task.FromResult(response)))
         { BaseAddress = new Uri(options.HeimdallBaseUrl!), Timeout = TimeSpan.FromMilliseconds(50) };
         var client = new HeimdallClient(transport, options, new HeimdallTokenValidator(options));
@@ -496,7 +497,7 @@ public sealed class HeimdallClientTests
         }
     }
 
-    private static HeimdallClient Client(HttpMessageHandler handler, ArturRios.Cerberus.Shared.Configuration.CerberusOptions? configuration = null)
+    private static HeimdallClient Client(HttpMessageHandler handler, Configuration.CerberusOptions? configuration = null)
     {
         var options = configuration ?? CerberusOptionsValidatorTests.ValidOptions();
         return new HeimdallClient(new HttpClient(handler) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, new HeimdallTokenValidator(options));

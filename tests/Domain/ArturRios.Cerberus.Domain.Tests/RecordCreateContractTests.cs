@@ -72,7 +72,7 @@ public class RecordCreateContractTests
             "duplicateProfile" => input with { ProfileIds = [id, id] },
             "zeroFolder" => input with { FolderId = Guid.Empty },
             "defaultTime" => input with { EditedAt = default },
-            "roundsToDefault" => input with { EditedAt = new(9, TimeSpan.Zero) },
+            "roundsToDefault" => input with { EditedAt = new DateTimeOffset(9, TimeSpan.Zero) },
             _ => input with { EditedAt = DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromHours(1)) }
         };
         Assert.False(input.IsValid());

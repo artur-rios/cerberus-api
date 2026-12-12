@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -17,7 +16,7 @@ public partial class AccountClosureCancellationHttpTests(RegistrationApiFixture 
     {
         var actor = Guid.NewGuid();
         var email = Guid.NewGuid() + "@example.test";
-        fixture.Users[email] = new(actor, "fixture-password", Mfa: mfa);
+        fixture.Users[email] = new RegistrationApiFixture.User(actor, "fixture-password", Mfa: mfa);
         await using var db = fixture.Context();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor, DetailsEnvelope = [1, 2, 3] };
         db.Accounts.Add(account);

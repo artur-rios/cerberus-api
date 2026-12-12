@@ -38,7 +38,7 @@ public sealed class AccountExportController(QueryMediator queries) : ControllerB
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var issuedAt))
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         access = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var raw) ? raw.ToString() : null;
-        var result = await queries.ExecuteQueryAsync<ExportAccountQuery, AccountExportOutput>(new(actor, issuedAt, access, input.ExpectedRevision), cancellationToken);
+        var result = await queries.ExecuteQueryAsync<ExportAccountQuery, AccountExportOutput>(new ExportAccountQuery(actor, issuedAt, access, input.ExpectedRevision), cancellationToken);
         var lease = result.Data?.Lease;
         if (result.Success && lease is not null)
             return new AccountExportStreamResult(lease);

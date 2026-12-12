@@ -21,7 +21,7 @@ public sealed class GetCollectionHandler(ICollectionReadStore store) : IQueryHan
 
         VaultResult<CollectionReadDetails>? result;
         try
-        { result = await store.ReadAsync(new(query.Actor, verifier, query.CollectionId), cancellationToken); }
+        { result = await store.ReadAsync(new CollectionReadRequest(query.Actor, verifier, query.CollectionId), cancellationToken); }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { return output.WithError("persistence_unavailable"); }
 

@@ -176,6 +176,6 @@ public class ProfileContractsTests
         }
     }
     private ProfileCreateInput Input(ProtectionFixture client, ProtectionFixture scoped, string mode) => new(_id, Envelope(),
-        new(mode, scoped.Material.UnlockVerifier, client.Wrap(_owner, "profile", _id, _actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UtcNow, [], [], []);
+        new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier, client.Wrap(_owner, "profile", _id, _actor), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null), DateTimeOffset.UtcNow, [], [], []);
     public static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16]));
 }

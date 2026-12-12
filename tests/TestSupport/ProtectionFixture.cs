@@ -19,14 +19,14 @@ public sealed class ProtectionFixture : IDisposable
     public static PublicJwk Public(ECDsa key)
     {
         var p = key.ExportParameters(false);
-        return new("P-256", "EC", Encode(p.Q.X!), Encode(p.Q.Y!));
+        return new PublicJwk("P-256", "EC", Encode(p.Q.X!), Encode(p.Q.Y!));
     }
     public ProtectionFixture()
     {
         var recovery = Public(_recovery);
-        Material = new(new("cerberus-password-wrap-v1", 1, Encode(new byte[32]), Encode(new byte[12]), "AQID", Encode(new byte[16]),
-                new("argon2id-v1.3", 65536, 3, 4, Encode(new byte[16]))),
-            new("cerberus-recovery-wrap-v1", 1, Encode(new byte[32]), Encode(new byte[12]), "BAUG", Encode(new byte[16]), 1, recovery.Fingerprint()),
+        Material = new ProtectionMaterial(new PasswordWrapper("cerberus-password-wrap-v1", 1, Encode(new byte[32]), Encode(new byte[12]), "AQID", Encode(new byte[16]),
+                new PasswordKdf("argon2id-v1.3", 65536, 3, 4, Encode(new byte[16]))),
+            new RecoveryWrapper("cerberus-recovery-wrap-v1", 1, Encode(new byte[32]), Encode(new byte[12]), "BAUG", Encode(new byte[16]), 1, recovery.Fingerprint()),
             Public(Unlock), recovery, Public(_recipient), Public(_author));
     }
     public ProtectionMaterial Rewrap(long epoch = 2) => Material with

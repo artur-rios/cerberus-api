@@ -18,7 +18,7 @@ public sealed class DeleteProfileHandler(IValidator<DeleteProfileCommand> valida
             return output.WithError("vault_access_required");
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier) || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.TrashAsync(new(command.Actor, verifier, command.ProfileId, command.ExpectedRevision), cancellationToken);
+        var result = await store.TrashAsync(new ProfileTrashRequest(command.Actor, verifier, command.ProfileId, command.ExpectedRevision), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Error);
         var data = result.Data;

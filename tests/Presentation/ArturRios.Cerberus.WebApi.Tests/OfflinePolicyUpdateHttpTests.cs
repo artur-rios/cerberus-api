@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -37,7 +38,7 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
     public async Task GivenCurrentOwner_WhenUpdatingOfflinePolicy_ThenVersionPolicyAndPreserveContent()
     {
         var identity = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(identity, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         await using var db = fixture.Context();
@@ -181,15 +182,15 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
         if (invalid == "duplicate")
             request.Headers.TryAddWithoutValidation("X-Cerberus-Vault-Access", input.Handle);
         if (invalid == "query")
-            request.RequestUri = new("/api/accounts/me/offline-policy?ownerId=untrusted", UriKind.Relative);
+            request.RequestUri = new Uri("/api/accounts/me/offline-policy?ownerId=untrusted", UriKind.Relative);
         if (invalid == "compression")
             request.Content!.Headers.ContentEncoding.Add("gzip");
         if (invalid == "media")
-            request.Content!.Headers.ContentType = new("text/plain");
+            request.Content!.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
         if (invalid == "charset")
             request.Content!.Headers.ContentType!.CharSet = "utf-16";
         if (invalid == "parameter")
-            request.Content!.Headers.ContentType!.Parameters.Add(new("extra", "value"));
+            request.Content!.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("extra", "value"));
         using var response = await Gateway.Client.SendAsync(request);
         Assert.Equal(status, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -247,7 +248,7 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
     {
         var identity = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid() + "@example.test"] = new(identity, "fixture-password");
+        fixture.Users[Guid.NewGuid() + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         if (state != "missing")
@@ -269,7 +270,7 @@ public class OfflinePolicyUpdateHttpTests(RegistrationApiFixture fixture, Shared
             long? selected = null;
             if (state == "selected")
             {
-                var profile = new ArturRios.Cerberus.Domain.Profiles.Profile { AccountId = account.Id, PublicId = Guid.NewGuid() };
+                var profile = new Domain.Profiles.Profile { AccountId = account.Id, PublicId = Guid.NewGuid() };
                 db.Profiles.Add(profile);
                 await db.SaveChangesAsync();
                 selected = profile.Id;

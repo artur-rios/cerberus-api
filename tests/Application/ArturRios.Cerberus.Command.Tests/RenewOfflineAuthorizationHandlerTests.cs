@@ -39,7 +39,7 @@ public class RenewOfflineAuthorizationHandlerTests
     [InlineData("persistence_unavailable")]
     public async Task GivenDeniedRenewal_WhenHandling_ThenReturnStableErrorWithoutLease(string error)
     {
-        var result = await Handler(new(Error: error)).HandleAsync(Command());
+        var result = await Handler(new OfflineAuthorizationResult(Error: error)).HandleAsync(Command());
         Assert.Contains(error, result.Errors);
         Assert.Null(result.Data);
     }
@@ -49,7 +49,7 @@ public class RenewOfflineAuthorizationHandlerTests
     public async Task GivenCurrentSignedPolicy_WhenHandling_ThenReturnExactScopedPolicy(bool enabled)
     {
         var details = Details(enabled);
-        var result = await Handler(new(details)).HandleAsync(Command());
+        var result = await Handler(new OfflineAuthorizationResult(details)).HandleAsync(Command());
         Assert.True(result.Success);
         Assert.Equal(details.Lease.Compact, result.Data!.Lease);
         Assert.Equal(s_profile, result.Data.ProfileId);
@@ -80,7 +80,7 @@ public class RenewOfflineAuthorizationHandlerTests
             "issued" => d with { Lease = d.Lease with { IssuedAt = d.Lease.IssuedAt.AddSeconds(1) } },
             _ => d
         };
-        var result = await Handler(new(invalid == "empty" ? null : d)).HandleAsync(Command());
+        var result = await Handler(new OfflineAuthorizationResult(invalid == "empty" ? null : d)).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", result.Errors);
         Assert.Null(result.Data);
     }
@@ -89,20 +89,20 @@ public class RenewOfflineAuthorizationHandlerTests
     {
         using var c = new CancellationTokenSource();
         c.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), c.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new OfflineAuthorizationResult()).HandleAsync(Command(), c.Token));
     }
     private static OfflineAuthorizationDetails Details(bool enabled)
     {
         var s = new OfflineLeaseSnapshot(s_identity, Guid.NewGuid(), s_profile, 2, 3, 1, 1, [], enabled,
             enabled ? TimeSpan.FromHours(24) : null, DateTimeOffset.FromUnixTimeSeconds(1000));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return new(s, OfflineLease.Sign(s, "fixture-lease-issuer", key.ExportPkcs8PrivateKeyPem()));
+        return new OfflineAuthorizationDetails(s, OfflineLease.Sign(s, "fixture-lease-issuer", key.ExportPkcs8PrivateKeyPem()));
     }
     private static RenewOfflineAuthorizationHandler Handler(OfflineAuthorizationResult result)
     {
         var store = new Mock<IOfflineAuthorizationStore>(MockBehavior.Strict);
         store.Setup(x => x.RenewAsync(It.Is<OfflineAuthorizationRequest>(r => r.IdentityId == s_identity && r.ProfileId == s_profile
             && r.ExpectedProfileRevision == 3 && r.Verifier == "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(new RenewOfflineAuthorizationValidator(), store.Object);
+        return new RenewOfflineAuthorizationHandler(new RenewOfflineAuthorizationValidator(), store.Object);
     }
 }

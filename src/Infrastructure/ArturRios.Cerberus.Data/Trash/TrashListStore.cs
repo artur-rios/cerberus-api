@@ -19,10 +19,10 @@ public sealed class TrashListStore(IDbContextFactory<AppDbContext> factory) : IT
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new VaultResult<TrashListPage>(Error: "authentication_required");
         if (request.PageSize <= 0 || request.After < 0 || request.After > ProtocolBinary.MaxInteger
             || request.Boundary is < 0 or > ProtocolBinary.MaxInteger || request.Boundary is { } boundary && boundary < request.After)
-            return new(Error: "validation_failed");
+            return new VaultResult<TrashListPage>(Error: "validation_failed");
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -48,11 +48,11 @@ public sealed class TrashListStore(IDbContextFactory<AppDbContext> factory) : IT
             // identities, original deadlines, page ciphertext and independent owner pins.
             var snapshot = (await db.Database.SqlQueryRaw<Snapshot>(TrashListSql.Snapshot, parameters).ToListAsync(ct)).Single();
             if (!snapshot.ActorActive)
-                return new(Error: "not_found");
+                return new VaultResult<TrashListPage>(Error: "not_found");
             if (!snapshot.Allowed)
-                return new(Error: "vault_access_denied");
+                return new VaultResult<TrashListPage>(Error: "vault_access_denied");
             if (snapshot.CorruptAncestry || snapshot.CorruptMetadata)
-                return new(Error: "persistence_unavailable");
+                return new VaultResult<TrashListPage>(Error: "persistence_unavailable");
             var rows = JsonSerializer.Deserialize<Item[]>(snapshot.Items, s_json)!.Select(x => new TrashListRow(x.Position, x.OperationId, x.Kind, x.ResourceId,
                 x.Revision, x.ServerSequence, x.EditedAt, x.DeletedAt, x.PurgeAt, Convert.FromHexString(x.Envelope), x.KeyEpoch,
                 x.KeyWrappers is null ? null : Convert.FromHexString(x.KeyWrappers))).ToArray();
@@ -70,20 +70,20 @@ public sealed class TrashListStore(IDbContextFactory<AppDbContext> factory) : IT
                 if (!CollectionGrantBinding.TryReadPins(protection, out var pins) || envelope?.IsValid() != true
                     || wrappers?.IsValid() != true || wrappers.MasterKeyWrapper.GrantRevision > row.Revision
                     || !wrappers.IsBound(snapshot.OwnerId!.Value, row.ResourceId, envelope.KeyEpoch, wrappers.MasterKeyWrapper.GrantRevision, request.Actor, pins!))
-                    return new(Error: "persistence_unavailable");
+                    return new VaultResult<TrashListPage>(Error: "persistence_unavailable");
             }
-            return new(new(rows, snapshot.Boundary, snapshot.HasMore));
+            return new VaultResult<TrashListPage>(new TrashListPage(rows, snapshot.Boundary, snapshot.HasMore));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new VaultResult<TrashListPage>(Error: "persistence_unavailable"); }
         catch (Exception e) when (e is DbException or TimeoutException or JsonException or FormatException
             || e is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new VaultResult<TrashListPage>(Error: "persistence_unavailable"); }
     }
     private static object[] Base(TrashListRequest r) => [new NpgsqlParameter("actor", r.Actor), new NpgsqlParameter("verifier", r.AccessVerifier)];
     private sealed class HistoryRow { public long Id { get; set; } public string Kind { get; set; } = ""; public byte[] Bytes { get; set; } = []; }
     private sealed record History(long Id, string Bytes, Guid? Parent, Guid[] Profiles, Guid[] Collections);
     private static History? ParseHistory(HistoryRow row) => TrashAssociations.TryRead(row.Kind, row.Bytes, out var data)
-        ? new(row.Id, Convert.ToHexStringLower(row.Bytes), data!.Parent, data.ProfileIds, data.CollectionIds) : null;
+        ? new History(row.Id, Convert.ToHexStringLower(row.Bytes), data!.Parent, data.ProfileIds, data.CollectionIds) : null;
     private sealed record Item(long Position, Guid OperationId, string Kind, Guid ResourceId, long Revision, long ServerSequence,
         DateTimeOffset EditedAt, DateTimeOffset DeletedAt, DateTimeOffset PurgeAt, string Envelope, long? KeyEpoch, string? KeyWrappers);
     private sealed class Snapshot

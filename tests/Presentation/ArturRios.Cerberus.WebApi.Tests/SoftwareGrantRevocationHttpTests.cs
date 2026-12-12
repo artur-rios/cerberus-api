@@ -1,12 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
-using ArturRios.Cerberus.TestSupport;
 using ArturRios.Jwt;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -14,7 +15,6 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.Swagger;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -76,7 +76,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
 
     public SoftwareGrantRevocationHttpTests(RegistrationApiFixture fixture, Host host)
     {
-        this._fixture = fixture;
+        _fixture = fixture;
         Gateway = (host.Factory.CreateClient(), host.Factory.Server);
     }
 
@@ -163,7 +163,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         };
         using var request = Request(s, body, id);
         if (kind == "query")
-            request.RequestUri = new("/api/software-grants/" + id + "?expectedRevision=1", UriKind.Relative);
+            request.RequestUri = new Uri("/api/software-grants/" + id + "?expectedRevision=1", UriKind.Relative);
         if (kind is "missingHeader" or "malformedHeader")
             request.Headers.Remove("X-Cerberus-Vault-Access");
         if (kind == "malformedHeader")
@@ -173,16 +173,16 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         if (kind == "noToken")
             request.Headers.Authorization = null;
         if (kind == "invalidToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
         if (kind is "zeroActor" or "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(
             kind == "zeroActor" ? Guid.Empty : s.Actor, kind == "scope" ? Guid.NewGuid() : null));
         if (kind is "missingActor" or "malformedActor")
         {
             var claims = new Dictionary<string, string> { ["roleId"] = "3", ["scopeId"] = RegistrationApiFixture.Scope.ToString() };
             if (kind == "malformedActor")
                 claims["id"] = "malformed";
-            request.Headers.Authorization = new("Bearer", new JwtHandler().CreateToken(new JwtConfiguration(60,
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", new JwtHandler().CreateToken(new JwtConfiguration(60,
                 "fixture-issuer", "fixture-audience", "fixture-only-signing-key-32-characters", claims)));
         }
         if (kind == "compression")
@@ -246,7 +246,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
     {
         var s = await Setup();
         using var request = Request(s);
-        request.Content!.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(media);
+        request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var response = await Gateway.Client.SendAsync(request);
         await Success(response, s);
     }
@@ -284,7 +284,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         if (kind == "inactive")
             await db.Accounts.Where(x => x.Id == s.AccountId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
         if (kind is "terminal" or "accountTerminal")
-            db.TerminalErasures.Add(new() { ResourceKind = kind == "terminal" ? "grant" : "account", ResourceId = kind == "terminal" ? s.Grant : s.Account, DeletedAt = DateTimeOffset.UtcNow });
+            db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "terminal" ? "grant" : "account", ResourceId = kind == "terminal" ? s.Grant : s.Account, DeletedAt = DateTimeOffset.UtcNow });
         if (kind is "expired" or "sessionRevoked" or "policy" or "generation")
         {
             var session = await db.VaultAccessSessions.SingleAsync(x => x.AccountId == s.AccountId);
@@ -302,7 +302,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         if (kind == "storedRevision")
             await db.SoftwareGrants.Where(x => x.PublicId == s.Grant).ExecuteUpdateAsync(x => x.SetProperty(g => g.Revision, 0));
         if (kind is "deletedIdentity" or "identityUnavailable")
-            _fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deletedIdentity", IdentityUnavailable: kind == "identityUnavailable");
+            _fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deletedIdentity", IdentityUnavailable: kind == "identityUnavailable");
         if (kind == "missingIdentity")
             _fixture.Users.TryRemove(s.Actor + "@example.test", out _);
         await db.SaveChangesAsync();
@@ -385,7 +385,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         await using var db = _fixture.Context();
         var actor = Guid.NewGuid();
         var account = new Account { PublicId = Guid.NewGuid(), HeimdallPublicId = actor };
-        _fixture.Users[actor + "@example.test"] = new(actor, "fixture-password");
+        _fixture.Users[actor + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password");
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
@@ -402,7 +402,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
             HeimdallSoftwarePublicId = Guid.NewGuid(),
             RecipientKey = Encoding.UTF8.GetBytes(key)
         };
-        db.VaultAccessSessions.Add(new()
+        db.VaultAccessSessions.Add(new VaultAccessSession
         {
             AccountId = account.Id,
             HandleVerifier = verifier,
@@ -414,7 +414,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
         db.Records.Add(record);
         db.Collections.Add(collection);
         db.SoftwareGrants.Add(grant);
-        db.SoftwareGrants.Add(new()
+        db.SoftwareGrants.Add(new SoftwareGrant
         {
             PublicId = Guid.NewGuid(),
             AccountId = account.Id,
@@ -422,14 +422,14 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
             RecipientKey = Encoding.UTF8.GetBytes(key)
         });
         await db.SaveChangesAsync();
-        db.SoftwareGrantRecords.Add(new()
+        db.SoftwareGrantRecords.Add(new SoftwareGrantRecord
         {
             AccountId = account.Id,
             GrantId = grant.Id,
             RecordId = record.Id,
             RecipientKeyEnvelope = Encoding.UTF8.GetBytes(envelope)
         });
-        db.SoftwareGrantCollections.Add(new()
+        db.SoftwareGrantCollections.Add(new SoftwareGrantCollection
         {
             AccountId = account.Id,
             GrantId = grant.Id,
@@ -437,7 +437,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
             RecipientKeyEnvelope = Encoding.UTF8.GetBytes(envelope)
         });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access, grant.PublicId, grant.HeimdallSoftwarePublicId,
+        return new State(actor, account.PublicId, account.Id, access, grant.PublicId, grant.HeimdallSoftwarePublicId,
             record.PublicId, collection.PublicId, key, envelope, ciphertext);
     }
 
@@ -445,8 +445,8 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
     {
         var request = new HttpRequestMessage(HttpMethod.Delete, "/api/software-grants/" + (id ?? s.Grant.ToString("D")))
         { Content = new ByteArrayContent(body ?? Encoding.UTF8.GetBytes("{\"expectedRevision\":1}")) };
-        request.Content.Headers.ContentType = new("application/json");
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor));
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", s.Access);
         return request;
     }

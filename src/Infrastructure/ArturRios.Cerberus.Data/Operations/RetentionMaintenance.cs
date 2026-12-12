@@ -49,7 +49,7 @@ public sealed class RetentionMaintenance(IDbContextFactory<AppDbContext> factory
               ORDER BY expires_at,public_id LIMIT {pageSize} FOR UPDATE SKIP LOCKED)
             DELETE FROM cerberus.sync_stream s WHERE s.id IN(SELECT id FROM expired) AND s.expires_at<=statement_timestamp()
             """, ct);
-        return new(scheduled, streams);
+        return new RetentionPreparationResult(scheduled, streams);
     }
     private async Task<int> ScheduleTrashAsync(Candidate candidate, CancellationToken ct)
     {

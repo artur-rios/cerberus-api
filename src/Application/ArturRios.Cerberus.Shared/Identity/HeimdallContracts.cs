@@ -15,7 +15,7 @@ public interface IHeimdallClient
     Task<IdentityUpdateResult> UpdateIdentityAsync(string token, Guid identityId, string name, string email, CancellationToken cancellationToken);
     Task<HeimdallAuthentication> AuthenticateAsync(string email, string password, CancellationToken cancellationToken);
     Task<HeimdallAuthentication> VerifyChallengeAsync(string challenge, string? code, string? recoveryCode, CancellationToken cancellationToken);
-    Task<ArturRios.Cerberus.Domain.Accounts.RegistrationIdentity> EstablishRegistrationIdentityAsync(
+    Task<Domain.Accounts.RegistrationIdentity> EstablishRegistrationIdentityAsync(
         HeimdallRegistration registration, string? proofToken, CancellationToken cancellationToken);
     Task<HeimdallLogin?> LoginAsync(string email, string password, CancellationToken cancellationToken);
     Task<HeimdallLogin?> CompleteChallengeAsync(string challenge, string? code, string? recoveryCode, CancellationToken cancellationToken);

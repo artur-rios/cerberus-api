@@ -58,7 +58,7 @@ public class CreateCollectionHandlerTests
                 command.EditedAt = default;
                 break;
             case "submicro":
-                command.EditedAt = new(9, TimeSpan.Zero);
+                command.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
                 break;
             case "offset":
                 command.EditedAt = command.EditedAt.ToOffset(TimeSpan.FromHours(1));
@@ -109,8 +109,8 @@ public class CreateCollectionHandlerTests
         var command = Command();
         command.EditedAt = kind switch
         {
-            "minimum" => new(10, TimeSpan.Zero),
-            "firstSubmicro" => new(19, TimeSpan.Zero),
+            "minimum" => new DateTimeOffset(10, TimeSpan.Zero),
+            "firstSubmicro" => new DateTimeOffset(19, TimeSpan.Zero),
             "precision" => DateTimeOffset.UnixEpoch.AddTicks(19),
             "pre2000" => new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19),
             "pre2000Last" => new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(-1),
@@ -125,7 +125,7 @@ public class CreateCollectionHandlerTests
             {
                 captured = request;
                 received = token;
-                return Task.FromResult(new VaultResult<CollectionCreateDetails>(new(command.CollectionId, 1, 7, new(expectedTicks, TimeSpan.Zero))));
+                return Task.FromResult(new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(command.CollectionId, 1, 7, new DateTimeOffset(expectedTicks, TimeSpan.Zero))));
             });
         var result = await Handler(store.Object).HandleAsync(command, source.Token);
         Assert.True(result.Success);
@@ -162,7 +162,7 @@ public class CreateCollectionHandlerTests
         CollectionCreateRequest? captured = null;
         var store = new Mock<ICollectionCreateStore>();
         store.Setup(x => x.CreateAsync(It.IsAny<CollectionCreateRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<CollectionCreateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<CollectionCreateDetails>(new(command.CollectionId, 1, 7, DateTimeOffset.UnixEpoch.AddTicks(10)))); });
+            .Returns<CollectionCreateRequest, CancellationToken>((r, _) => { captured = r; return Task.FromResult(new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(command.CollectionId, 1, 7, DateTimeOffset.UnixEpoch.AddTicks(10)))); });
         var result = await Handler(store.Object).HandleAsync(command);
         Assert.True(result.Success);
         Assert.Equal(command.ProfileIds, captured!.Input.ProfileIds);
@@ -187,7 +187,7 @@ public class CreateCollectionHandlerTests
         var command = Command();
         var store = new Mock<ICollectionCreateStore>();
         store.Setup(x => x.CreateAsync(It.IsAny<CollectionCreateRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new VaultResult<CollectionCreateDetails>(new(command.CollectionId, 1, 7, DateTimeOffset.UnixEpoch.AddTicks(10)), error));
+            .ReturnsAsync(new VaultResult<CollectionCreateDetails>(new CollectionCreateDetails(command.CollectionId, 1, 7, DateTimeOffset.UnixEpoch.AddTicks(10)), error));
         var result = await Handler(store.Object).HandleAsync(command);
         var safe = error is "secret_internal_error" or "collection_created" or "" ? "persistence_unavailable" : error;
         Assert.False(result.Success);
@@ -280,7 +280,7 @@ public class CreateCollectionHandlerTests
     {
         var body = Body();
         var id = kind switch { "upper" => "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", "compact" => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "zero" => "00000000-0000-0000-0000-000000000000", _ => null };
-        JsonNode value = kind == "numeric" ? JsonValue.Create(1)! : JsonValue.Create(id)!;
+        JsonNode value = kind == "numeric" ? JsonValue.Create(1) : JsonValue.Create(id)!;
         body[name] = name == "collectionId" ? value : new JsonArray(value);
         Assert.Throws<JsonException>(() => Parse(body.ToJsonString()));
     }

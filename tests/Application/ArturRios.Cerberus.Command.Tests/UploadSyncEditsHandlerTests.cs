@@ -1,4 +1,5 @@
 using ArturRios.Cerberus.Command.Sync;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Sync;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.TestSupport;
@@ -12,7 +13,7 @@ public class UploadSyncEditsHandlerTests
     private const string Access = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private static readonly DateTimeOffset s_time = DateTimeOffset.FromUnixTimeSeconds(1000);
     private static readonly CerberusOptions s_options = new() { MaxPageSize = 100 };
-    private static SyncEditInput Edit() => new SyncRecordUpdate(s_operation, new(s_id, new("cerberus-content-v1", 1,
+    private static SyncEditInput Edit() => new SyncRecordUpdate(s_operation, new SyncContentEditInput(s_id, new EncryptedEnvelope("cerberus-content-v1", 1,
         ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16])), s_time));
     private static UploadSyncEditsCommand Command()
     { var command = new UploadSyncEditsCommand { Edits = [Edit()] }; command.SetContext(s_actor, Access); return command; }
@@ -41,7 +42,7 @@ public class UploadSyncEditsHandlerTests
     [InlineData("persistence_unavailable")]
     public async Task GivenStorageOrScopeError_WhenUploading_ThenReturnStableFailureWithoutOutcomes(string error)
     {
-        var output = await Handler(new(Error: error)).HandleAsync(Command());
+        var output = await Handler(new SyncEditsResult(Error: error)).HandleAsync(Command());
         Assert.Contains(error, output.Errors);
         Assert.Null(output.Data);
     }
@@ -54,7 +55,7 @@ public class UploadSyncEditsHandlerTests
     {
         var winning = status is "applied" or "superseded";
         var item = new SyncEditOutcome(s_operation, "record", s_id, status, winning ? 1 : null, winning ? 2 : null, winning ? s_time : null);
-        var output = await Handler(new(new(s_account, null, s_time, [item]))).HandleAsync(Command());
+        var output = await Handler(new SyncEditsResult(new SyncEditsDetails(s_account, null, s_time, [item]))).HandleAsync(Command());
         Assert.True(output.Success);
         Assert.Equal(item, Assert.Single(output.Data!.Outcomes));
         Assert.Equal(s_account, output.Data.AccountId);
@@ -82,7 +83,7 @@ public class UploadSyncEditsHandlerTests
             _ => item
         };
         var details = new SyncEditsDetails(kind == "account" ? Guid.Empty : s_account, null, s_time, kind == "count" ? [] : [item]);
-        var result = kind == "unknownError" ? new SyncEditsResult(Error: "internal") : new(details, kind == "errorData" ? "vault_access_denied" : null);
+        var result = kind == "unknownError" ? new SyncEditsResult(Error: "internal") : new SyncEditsResult(details, kind == "errorData" ? "vault_access_denied" : null);
         var output = await Handler(result).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", output.Errors);
         Assert.Null(output.Data);
@@ -92,13 +93,13 @@ public class UploadSyncEditsHandlerTests
     {
         using var ct = new CancellationTokenSource();
         ct.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), ct.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new SyncEditsResult()).HandleAsync(Command(), ct.Token));
     }
     private static UploadSyncEditsHandler Handler(SyncEditsResult result)
     {
         var store = new Mock<ISyncEditsStore>(MockBehavior.Strict);
         store.Setup(x => x.UploadAsync(It.Is<SyncEditsRequest>(r => r.Actor == s_actor
             && r.AccessVerifier == "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(store.Object, s_options);
+        return new UploadSyncEditsHandler(store.Object, s_options);
     }
 }

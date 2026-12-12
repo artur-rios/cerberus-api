@@ -46,7 +46,7 @@ public sealed class IdentityUpdateStore(IDbContextFactory<AppDbContext> factory)
                   ) THEN 403 ELSE 200 END AS "Value"
                 """).SingleAsync(cancellationToken);
             if (decision != 200)
-                return new(Error: decision switch
+                return new IdentityUpdateResult(Error: decision switch
                 { 404 => "not_found", 403 => "vault_access_denied", _ => "persistence_unavailable" });
             var result = await update(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -54,8 +54,8 @@ public sealed class IdentityUpdateStore(IDbContextFactory<AppDbContext> factory)
         }
         catch (Exception exception) when (exception is DbException or TimeoutException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new IdentityUpdateResult(Error: "persistence_unavailable"); }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        { return new(Error: "persistence_unavailable"); }
+        { return new IdentityUpdateResult(Error: "persistence_unavailable"); }
     }
 }

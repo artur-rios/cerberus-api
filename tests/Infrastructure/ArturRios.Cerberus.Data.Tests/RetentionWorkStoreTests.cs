@@ -1,3 +1,4 @@
+using System.Globalization;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Domain.Operations;
 using Microsoft.EntityFrameworkCore;
@@ -6,7 +7,7 @@ namespace ArturRios.Cerberus.Data.Tests;
 
 public sealed class RetentionWorkStoreTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>
 {
-    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-07T00:00:00Z");
+    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture);
 
     [FunctionalFact]
     public async Task GivenConcurrentWorkers_WhenClaimingOneOperation_ThenOnlyOneWins()

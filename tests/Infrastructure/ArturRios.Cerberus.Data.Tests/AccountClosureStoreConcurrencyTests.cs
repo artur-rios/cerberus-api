@@ -1,6 +1,7 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -100,7 +101,7 @@ public partial class AccountClosureStoreTests
         var grant = await AssociationSetup.Grant(fixture, s, key, recipient, recipientKey, items.Collection);
         await using (var db = fixture.CreateContext())
         {
-            await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, ArturRios.Cerberus.Domain.Resources.CollectionGrantAccess.ReadWrite));
+            await db.CollectionGrants.Where(x => x.Id == grant.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.Access, Domain.Resources.CollectionGrantAccess.ReadWrite));
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cerberus.collection_record(account_id,collection_id,record_id) VALUES({s.InternalId},{items.Collection.Id},{items.Record.Id})");
         }
         // The native recipient wrapper binds access; regenerate it for writable authority.
@@ -112,8 +113,8 @@ public partial class AccountClosureStoreTests
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var hook = new ClosureBefore(c => c.CommandText.Contains("SELECT FROM cerberus.record") && c.CommandText.Contains("FOR NO KEY UPDATE"), async _ => { ready.TrySetResult(); await release.Task.WaitAsync(ct.Token); });
         var envelope = ProfileSetup.Envelope();
-        var writer = new ArturRios.Cerberus.Data.Records.RecordUpdateStore(new ProfileSetup.Factory(fixture, hook))
-            .UpdateAsync(new(recipient.Actor, recipient.Verifier, items.Record.PublicId, new(1, envelope, DateTimeOffset.UtcNow)), ct.Token);
+        var writer = new Records.RecordUpdateStore(new ProfileSetup.Factory(fixture, hook))
+            .UpdateAsync(new RecordUpdateRequest(recipient.Actor, recipient.Verifier, items.Record.PublicId, new RecordUpdateInput(1, envelope, DateTimeOffset.UtcNow)), ct.Token);
         await ready.Task.WaitAsync(ct.Token);
         var closing = new AccountClosureStore(fixture).RequestAsync(Request(s), ct.Token);
         try

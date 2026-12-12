@@ -18,7 +18,7 @@ public sealed class EmptyTrashHandler(IValidator<EmptyTrashCommand> validator, I
             return output.WithError("vault_access_required");
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier) || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.EmptyAsync(new(command.Actor, verifier, command.ExpectedRevision), cancellationToken);
+        var result = await store.EmptyAsync(new TrashEmptyRequest(command.Actor, verifier, command.ExpectedRevision), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

@@ -29,6 +29,6 @@ public sealed class TrashEmptyContractTests
         Assert.Equal(["accountId", "counts", "purgedAt", "totalPurged"], doc.Components.Schemas["EmptyTrashOutput"].Properties!.Keys.Order());
         var count = doc.Components.Schemas["TrashPurgedCount"];
         Assert.Equal(["count", "kind"], count.Properties!.Keys.Order());
-        Assert.Equal(["collection", "folder", "profile", "record"], count.Properties["kind"].Enum!.Select(x => x!.ToString()).Order());
+        Assert.Equal(["collection", "folder", "profile", "record"], count.Properties["kind"].Enum!.Select(x => x.ToString()).Order());
     }
 }

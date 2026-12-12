@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ using ArturRios.Cerberus.Data.Software;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
@@ -21,7 +23,6 @@ using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
-using ArturRios.Util.Test.Functional;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -109,7 +110,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(Bytes(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data }))
-                { Headers = { ContentType = new("application/json") } }
+                { Headers = { ContentType = new MediaTypeHeaderValue("application/json") } }
             });
         }
     }
@@ -123,7 +124,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
     private static WebApplicationFactory<Program> Host(IdentityHandler identity, StoreCounter? counter = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
     {
         services.RemoveAll<IHeimdallClient>();
-        services.AddScoped<IHeimdallClient>(sp => new HeimdallClient(new HttpClient(identity, false) { BaseAddress = new("http://fixture.test") },
+        services.AddScoped<IHeimdallClient>(sp => new HeimdallClient(new HttpClient(identity, false) { BaseAddress = new Uri("http://fixture.test") },
             sp.GetRequiredService<CerberusOptions>(), sp.GetRequiredService<HeimdallTokenValidator>()));
         if (counter is not null)
         {
@@ -217,9 +218,9 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         if (kind == "noToken")
             request.Headers.Authorization = null;
         if (kind == "invalidToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
         if (kind is "scope" or "zeroActor")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(kind == "zeroActor" ? Guid.Empty : s.Actor, kind == "scope" ? Guid.NewGuid() : null));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(kind == "zeroActor" ? Guid.Empty : s.Actor, kind == "scope" ? Guid.NewGuid() : null));
         if (kind == "compression")
             request.Content!.Headers.ContentEncoding.Add("gzip");
         if (kind is "noMedia" or "text" or "suffix" or "prefix" or "parameter" or "charset" or "brokenMedia" or "duplicateCharset")
@@ -255,7 +256,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var s = await Setup(owner, author);
         var input = Input(s, author, recipient, await Record(client, s), await Collection(client, s));
         using var request = Request(s, Bytes(input));
-        request.Content!.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(media);
+        request.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(media);
         using var response = await client.SendAsync(request);
         await Success<GrantSoftwareAccessOutput>(response, 201);
     }
@@ -576,7 +577,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         if (kind == "trashed")
             await db.Records.Where(x => x.PublicId == record).ExecuteUpdateAsync(x => x.SetProperty(r => r.DeletedAt, DateTimeOffset.UtcNow));
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceId = record, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceId = record, ResourceKind = "record", DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (kind == "session")
             await db.VaultAccessSessions.Where(x => x.AccountId == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
         if (kind == "storedEnvelope")
@@ -644,7 +645,7 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         var record = await Record(client, s);
         var collection = await Collection(client, s);
         var profileId = Guid.NewGuid();
-        var profile = new ProfileCreateInput(profileId, Envelope(), new(mode, scoped.Material.UnlockVerifier,
+        var profile = new ProfileCreateInput(profileId, Envelope(), new ProfileKeyWrappers(mode, scoped.Material.UnlockVerifier,
             Signed(s, author, owner.Material.RecipientKey, "profile", profileId, profileId, s.Actor, 1), mode == "PerProfile" ? scoped.Material.PasswordWrapper : null),
             DateTimeOffset.UnixEpoch, linked ? [record] : [], [], linked ? [collection] : []);
         using (var request = Request(s, Bytes(profile), "/api/profiles"))
@@ -790,24 +791,24 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
         await db.SaveChangesAsync();
         var access = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         OpaqueAccessHandle.TryHash(access, out var verifier);
-        db.VaultProtections.Add(new() { AccountId = account.Id, Material = Bytes(owner.Material with { AuthorKey = ProtectionFixture.Public(author) }) });
-        db.VaultAccessSessions.Add(new() { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = account.Id, Material = Bytes(owner.Material with { AuthorKey = ProtectionFixture.Public(author) }) });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = account.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, account.PublicId, account.Id, access);
+        return new State(actor, account.PublicId, account.Id, access);
     }
     private static SoftwareGrantInput Input(State s, ECDsa author, ECDsa recipient, Guid record, Guid collection, Guid? grant = null, Guid? identity = null, long? expected = null)
     {
         var id = grant ?? Guid.NewGuid();
         var app = identity ?? Guid.NewGuid();
         var key = ProtectionFixture.Public(recipient);
-        return new(id, app, expected, new(key.Crv, key.Kty, key.X, key.Y), [Target("record", record), Target("collection", collection)]);
+        return new SoftwareGrantInput(id, app, expected, new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y), [Target("record", record), Target("collection", collection)]);
         SoftwareGrantTargetInput Target(string kind, Guid target)
         {
             using var ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var p = ephemeral.ExportParameters(false).Q;
             var envelope = new RecipientEnvelope("cerberus-recipient-wrap-v1", 1, id, (expected ?? 0) + 1, app, key.Fingerprint(), ProtectionFixture.Public(author).Fingerprint(),
                 ProtectionFixture.Encode([4, .. p.X!, .. p.Y!]), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(48)), "");
-            return new(kind, target, envelope with { Signature = ProtectionFixture.Encode(author.SignData(envelope.SigningBytes(s.AccountId, kind, target), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) });
+            return new SoftwareGrantTargetInput(kind, target, envelope with { Signature = ProtectionFixture.Encode(author.SignData(envelope.SigningBytes(s.AccountId, kind, target), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) });
         }
     }
     private static EncryptedEnvelope Envelope() => new("cerberus-content-v1", 1, ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(12)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(73)), ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(16)));
@@ -815,8 +816,8 @@ public sealed class SoftwareGrantHttpTests(RegistrationApiFixture fixture)
     private static HttpRequestMessage Request(State state, byte[] raw, string path = "/api/software-grants")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(raw) };
-        request.Content.Headers.ContentType = new("application/json");
-        request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(state.Actor));
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(state.Actor));
         request.Headers.Add("X-Cerberus-Vault-Access", state.Access);
         return request;
     }

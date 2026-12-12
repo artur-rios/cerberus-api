@@ -1,9 +1,7 @@
 using System.Data.Common;
-using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
 using ArturRios.Cerberus.Domain.Operations;
-using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -17,7 +15,7 @@ public partial class AccountDeletionStoreTests
         Assert.Equal("persistence_unavailable", (await Store(ledger: new PermanentDeleteSetup.LedgerBoundary(Ledger, () => throw new IOException("fixture pending"))).DeleteAsync(Request(w.Owner), default)).Error);
         await using var db = fixture.CreateContext();
         var job = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "account-erase/" + w.Owner.AccountId);
-        return (w, new(job.PublicId, job.ClaimToken!.Value, job.OperationKey, job.ClaimExpiresAt!.Value));
+        return (w, new RetentionClaim(job.PublicId, job.ClaimToken!.Value, job.OperationKey, job.ClaimExpiresAt!.Value));
     }
     [FunctionalTheory]
     [InlineData("expired")]
@@ -48,11 +46,11 @@ public partial class AccountDeletionStoreTests
         var next = await new RetentionWorkStore(fixture).TryClaimAsync(claim.WorkId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(next);
         var handler = new AccountPurgeHandler(fixture, Ledger);
-        await handler.ExecuteAsync(next!, default);
+        await handler.ExecuteAsync(next, default);
         var files = Directory.GetFiles(_directory, "*.json").Length;
-        await handler.ExecuteAsync(next!, default);
+        await handler.ExecuteAsync(next, default);
         Assert.Equal(files, Directory.GetFiles(_directory, "*.json").Length);
-        Assert.True(await new RetentionWorkStore(fixture).TryCompleteAsync(next!, DateTimeOffset.UtcNow, default));
+        Assert.True(await new RetentionWorkStore(fixture).TryCompleteAsync(next, DateTimeOffset.UtcNow, default));
         await Purged(check, w);
     }
     [FunctionalTheory]
@@ -150,7 +148,7 @@ public partial class AccountDeletionStoreTests
     [InlineData(true)]
     public async Task GivenExpiredDatabaseClaim_WhenCompletingWithOldCallerClock_ThenNeverAcknowledgeErasure(bool afterWait)
     {
-        var (w, claim) = await Pending();
+        var (_, claim) = await Pending();
         await new AccountPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default);
         // After the wait: the claim is live until the completing statement, and expires in its transaction right before it.
         await using var db = fixture.CreateContext();
@@ -159,7 +157,7 @@ public partial class AccountDeletionStoreTests
         await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, deadline));
         var hook = new CompletionDelay(claim.WorkId);
         var factory = afterWait ? new ProfileSetup.Factory(fixture, hook) : fixture as IDbContextFactory<AppDbContext>;
-        Assert.False(await new RetentionWorkStore(factory!).TryCompleteAsync(claim, old.AddMinutes(-1), default));
+        Assert.False(await new RetentionWorkStore(factory).TryCompleteAsync(claim, old.AddMinutes(-1), default));
         Assert.Equal(afterWait, hook.Reached);
         Assert.Null(await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).Select(x => x.CompletedAt).SingleAsync());
     }

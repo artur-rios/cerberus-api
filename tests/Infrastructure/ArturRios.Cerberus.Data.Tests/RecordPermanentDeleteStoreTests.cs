@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
@@ -7,6 +6,7 @@ using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
@@ -62,7 +62,7 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         Assert.Equal(w.Selection, session.ProfileId);
         Assert.False(session.Revoked);
         Assert.Equal("not_found", (await Store().DeleteAsync(w.Request(), default)).Error);
-        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId), default)).Error);
+        Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId), default)).Error);
     }
 
     [FunctionalTheory]
@@ -111,7 +111,7 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         if (kind == "closing")
             await db.Accounts.Where(x => x.Id == w.State.InternalId).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, AccountState.ClosurePending));
         if (kind == "terminal")
-        { db.TerminalErasures.Add(new() { ResourceKind = "record", ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "record", ResourceId = w.Record.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         if (kind == "ancestorTrash")
         {
             await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.FolderId, w.Items.Folder.Id));
@@ -134,20 +134,20 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         using var client = new ProtectionFixture();
         var recipient = await ProfileSetup.Create(fixture, client);
         await using var db = fixture.CreateContext();
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         await db.SaveChangesAsync();
         await AssociationSetup.Grant(fixture, w.State, w.Owner, recipient, client, w.Items.Collection, access);
         if (selected)
         {
             using var key = new ProtectionFixture();
             var input = ProfileSetup.Input(recipient, client, key) with { CollectionIds = [w.Items.Collection.PublicId] };
-            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(recipient.Actor, recipient.Verifier, input), default)).Error);
+            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(recipient.Actor, recipient.Verifier, input), default)).Error);
             var id = await db.Profiles.Where(x => x.PublicId == input.ProfileId).Select(x => x.Id).SingleAsync();
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == recipient.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, id));
         }
         await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.Envelope, "bad"u8.ToArray()));
         var before = await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId);
-        Assert.Equal("vault_access_denied", (await Store().DeleteAsync(new(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
+        Assert.Equal("vault_access_denied", (await Store().DeleteAsync(new RecordPermanentDeleteRequest(recipient.Actor, recipient.Verifier, w.Record.PublicId, 99), default)).Error);
         Assert.Equal(before, await PermanentDeleteSetup.Snapshot(fixture, w.State.InternalId));
         Assert.Empty(Directory.EnumerateFiles(_directory, "*.json"));
     }
@@ -194,7 +194,7 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
             await using var db = fixture.CreateContext();
             Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId));
             Assert.True(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
-            Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId), default)).Error);
+            Assert.Equal("not_found", (await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId), default)).Error);
             if (!failAfterLedger)
                 throw new IOException("fixture ledger unavailable");
         }, failAfterLedger ? () => throw new IOException("fixture crash after fsync") : null);
@@ -203,15 +203,15 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         Assert.True(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
         var work = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "record-purge/" + w.Record.PublicId);
         Assert.Null(work.CompletedAt);
-        Assert.Equal("not_found", (await new RecordMoveStore(fixture).MoveAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, w.Record.Revision, null), default)).Error);
-        Assert.Equal("not_found", (await new RecordTrashStore(fixture).TrashAsync(new(w.State.Actor, w.State.Verifier, w.Record.PublicId, w.Record.Revision), default)).Error);
-        Assert.Equal("revision_conflict", (await new RecordCreateStore(fixture).CreateAsync(new(w.State.Actor, w.State.Verifier, new(w.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], null)), default)).Error);
+        Assert.Equal("not_found", (await new RecordMoveStore(fixture).MoveAsync(new RecordMoveRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, w.Record.Revision, null), default)).Error);
+        Assert.Equal("not_found", (await new RecordTrashStore(fixture).TrashAsync(new RecordTrashRequest(w.State.Actor, w.State.Verifier, w.Record.PublicId, w.Record.Revision), default)).Error);
+        Assert.Equal("revision_conflict", (await new RecordCreateStore(fixture).CreateAsync(new RecordCreateRequest(w.State.Actor, w.State.Verifier, new RecordCreateInput(w.Record.PublicId, ProfileSetup.Envelope(), DateTimeOffset.UtcNow, [], null)), default)).Error);
         await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         var workStore = new RetentionWorkStore(fixture);
         var claim = await workStore.TryClaimAsync(work.PublicId, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), default);
         Assert.NotNull(claim);
-        await new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(claim!, default);
-        Assert.True(await workStore.TryCompleteAsync(claim!, DateTimeOffset.UtcNow, default));
+        await new RecordPurgeHandler(fixture, Ledger).ExecuteAsync(claim, default);
+        Assert.True(await workStore.TryCompleteAsync(claim, DateTimeOffset.UtcNow, default));
         Assert.False(await db.Records.AnyAsync(x => x.Id == w.Record.Id));
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "record" && x.ResourceId == w.Record.PublicId));
     }
@@ -229,7 +229,7 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         Assert.True(await db.Folders.AnyAsync(x => x.PublicId == w.Record.PublicId));
         Assert.True(await db.Collections.AnyAsync(x => x.PublicId == w.Record.PublicId));
         Assert.False(await db.TerminalErasures.AnyAsync(x => x.ResourceKind != "record" && x.ResourceId == w.Record.PublicId));
-        Assert.Null((await new RecordMoveStore(fixture).MoveAsync(new(w.State.Actor, w.State.Verifier, w.Items.Record.PublicId, 1, w.Record.PublicId), default)).Error);
+        Assert.Null((await new RecordMoveStore(fixture).MoveAsync(new RecordMoveRequest(w.State.Actor, w.State.Verifier, w.Items.Record.PublicId, 1, w.Record.PublicId), default)).Error);
     }
 
     [FunctionalTheory]
@@ -244,7 +244,7 @@ public sealed partial class RecordPermanentDeleteStoreTests(PostgresFixture fixt
         using var w = await PermanentDeleteSetup.Create(fixture, "direct", false);
         await using var db = fixture.CreateContext();
         await db.Records.Where(x => x.Id == w.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.FolderId, w.Items.Folder.Id));
-        db.CollectionRecords.Add(new() { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
+        db.CollectionRecords.Add(new CollectionRecord { AccountId = w.State.InternalId, CollectionId = w.Items.Collection.Id, RecordId = w.Record.Id });
         await db.SaveChangesAsync();
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await db.VaultAccessSessions.Where(x => x.HandleVerifier == w.State.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
@@ -306,25 +306,25 @@ internal static class PermanentDeleteSetup
         db.Records.Add(target);
         await db.SaveChangesAsync();
         if (route == "collection")
-            db.CollectionRecords.Add(new() { AccountId = s.InternalId, CollectionId = items.Collection.Id, RecordId = target.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = s.InternalId, CollectionId = items.Collection.Id, RecordId = target.Id });
         if (route == "descendant")
-            db.CollectionFolders.Add(new() { AccountId = s.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = s.InternalId, CollectionId = items.Collection.Id, FolderId = items.Folder.Id });
         await db.SaveChangesAsync();
         long? selection = null;
         if (route != "wide")
         {
             var input = ProfileSetup.Input(s, owner, key) with { RecordIds = route == "direct" ? [target.PublicId] : [], FolderIds = route == "folder" ? [items.Folder.PublicId] : [], CollectionIds = route is "collection" or "descendant" ? [items.Collection.PublicId] : [] };
-            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+            Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
             selection = await db.Profiles.Where(x => x.PublicId == input.ProfileId).Select(x => x.Id).SingleAsync();
         }
         if (trash)
         {
-            Assert.Null((await new RecordTrashStore(fixture).TrashAsync(new(s.Actor, s.Verifier, target.PublicId, target.Revision), default)).Error);
+            Assert.Null((await new RecordTrashStore(fixture).TrashAsync(new RecordTrashRequest(s.Actor, s.Verifier, target.PublicId, target.Revision), default)).Error);
             target = await db.Records.AsNoTracking().SingleAsync(x => x.Id == target.Id);
         }
         if (selection is not null)
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, selection));
-        return new(owner, key, s, items, target, selection);
+        return new World(owner, key, s, items, target, selection);
     }
     internal static async Task<string> Snapshot(PostgresFixture fixture, long account)
     {
@@ -348,11 +348,11 @@ internal static class PermanentDeleteSetup
     {
         await using var db = fixture.CreateContext();
         if (kind == "profile")
-        { var p = await db.Profiles.SingleAsync(x => x.Id == w.Selection); return new(p.Revision, p.ServerSequence, Convert.ToHexString(p.Envelope), p.EditedAt); }
+        { var p = await db.Profiles.SingleAsync(x => x.Id == w.Selection); return new ParentState(p.Revision, p.ServerSequence, Convert.ToHexString(p.Envelope), p.EditedAt); }
         if (kind == "collection")
-        { var c = await db.Collections.SingleAsync(x => x.Id == w.Items.Collection.Id); return new(c.Revision, c.ServerSequence, Convert.ToHexString(c.Envelope), c.EditedAt); }
+        { var c = await db.Collections.SingleAsync(x => x.Id == w.Items.Collection.Id); return new ParentState(c.Revision, c.ServerSequence, Convert.ToHexString(c.Envelope), c.EditedAt); }
         var f = await db.Folders.SingleAsync(x => x.Id == w.Items.Folder.Id);
-        return new(f.Revision, f.ServerSequence, Convert.ToHexString(f.Envelope), f.EditedAt);
+        return new ParentState(f.Revision, f.ServerSequence, Convert.ToHexString(f.Envelope), f.EditedAt);
     }
     internal sealed class LedgerBoundary(IErasureLedger inner, Func<Task> before, Action? after = null) : IErasureLedger
     {

@@ -97,7 +97,7 @@ public static class OfflineLease
             if (p.D is not { Length: 32 } || p.Curve.Oid.Value != "1.2.840.10045.3.1.7"
                 || p.Q.X is not { Length: 32 } || p.Q.Y is not { Length: 32 })
                 return false;
-            publicKey = new("P-256", "EC", ProtocolBinary.Encode(p.Q.X), ProtocolBinary.Encode(p.Q.Y));
+            publicKey = new PublicJwk("P-256", "EC", ProtocolBinary.Encode(p.Q.X), ProtocolBinary.Encode(p.Q.Y));
             return publicKey.IsValid();
         }
         catch (Exception e) when (e is CryptographicException or ArgumentException) { return false; }
@@ -139,6 +139,6 @@ public static class OfflineLease
         var compact = prefix + "." + ProtocolBinary.Encode(signature);
         if (compact.Length > 1048576)
             throw new ArgumentException("Offline lease exceeds the supported wire limit.");
-        return new(compact, DateTimeOffset.FromUnixTimeSeconds(issued), expires is { } end ? DateTimeOffset.FromUnixTimeSeconds(end) : null);
+        return new SignedOfflineLease(compact, DateTimeOffset.FromUnixTimeSeconds(issued), expires is { } end ? DateTimeOffset.FromUnixTimeSeconds(end) : null);
     }
 }

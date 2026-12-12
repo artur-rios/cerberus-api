@@ -1,8 +1,6 @@
 using System.Data.Common;
 using ArturRios.Cerberus.Data.Accounts;
-using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Accounts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -78,8 +76,8 @@ public partial class AccountDeletionStoreTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new AfterExpiryCancellation(async () => { admitted.TrySetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(25)); });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var cancelling = new AccountClosureCancellationStore(new ProfileSetup.Factory(fixture, gate)).CancelAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2), timeout.Token);
-        Task? expiring = null;
+        var cancelling = new AccountClosureCancellationStore(new ProfileSetup.Factory(fixture, gate)).CancelAsync(new AccountClosureCancellationRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2), timeout.Token);
+        Task? expiring;
         try
         { await admitted.Task.WaitAsync(TimeSpan.FromSeconds(15)); var signal = new PermanentDeleteSetup.LockSignal("account"); expiring = ExpiryExecutor(factory: new ProfileSetup.Factory(fixture, signal)).ExecuteAsync(claim, timeout.Token); await signal.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(expiring.IsCompleted); await RealTime.Past(deadline); }
         finally { release.TrySetResult(); }
@@ -87,7 +85,7 @@ public partial class AccountDeletionStoreTests
         Assert.NotNull(expiring);
         await Assert.ThrowsAsync<InvalidOperationException>(() => expiring);
         await using var check = fixture.CreateContext();
-        Assert.Equal(ArturRios.Cerberus.Domain.Accounts.AccountState.Active, await check.Accounts.Where(x => x.Id == w.Owner.InternalId).Select(x => x.State).SingleAsync());
+        Assert.Equal(AccountState.Active, await check.Accounts.Where(x => x.Id == w.Owner.InternalId).Select(x => x.State).SingleAsync());
         Assert.True(await check.Records.AnyAsync(x => x.Id == w.Owned.Record.Id));
         Assert.True(await check.RetentionWorkItems.AnyAsync(x => x.PublicId == claim.WorkId && x.CompletedAt != null && x.ClaimToken == null && x.ClaimExpiresAt == null));
         Assert.Empty(Directory.GetFiles(_directory, "*.json"));

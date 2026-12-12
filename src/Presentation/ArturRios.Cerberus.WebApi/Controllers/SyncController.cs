@@ -68,7 +68,7 @@ public sealed class SyncController(QueryMediator queries, CommandMediator comman
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         cursor = Request.Query.TryGetValue("cursor", out var rawCursor) ? rawCursor.ToString() : null;
         vaultAccess = Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var rawAccess) ? rawAccess.ToString() : null;
-        return (await queries.ExecuteQueryAsync<DownloadSyncChangesQuery, SyncChangesOutput>(new(actor, vaultAccess, cursor, pageSize), cancellationToken))
+        return (await queries.ExecuteQueryAsync<DownloadSyncChangesQuery, SyncChangesOutput>(new DownloadSyncChangesQuery(actor, vaultAccess, cursor, pageSize), cancellationToken))
             .ToActionResult(statusMap: SyncDownloadMessages.StatusCodes);
     }
 }

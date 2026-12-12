@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Data.Erasure;
@@ -17,27 +18,27 @@ public sealed class AccountDeletionStore(IDbContextFactory<AppDbContext> factory
     {
         ct.ThrowIfCancellationRequested();
         if (request.Actor == Guid.Empty)
-            return new(Error: "authentication_required");
+            return new AccountDeletionResult(Error: "authentication_required");
         if (!new AccountDeletionInput(request.ExpectedRevision).IsValid())
-            return new(Error: "validation_failed");
+            return new AccountDeletionResult(Error: "validation_failed");
         try
         {
             var intent = await PrepareAsync(request, ct);
             if (intent.Error is not null)
-                return new(Error: intent.Error);
+                return new AccountDeletionResult(Error: intent.Error);
             var store = new RetentionWorkStore(factory);
-            var claim = await store.TryClaimAsync(intent.WorkId, clock.GetUtcNow(), TimeSpan.Parse(options.RetentionInterval ?? throw new InvalidOperationException("Retention lease is not configured.")), ct);
+            var claim = await store.TryClaimAsync(intent.WorkId, clock.GetUtcNow(), TimeSpan.Parse(options.RetentionInterval ?? throw new InvalidOperationException("Retention lease is not configured."), CultureInfo.InvariantCulture), ct);
             if (claim is null)
-                return new(intent.Details);
+                return new AccountDeletionResult(intent.Details);
             await new AccountPurgeHandler(factory, ledger).ExecuteAsync(claim, ct);
             if (!await store.TryCompleteAsync(claim, clock.GetUtcNow(), ct))
-                return new(Error: "persistence_unavailable");
-            return new(intent.Details! with { State = "completed" });
+                return new AccountDeletionResult(Error: "persistence_unavailable");
+            return new AccountDeletionResult(intent.Details! with { State = "completed" });
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(Error: "persistence_unavailable"); }
-        catch (DbUpdateConcurrencyException) { return new(Error: "revision_conflict"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new AccountDeletionResult(Error: "persistence_unavailable"); }
+        catch (DbUpdateConcurrencyException) { return new AccountDeletionResult(Error: "revision_conflict"); }
         catch (Exception e) when (e is DbException or DbUpdateException or TimeoutException or IOException or InvalidOperationException or FormatException)
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountDeletionResult(Error: "persistence_unavailable"); }
     }
     private sealed record Intent(AccountDeletionDetails? Details = null, Guid WorkId = default, string? Error = null);
     private async Task<Intent> PrepareAsync(AccountDeletionRequest request, CancellationToken ct)
@@ -46,16 +47,16 @@ public sealed class AccountDeletionStore(IDbContextFactory<AppDbContext> factory
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var owner = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
         if (owner is null || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == owner.PublicId, ct))
-            return new(Error: "not_found");
+            return new Intent(Error: "not_found");
         var roots = await AccountErasure.LockAsync(db, owner.PublicId, ct);
         owner = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(x => x.HeimdallPublicId == request.Actor, ct);
         if (owner is null || await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == owner.PublicId, ct))
-            return new(Error: "not_found");
+            return new Intent(Error: "not_found");
         var now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync(ct);
         if (!FreshAuthentication.IsFresh(request.AuthenticationIssuedAt, now))
-            return new(Error: "fresh_authentication_required");
+            return new Intent(Error: "fresh_authentication_required");
         if (owner.State != AccountState.Active || owner.Revision != request.ExpectedRevision)
-            return new(Error: "revision_conflict");
+            return new Intent(Error: "revision_conflict");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT FROM cerberus.vault_access_session WHERE account_id={owner.Id} AND handle_verifier={request.AccessVerifier} FOR UPDATE", ct);
         var stamp = Guid.NewGuid();
         // This guard admits the account-wide session for the outer transaction.
@@ -75,11 +76,11 @@ public sealed class AccountDeletionStore(IDbContextFactory<AppDbContext> factory
         if (changed != 1)
         {
             now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync(ct);
-            return new(Error: FreshAuthentication.IsFresh(request.AuthenticationIssuedAt, now) ? "vault_access_denied" : "fresh_authentication_required");
+            return new Intent(Error: FreshAuthentication.IsFresh(request.AuthenticationIssuedAt, now) ? "vault_access_denied" : "fresh_authentication_required");
         }
-        var closed = await new AccountClosureStore(new TransactionContextFactory(factory, db)).RequestAsync(new(request.Actor, request.AuthenticationIssuedAt, request.ExpectedRevision), ct);
+        var closed = await new AccountClosureStore(new TransactionContextFactory(factory, db)).RequestAsync(new AccountClosureRequest(request.Actor, request.AuthenticationIssuedAt, request.ExpectedRevision), ct);
         if (closed.Error is not null)
-            return new(Error: closed.Error);
+            return new Intent(Error: closed.Error);
         var before = JsonNode.Parse(await AccountLifecycleSnapshot.ReadAsync(db, owner.Id, roots, [], false, ct))!;
         var closedOwner = JsonSerializer.Serialize(await db.Accounts.AsNoTracking().SingleAsync(x => x.Id == owner.Id, ct));
         var at = closed.Details!.ClosureRequestedAt;
@@ -87,7 +88,7 @@ public sealed class AccountDeletionStore(IDbContextFactory<AppDbContext> factory
         var expectedEntries = await AccountErasure.EntriesAsync(db, owner.PublicId, ct);
         var key = "account-erase/" + owner.PublicId;
         if (await db.RetentionWorkItems.AnyAsync(x => x.OperationKey == key, ct))
-            return new(Error: "persistence_unavailable");
+            return new Intent(Error: "persistence_unavailable");
         var job = new RetentionWorkItem { OperationKey = key, DueAt = at };
         var workId = job.PublicId;
         db.RetentionWorkItems.Add(job);
@@ -119,11 +120,11 @@ public sealed class AccountDeletionStore(IDbContextFactory<AppDbContext> factory
             || persistedRecoverable is null || persistedRecoverable.Id != recoverable.Id || persistedRecoverable.PublicId != recoverableId || recoverableId == Guid.Empty
             || persistedRecoverable.DueAt != closed.Details.ClosureDeadline || persistedRecoverable.Attempts != 0 || persistedRecoverable.CompletedAt != at
             || persistedRecoverable.ClaimToken is not null || persistedRecoverable.ClaimExpiresAt is not null)
-            return new(Error: "persistence_unavailable");
+            return new Intent(Error: "persistence_unavailable");
         var details = new AccountDeletionDetails(owner.PublicId, at, "pending");
         if (!details.IsValid())
-            return new(Error: "persistence_unavailable");
+            return new Intent(Error: "persistence_unavailable");
         await tx.CommitAsync(ct);
-        return new(details, workId);
+        return new Intent(details, workId);
     }
 }

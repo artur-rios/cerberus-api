@@ -20,7 +20,7 @@ public sealed class UploadSyncEditsHandler(ISyncEditsStore store, CerberusOption
         var input = new SyncEditsInput(command.Edits);
         if (!OpaqueAccessHandle.TryHash(command.Access, out var verifier) || !input.IsValid(options.MaxPageSize))
             return output.WithError("validation_failed");
-        var result = await store.UploadAsync(new(command.Actor, verifier, input), cancellationToken);
+        var result = await store.UploadAsync(new SyncEditsRequest(command.Actor, verifier, input), cancellationToken);
         if (result.Error is not null)
             return output.WithError(result.Details is not null || !SyncEditsMessages.StatusCodes.ContainsKey(result.Error)
             ? "persistence_unavailable" : result.Error);

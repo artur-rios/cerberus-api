@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.Swagger;
 
 namespace ArturRios.Cerberus.WebApi.Tests;

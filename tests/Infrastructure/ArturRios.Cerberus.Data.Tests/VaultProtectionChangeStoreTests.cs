@@ -362,15 +362,15 @@ public class VaultProtectionChangeStoreTests(PostgresFixture fixture) : IClassFi
         db.VaultProtections.Add(new VaultProtection { AccountId = a.Id, Material = JsonSerializer.SerializeToUtf8Bytes(client.Material, ProtectionFixture.Json) });
         db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = a.Id, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
-        return new(actor, id, a.Id, verifier, raw);
+        return new State(actor, id, a.Id, verifier, raw);
     }
     private static ProtectionChange Change(State s, ProtectionFixture client, string mode = "rewrap") => new(s.Id, 1, 3, mode, client.Rewrap(), mode == "rewrap" ? [] :
-        [new("account", s.Id, 3, new("cerberus-content-v1", 6, ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(12)), "BAUG", ProtectionFixture.Encode(new byte[16])))]);
+        [new ContentReplacement("account", s.Id, 3, new EncryptedEnvelope("cerberus-content-v1", 6, ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(32)), ProtectionFixture.Encode(RandomNumberGenerator.GetBytes(12)), "BAUG", ProtectionFixture.Encode(new byte[16])))]);
     private async Task<ProtectionChangeRequest> Request(State s, ProtectionFixture client, ProtectionChange change, string operation = "change-protection")
     {
         var raw = JsonSerializer.SerializeToUtf8Bytes(change, ProtectionFixture.Json);
         var c = (await new VaultProtectionStore(fixture).ChallengeAsync(s.Actor, operation, ProtocolBinary.Encode(SHA256.HashData(raw)), default)).Data!;
-        return new(s.Actor, s.Verifier, c.ChallengeId, client.Sign(c), raw, change);
+        return new ProtectionChangeRequest(s.Actor, s.Verifier, c.ChallengeId, client.Sign(c), raw, change);
     }
     private async Task<VaultProofChallenge> Challenge(Guid id)
     { await using var db = fixture.CreateContext(); return JsonSerializer.Deserialize<VaultProofChallenge>((await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == id)).Challenge, ProtectionFixture.Json)!; }

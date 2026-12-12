@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
@@ -127,8 +128,8 @@ public class ProtectionChangeTests
         var grant = Guid.NewGuid();
         c = c with
         {
-            ContentReplacements = [.. c.ContentReplacements, new(kind, id, 1, c.ContentReplacements[0].Envelope)],
-            GrantReplacements = [new(grant, 1, client.WrapGrant(c.AccountId, id, grant, Guid.NewGuid(), client.Material.RecipientKey, 2, 2))]
+            ContentReplacements = [.. c.ContentReplacements, new ContentReplacement(kind, id, 1, c.ContentReplacements[0].Envelope)],
+            GrantReplacements = [new CollectionGrantReplacement(grant, 1, client.WrapGrant(c.AccountId, id, grant, Guid.NewGuid(), client.Material.RecipientKey, 2, 2))]
         };
         Assert.True(c.IsValid());
     }
@@ -154,7 +155,7 @@ public class ProtectionChangeTests
         if (kind == "rewrapGrant")
             c = c with { Mode = "rewrap", ContentReplacements = [] };
         if (kind == "resourceWrappers")
-            c = c with { ContentReplacements = [.. c.ContentReplacements, new("record", id, 1, c.ContentReplacements[0].Envelope, new("Master", client.Material.UnlockVerifier, client.Wrap(c.AccountId, "record", id, Guid.NewGuid()), null))] };
+            c = c with { ContentReplacements = [.. c.ContentReplacements, new ContentReplacement("record", id, 1, c.ContentReplacements[0].Envelope, new ProfileKeyWrappers("Master", client.Material.UnlockVerifier, client.Wrap(c.AccountId, "record", id, Guid.NewGuid()), null))] };
         Assert.False(c.IsValid());
     }
 
@@ -162,6 +163,6 @@ public class ProtectionChangeTests
     {
         var id = Guid.NewGuid();
         var envelope = new EncryptedEnvelope("cerberus-content-v1", 2, ProtectionFixture.Encode(new byte[32]), ProtectionFixture.Encode(new byte[12]), "AQID", ProtectionFixture.Encode(new byte[16]));
-        return new(id, 1, 3, mode, client.Rewrap(), mode == "rewrap" ? [] : [new("account", id, 3, envelope)]);
+        return new ProtectionChange(id, 1, 3, mode, client.Rewrap(), mode == "rewrap" ? [] : [new ContentReplacement("account", id, 3, envelope)]);
     }
 }

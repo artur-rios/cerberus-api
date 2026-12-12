@@ -32,7 +32,7 @@ public sealed class ListRecordsHandler(IRecordListStore store, CerberusOptions o
             after = cursor.After;
             boundary = cursor.Boundary;
         }
-        var result = await store.ListAsync(new(query.Actor, verifier, size, after, boundary), cancellationToken);
+        var result = await store.ListAsync(new RecordListRequest(query.Actor, verifier, size, after, boundary), cancellationToken);
         if (result?.Error is not null)
             return output.WithError(result.Data is not null ? "persistence_unavailable" : RecordListMessages.SafeError(result.Error));
         var page = result?.Data;
@@ -52,7 +52,7 @@ public sealed class ListRecordsHandler(IRecordListStore store, CerberusOptions o
         }
         if (page.HasMore && previous >= page.Boundary)
             return output.WithError("persistence_unavailable");
-        var next = page.HasMore ? cursors.Encode(new(query.Actor, verifier, size, previous, page.Boundary)) : null;
+        var next = page.HasMore ? cursors.Encode(new RecordListContinuation(query.Actor, verifier, size, previous, page.Boundary)) : null;
         return output.WithData(new RecordListOutput(items, next)).WithMessage("records_found");
     }
 }

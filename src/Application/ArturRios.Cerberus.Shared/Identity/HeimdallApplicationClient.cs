@@ -61,7 +61,7 @@ public sealed class HeimdallApplicationClient(HttpClient client, CerberusOptions
                 || live.ApplicationId != expected.ApplicationId || live.ScopeId != expected.ScopeId || live.CredentialId != expected.CredentialId || live.ExpiresAt != expected.ExpiresAt)
                 return s_unavailable;
             // The network wait cannot turn an expired token into current authority.
-            return await tokens.ValidateAsync(token) is null ? s_denied : new(expected);
+            return await tokens.ValidateAsync(token) is null ? s_denied : new HeimdallApplicationAuthentication(expected);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return s_unavailable; }
         catch (Exception e) when (e is HttpRequestException or JsonException or IOException) { return s_unavailable; }

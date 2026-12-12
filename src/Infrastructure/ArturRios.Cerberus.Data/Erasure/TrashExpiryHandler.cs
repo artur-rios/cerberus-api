@@ -95,7 +95,7 @@ public sealed class TrashExpiryHandler(IDbContextFactory<AppDbContext> factory, 
         TrashErasureInventory.Validate(targets);
         if (targets.Length != entries.Count || targets.Any(x => x.DeletedAt != operation.DeletedAt || x.PurgeAt != operation.PurgeAt))
             throw new InvalidOperationException("Retained expiry state changed.");
-        return new(operation, targets);
+        return new Selection(operation, targets);
     }
     private static async Task<IReadOnlyList<ErasureEntry>> EntriesAsync(AppDbContext db, Selection selection, CancellationToken ct)
     {
@@ -106,7 +106,7 @@ public sealed class TrashExpiryHandler(IDbContextFactory<AppDbContext> factory, 
             var marker = await db.TerminalErasures.AsNoTracking().SingleOrDefaultAsync(x => x.ResourceKind == kind && x.ResourceId == id, ct);
             if (marker is null)
                 throw new InvalidOperationException("Typed retained expiry intent is required.");
-            entries.Add(new(id, kind, marker.DeletedAt));
+            entries.Add(new ErasureEntry(id, kind, marker.DeletedAt));
         }
         return entries;
     }

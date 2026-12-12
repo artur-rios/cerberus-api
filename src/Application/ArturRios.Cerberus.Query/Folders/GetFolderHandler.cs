@@ -16,7 +16,7 @@ public sealed class GetFolderHandler(IFolderReadStore store) : IQueryHandlerAsyn
             return output.WithError("vault_access_required");
         if (query.FolderId == Guid.Empty || !OpaqueAccessHandle.TryHash(query.Access, out var verifier))
             return output.WithError("validation_failed");
-        var result = await store.ReadAsync(new(query.Actor, verifier, query.FolderId), cancellationToken);
+        var result = await store.ReadAsync(new FolderReadRequest(query.Actor, verifier, query.FolderId), cancellationToken);
         if (result?.Error is not null)
             return output.WithError(result.Data is not null ? "persistence_unavailable" : FolderReadMessages.SafeError(result.Error));
         var data = result?.Data;

@@ -39,7 +39,7 @@ public class EmptyTrashHandlerTests
     {
         using var ct = new CancellationTokenSource();
         var store = new Mock<ITrashEmptyStore>(MockBehavior.Strict);
-        store.Setup(s => s.EmptyAsync(new(s_actor, Verifier, 1), ct.Token)).ReturnsAsync(new VaultResult<TrashEmptyDetails>(Details(count)));
+        store.Setup(s => s.EmptyAsync(new TrashEmptyRequest(s_actor, Verifier, 1), ct.Token)).ReturnsAsync(new VaultResult<TrashEmptyDetails>(Details(count)));
         var r = await Handler(store).HandleAsync(Command(), ct.Token);
         Assert.True(r.Success);
         Assert.Contains("trash_emptied", r.Messages);
@@ -59,7 +59,7 @@ public class EmptyTrashHandlerTests
     [InlineData("revision_conflict")]
     [InlineData("persistence_unavailable")]
     public async Task GivenSafeStoreFailure_WhenEmptying_ThenStableErrorWithoutData(string error)
-    { var r = await Handler(Store(new(Error: error))).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var r = await Handler(Store(new VaultResult<TrashEmptyDetails>(Error: error))).HandleAsync(Command()); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("nullResult")]
     [InlineData("nullData")]
@@ -69,7 +69,7 @@ public class EmptyTrashHandlerTests
     [InlineData("withData")]
     public async Task GivenBrokenStoreContract_WhenEmptying_Then503WithoutPrivateDetails(string damage)
     {
-        VaultResult<TrashEmptyDetails>? response = damage switch { "nullResult" => null, "nullData" => new(), "unknown" => new(Error: "SELECT private credentials failed"), "successError" => new(Error: "trash_emptied"), "authError" => new(Error: "authentication_required"), _ => new(Details(), "not_found") };
+        VaultResult<TrashEmptyDetails>? response = damage switch { "nullResult" => null, "nullData" => new VaultResult<TrashEmptyDetails>(), "unknown" => new VaultResult<TrashEmptyDetails>(Error: "SELECT private credentials failed"), "successError" => new VaultResult<TrashEmptyDetails>(Error: "trash_emptied"), "authError" => new VaultResult<TrashEmptyDetails>(Error: "authentication_required"), _ => new VaultResult<TrashEmptyDetails>(Details(), "not_found") };
         var r = await Handler(Store(response!)).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
@@ -101,17 +101,17 @@ public class EmptyTrashHandlerTests
             "nullCounts" => null!,
             "emptyCounts" => [],
             "missingKind" => [.. d.Counts.Take(3)],
-            "extraKind" => [.. d.Counts, new("grant", 1)],
+            "extraKind" => [.. d.Counts, new TrashPurgedCount("grant", 1)],
             "duplicateKind" => [d.Counts[0], d.Counts[0], d.Counts[2], d.Counts[3]],
             "nullCount" => [null!, .. d.Counts.Skip(1)],
-            "unknownKind" => [new("grant", 1), .. d.Counts.Skip(1)],
-            "caseKind" => [new("Record", 1), .. d.Counts.Skip(1)],
-            "negativeCount" => [new("record", -1), .. d.Counts.Skip(1)],
-            "unsafeCount" => [new("record", ProtocolBinary.MaxInteger + 1), .. d.Counts.Skip(1)],
+            "unknownKind" => [new TrashPurgedCount("grant", 1), .. d.Counts.Skip(1)],
+            "caseKind" => [new TrashPurgedCount("Record", 1), .. d.Counts.Skip(1)],
+            "negativeCount" => [new TrashPurgedCount("record", -1), .. d.Counts.Skip(1)],
+            "unsafeCount" => [new TrashPurgedCount("record", ProtocolBinary.MaxInteger + 1), .. d.Counts.Skip(1)],
             _ => d.Counts
         };
         d = d with { AccountId = damage == "account" ? Guid.Empty : s_account, PurgedAt = damage switch { "time" => default, "precision" => s_time.AddTicks(1), "offset" => s_time.ToOffset(TimeSpan.FromHours(1)), _ => s_time }, Counts = counts, TotalPurged = damage switch { "negativeTotal" => -1, "unsafeTotal" => ProtocolBinary.MaxInteger + 1, "mismatch" => 2, _ => 1 } };
-        var r = await Handler(Store(new(d))).HandleAsync(Command());
+        var r = await Handler(Store(new VaultResult<TrashEmptyDetails>(d))).HandleAsync(Command());
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
@@ -125,7 +125,7 @@ public class EmptyTrashHandlerTests
         if (kind == "caller")
             ct.Cancel();
         else
-            store.Setup(s => s.EmptyAsync(new(s_actor, Verifier, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
+            store.Setup(s => s.EmptyAsync(new TrashEmptyRequest(s_actor, Verifier, 1), ct.Token)).ThrowsAsync(new OperationCanceledException(ct.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(store).HandleAsync(Command(), ct.Token));
     }
     [UnitTheory]
@@ -142,7 +142,7 @@ public class EmptyTrashHandlerTests
     public void GivenEmptyTrashMessages_WhenMapping_ThenStableSuccessAndAllRequiredFailureStatuses()
     { var x = EmptyTrashMessages.StatusCodes; Assert.Equal(200, x["trash_emptied"]); Assert.Equal(400, x["validation_failed"]); Assert.Equal(401, x["authentication_required"]); Assert.Equal(401, x["vault_access_required"]); Assert.Equal(403, x["vault_access_denied"]); Assert.Equal(404, x["not_found"]); Assert.Equal(409, x["revision_conflict"]); Assert.Equal(503, x["identity_unavailable"]); Assert.Equal(503, x["persistence_unavailable"]); Assert.Equal(9, x.Count); }
     private static EmptyTrashCommand Command() { var c = new EmptyTrashCommand { ExpectedRevision = 1 }; c.SetContext(s_actor, Access); return c; }
-    private static TrashEmptyDetails Details(long count = 1) => new(s_account, s_time, [new("record", count), new("folder", 0), new("collection", 0), new("profile", 0)], count);
-    private static Mock<ITrashEmptyStore> Store(VaultResult<TrashEmptyDetails> value) { var s = new Mock<ITrashEmptyStore>(MockBehavior.Strict); s.Setup(x => x.EmptyAsync(new(s_actor, Verifier, 1), It.IsAny<CancellationToken>())).ReturnsAsync(value); return s; }
+    private static TrashEmptyDetails Details(long count = 1) => new(s_account, s_time, [new TrashPurgedCount("record", count), new TrashPurgedCount("folder", 0), new TrashPurgedCount("collection", 0), new TrashPurgedCount("profile", 0)], count);
+    private static Mock<ITrashEmptyStore> Store(VaultResult<TrashEmptyDetails> value) { var s = new Mock<ITrashEmptyStore>(MockBehavior.Strict); s.Setup(x => x.EmptyAsync(new TrashEmptyRequest(s_actor, Verifier, 1), It.IsAny<CancellationToken>())).ReturnsAsync(value); return s; }
     private static EmptyTrashHandler Handler(Mock<ITrashEmptyStore> store) => new(new EmptyTrashValidator(), store.Object);
 }

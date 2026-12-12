@@ -52,7 +52,7 @@ public class SetOfflinePolicyHandlerTests
     [InlineData("persistence_unavailable")]
     public async Task GivenRejectedUpdate_WhenHandling_ThenReturnOnlyStableError(string error)
     {
-        var output = await Handler(new(Error: error)).HandleAsync(Command());
+        var output = await Handler(new OfflinePolicyReadResult(Error: error)).HandleAsync(Command());
         Assert.Contains(error, output.Errors);
         Assert.Null(output.Data);
     }
@@ -71,7 +71,7 @@ public class SetOfflinePolicyHandlerTests
         store.Setup(x => x.UpdateAsync(It.Is<OfflinePolicyUpdateRequest>(r => r.IdentityId == s_identity
             && r.Verifier == "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
             && r.ExpectedPolicyRevision == 1 && r.RenewalEnabled == enabled && r.RenewalInterval == command.RenewalInterval),
-            It.IsAny<CancellationToken>())).ReturnsAsync(new OfflinePolicyReadResult(new(enabled, command.RenewalInterval, 2, 3)));
+            It.IsAny<CancellationToken>())).ReturnsAsync(new OfflinePolicyReadResult(new OfflinePolicySnapshot(enabled, command.RenewalInterval, 2, 3)));
         var output = await new SetOfflinePolicyHandler(new SetOfflinePolicyValidator(), store.Object, new Clock()).HandleAsync(command);
         Assert.True(output.Success);
         Assert.Equal(enabled, output.Data!.RenewalEnabled);
@@ -88,7 +88,7 @@ public class SetOfflinePolicyHandlerTests
     [InlineData("interval")]
     public async Task GivenIncompleteOrMismatchedStoreOutcome_WhenHandling_ThenFailClosed(string invalid)
     {
-        var result = new OfflinePolicyReadResult(invalid == "empty" ? null : new(
+        var result = new OfflinePolicyReadResult(invalid == "empty" ? null : new OfflinePolicySnapshot(
             invalid != "enabled", invalid == "interval" ? TimeSpan.FromHours(2) : TimeSpan.FromHours(24),
             invalid == "revision" ? 3 : 2, invalid == "generation" ? 0 : 3));
         var output = await Handler(result).HandleAsync(Command());
@@ -101,7 +101,7 @@ public class SetOfflinePolicyHandlerTests
     {
         var command = Command();
         command.ExpectedPolicyRevision = 9007199254740991;
-        var output = await Handler(new(new(true, TimeSpan.FromHours(24), 9007199254740992, 3))).HandleAsync(command);
+        var output = await Handler(new OfflinePolicyReadResult(new OfflinePolicySnapshot(true, TimeSpan.FromHours(24), 9007199254740992, 3))).HandleAsync(command);
         Assert.Contains("persistence_unavailable", output.Errors);
         Assert.Null(output.Data);
     }
@@ -111,7 +111,7 @@ public class SetOfflinePolicyHandlerTests
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new()).HandleAsync(Command(), cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler(new OfflinePolicyReadResult()).HandleAsync(Command(), cancellation.Token));
     }
 
     private static SetOfflinePolicyCommand Command()
@@ -124,7 +124,7 @@ public class SetOfflinePolicyHandlerTests
     {
         var store = new Mock<IOfflinePolicyUpdateStore>(MockBehavior.Strict);
         store.Setup(x => x.UpdateAsync(It.IsAny<OfflinePolicyUpdateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
-        return new(new SetOfflinePolicyValidator(), store.Object, new Clock());
+        return new SetOfflinePolicyHandler(new SetOfflinePolicyValidator(), store.Object, new Clock());
     }
     private sealed class Clock : TimeProvider
     {

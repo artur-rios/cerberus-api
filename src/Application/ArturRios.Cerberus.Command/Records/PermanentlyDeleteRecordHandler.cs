@@ -1,5 +1,4 @@
 using ArturRios.Cerberus.Domain.Access;
-using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Mediator.Command.Interfaces;
 using ArturRios.Output;
@@ -20,7 +19,7 @@ public sealed class PermanentlyDeleteRecordHandler(IValidator<PermanentlyDeleteR
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.DeleteAsync(new(command.Actor, verifier, command.RecordId, command.ExpectedRevision), cancellationToken);
+        var result = await store.DeleteAsync(new RecordPermanentDeleteRequest(command.Actor, verifier, command.RecordId, command.ExpectedRevision), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

@@ -11,7 +11,6 @@ using ArturRios.Mediator.Command;
 using ArturRios.Mediator.Query;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -129,7 +128,7 @@ public sealed class OpenApiErrorBodyContractTests
         var document = OpenApiBodies.Document();
         var operations = document["paths"]!.AsObject().SelectMany(path => path.Value!.AsObject().Select(operation => (path.Key, operation.Key, operation.Value!))).ToArray();
         Assert.Equal(64, operations.Length);
-        foreach (var (path, method, operation) in operations)
+        foreach (var (_, _, operation) in operations)
         {
             var response = operation["responses"]!["413"];
             Assert.NotNull(response);

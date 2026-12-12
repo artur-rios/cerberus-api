@@ -18,16 +18,16 @@ public class GetProfileHandlerTests
     [InlineData("access", "validation_failed")]
     [InlineData("target", "validation_failed")]
     public async Task GivenInvalidTrustedContext_WhenGettingProfile_ThenRejectBeforeStore(string kind, string error)
-    { var store = new Mock<IProfileReadStore>(MockBehavior.Strict); var r = await new GetProfileHandler(store.Object).HandleAsync(new(kind == "actor" ? Guid.Empty : s_actor, kind == "missing" ? null : kind == "access" ? "bad" : Access, kind == "target" ? Guid.Empty : s_target)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); store.VerifyNoOtherCalls(); }
+    { var store = new Mock<IProfileReadStore>(MockBehavior.Strict); var r = await new GetProfileHandler(store.Object).HandleAsync(new GetProfileQuery(kind == "actor" ? Guid.Empty : s_actor, kind == "missing" ? null : kind == "access" ? "bad" : Access, kind == "target" ? Guid.Empty : s_target)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); store.VerifyNoOtherCalls(); }
     [UnitFact]
     public async Task GivenAuthorizedOpaqueProfileAndVisibleLinks_WhenGetting_ThenReturnExactPublicData()
-    { var data = Details(); var r = await Handler(new(data)).HandleAsync(new(s_actor, Access, s_target)); Assert.True(r.Success); Assert.Equal(s_target, r.Data!.ProfileId); Assert.Equal(data.Profile.Revision, r.Data.Revision); Assert.Equal(data.Profile.ServerSequence, r.Data.ServerSequence); Assert.Equal(data.Profile.EditedAt, r.Data.EditedAt); Assert.Equal(JsonSerializer.Deserialize<EncryptedEnvelope>(data.Profile.Envelope, ProtectionFixture.Json), r.Data.Envelope); Assert.Equal(JsonSerializer.Deserialize<ProfileKeyWrappers>(data.Profile.KeyWrappers, ProtectionFixture.Json), r.Data.KeyWrappers); Assert.Equal(data.RecordIds, r.Data.RecordIds); Assert.Equal(data.FolderIds, r.Data.FolderIds); Assert.Equal(data.CollectionIds, r.Data.CollectionIds); }
+    { var data = Details(); var r = await Handler(new VaultResult<ProfileReadDetails>(data)).HandleAsync(new GetProfileQuery(s_actor, Access, s_target)); Assert.True(r.Success); Assert.Equal(s_target, r.Data!.ProfileId); Assert.Equal(data.Profile.Revision, r.Data.Revision); Assert.Equal(data.Profile.ServerSequence, r.Data.ServerSequence); Assert.Equal(data.Profile.EditedAt, r.Data.EditedAt); Assert.Equal(JsonSerializer.Deserialize<EncryptedEnvelope>(data.Profile.Envelope, ProtectionFixture.Json), r.Data.Envelope); Assert.Equal(JsonSerializer.Deserialize<ProfileKeyWrappers>(data.Profile.KeyWrappers, ProtectionFixture.Json), r.Data.KeyWrappers); Assert.Equal(data.RecordIds, r.Data.RecordIds); Assert.Equal(data.FolderIds, r.Data.FolderIds); Assert.Equal(data.CollectionIds, r.Data.CollectionIds); }
     [UnitTheory]
     [InlineData("not_found")]
     [InlineData("vault_access_denied")]
     [InlineData("persistence_unavailable")]
     public async Task GivenStoreFailure_WhenGetting_ThenNoCiphertextOrLinks(string error)
-    { var r = await Handler(new(Error: error)).HandleAsync(new(s_actor, Access, s_target)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
+    { var r = await Handler(new VaultResult<ProfileReadDetails>(Error: error)).HandleAsync(new GetProfileQuery(s_actor, Access, s_target)); Assert.Contains(error, r.Errors); Assert.Null(r.Data); }
     [UnitTheory]
     [InlineData("missing")]
     [InlineData("nullProfile")]
@@ -91,16 +91,16 @@ public class GetProfileHandlerTests
         };
         d = d with { Profile = p };
         d = kind switch { "nullRecords" => d with { RecordIds = null! }, "nullFolders" => d with { FolderIds = null! }, "nullCollections" => d with { CollectionIds = null! }, "emptyId" => d with { RecordIds = [Guid.Empty] }, "duplicateId" => d with { CollectionIds = [s_target, s_target] }, _ => d };
-        var r = await Handler(kind == "missing" ? new() : new(d)).HandleAsync(new(s_actor, Access, s_target));
+        var r = await Handler(kind == "missing" ? new VaultResult<ProfileReadDetails>() : new VaultResult<ProfileReadDetails>(d)).HandleAsync(new GetProfileQuery(s_actor, Access, s_target));
         Assert.Contains("persistence_unavailable", r.Errors);
         Assert.Null(r.Data);
     }
     [UnitFact]
     public async Task GivenCancellation_WhenGetting_ThenPropagate()
-    { using var c = new CancellationTokenSource(); c.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new GetProfileHandler(new Mock<IProfileReadStore>(MockBehavior.Strict).Object).HandleAsync(new(s_actor, Access, s_target), c.Token)); }
+    { using var c = new CancellationTokenSource(); c.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new GetProfileHandler(new Mock<IProfileReadStore>(MockBehavior.Strict).Object).HandleAsync(new GetProfileQuery(s_actor, Access, s_target), c.Token)); }
     private static GetProfileHandler Handler(VaultResult<ProfileReadDetails> result)
-    { var s = new Mock<IProfileReadStore>(MockBehavior.Strict); s.Setup(x => x.ReadAsync(new(s_actor, Verifier, s_target), It.IsAny<CancellationToken>())).ReturnsAsync(result); return new(s.Object); }
+    { var s = new Mock<IProfileReadStore>(MockBehavior.Strict); s.Setup(x => x.ReadAsync(new ProfileReadRequest(s_actor, Verifier, s_target), It.IsAny<CancellationToken>())).ReturnsAsync(result); return new GetProfileHandler(s.Object); }
     private static ProfileReadDetails Details()
-    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"); return new(new(s_target, 1, 7, DateTimeOffset.FromUnixTimeSeconds(1780000000), Bytes(envelope), Bytes(new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, f.Wrap(Guid.NewGuid(), "profile", s_target, s_actor), null))), [Guid.NewGuid()], [Guid.NewGuid()], [Guid.NewGuid()]); }
+    { using var f = new ProtectionFixture(); using var scoped = new ProtectionFixture(); var envelope = new EncryptedEnvelope("cerberus-content-v1", 1, Access, "AAAAAAAAAAAAAAAA", "AQID", "AAAAAAAAAAAAAAAAAAAAAA"); return new ProfileReadDetails(new ProfileListRow(s_target, 1, 7, DateTimeOffset.FromUnixTimeSeconds(1780000000), Bytes(envelope), Bytes(new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, f.Wrap(Guid.NewGuid(), "profile", s_target, s_actor), null))), [Guid.NewGuid()], [Guid.NewGuid()], [Guid.NewGuid()]); }
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
 }

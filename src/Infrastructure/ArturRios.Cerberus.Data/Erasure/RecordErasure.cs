@@ -23,7 +23,7 @@ internal static class RecordErasure
             // Expiry is tested by this mutation's statement timestamp, not a
             // preceding SELECT. The row lock also fences concurrent token theft.
             var guard = " AND EXISTS(SELECT FROM cerberus.terminal_erasure terminal WHERE terminal.resource_kind='record' AND terminal.resource_id=@terminal_id)";
-            var args = parameters.Append<object>(new NpgsqlParameter("terminal_id", id)).ToList();
+            var args = parameters.Append(new NpgsqlParameter("terminal_id", id)).ToList();
             if (claim is not null)
             {
                 guard += " AND EXISTS(SELECT FROM cerberus.retention_work_item authority WHERE authority.public_id=@work_id AND authority.claim_token=@claim_token AND authority.operation_key=@work_key AND authority.completed_at IS NULL AND authority.claim_expires_at>statement_timestamp())";

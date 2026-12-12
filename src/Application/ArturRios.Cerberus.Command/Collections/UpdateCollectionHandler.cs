@@ -24,7 +24,7 @@ public sealed class UpdateCollectionHandler(IValidator<UpdateCollectionCommand> 
             return output.WithError("validation_failed");
 
         var result = await store.UpdateAsync(
-            new(command.Actor, verifier, command.CollectionId, command.ToInput()), cancellationToken);
+            new CollectionUpdateRequest(command.Actor, verifier, command.CollectionId, command.ToInput()), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

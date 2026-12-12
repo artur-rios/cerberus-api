@@ -117,7 +117,7 @@ public static class ContractRegistration
         {
             if (schema is not OpenApiSchema { Properties: not null } target)
                 return;
-            if (context.Type == typeof(ArturRios.Cerberus.Command.Sync.UploadSyncEditsCommand))
+            if (context.Type == typeof(Command.Sync.UploadSyncEditsCommand))
             {
                 var edits = (OpenApiSchema)target.Properties["edits"];
                 edits.Type = JsonSchemaType.Array;
@@ -139,13 +139,13 @@ public static class ContractRegistration
                 target.Required = target.Properties.Keys.ToHashSet(StringComparer.Ordinal);
                 return;
             }
-            if (context.Type == typeof(ArturRios.Cerberus.Command.Accounts.AccountClosureOutput)
-                || context.Type == typeof(ArturRios.Cerberus.Command.Accounts.AccountClosureCancellationOutput)
-                || context.Type == typeof(ArturRios.Cerberus.Command.Accounts.AccountDeletionOutput)
-                || context.Type == typeof(ArturRios.Cerberus.Domain.Accounts.AccountClosureRecoveryDetails))
+            if (context.Type == typeof(Command.Accounts.AccountClosureOutput)
+                || context.Type == typeof(Command.Accounts.AccountClosureCancellationOutput)
+                || context.Type == typeof(Command.Accounts.AccountDeletionOutput)
+                || context.Type == typeof(AccountClosureRecoveryDetails))
             {
                 target.Required = target.Properties.Keys.ToHashSet(StringComparer.Ordinal);
-                if (context.Type == typeof(ArturRios.Cerberus.Command.Accounts.AccountDeletionOutput))
+                if (context.Type == typeof(Command.Accounts.AccountDeletionOutput))
                     target.Properties["state"] = new OpenApiSchema { Type = JsonSchemaType.String, Enum = [JsonValue.Create("completed"), JsonValue.Create("pending")] };
                 return;
             }
@@ -169,7 +169,7 @@ public static class ContractRegistration
                 target.Required = target.Properties.Keys.ToHashSet(StringComparer.Ordinal);
                 return;
             }
-            if (context.Type == typeof(ArturRios.Cerberus.Command.Authentication.ClosureRecoveryAuthenticationOutput))
+            if (context.Type == typeof(Command.Authentication.ClosureRecoveryAuthenticationOutput))
             {
                 // OAS 3.1's nullable reference: the reference or null.
                 target.Properties["account"] = new OpenApiSchema { AnyOf = [target.Properties["account"], NullValue()] };

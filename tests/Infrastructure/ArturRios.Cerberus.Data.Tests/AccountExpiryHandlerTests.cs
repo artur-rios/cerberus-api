@@ -14,7 +14,7 @@ public partial class AccountDeletionStoreTests
     private IRetentionExecutor ExpiryExecutor(IErasureLedger? ledger = null, IDbContextFactory<AppDbContext>? factory = null) => new RetentionExecutor([new AccountExpiryHandler(factory ?? fixture, ledger ?? Ledger)]);
     private async Task<RetentionClaim> ExpiredClosure(World w, bool future = false)
     {
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var db = fixture.CreateContext();
         var now = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp() AS \"Value\"").SingleAsync();
         var due = now.AddSeconds(future ? 3600 : -1);
@@ -31,7 +31,7 @@ public partial class AccountDeletionStoreTests
         var claim = await ExpiredClosure(w);
         await using var db = fixture.CreateContext();
         var foreign = await Foreign(db, w);
-        db.RetentionWorkItems.Add(new() { OperationKey = "account-erase/" + w.Owner.AccountId, DueAt = DateTimeOffset.UtcNow.AddDays(1) });
+        db.RetentionWorkItems.Add(new RetentionWorkItem { OperationKey = "account-erase/" + w.Owner.AccountId, DueAt = DateTimeOffset.UtcNow.AddDays(1) });
         await db.SaveChangesAsync();
         await ExpiryExecutor().ExecuteAsync(claim, default);
         await Purged(db, w);
@@ -66,7 +66,7 @@ public partial class AccountDeletionStoreTests
         Assert.True(await db.Records.AnyAsync(x => x.Id == w.Owned.Record.Id));
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == w.Owner.AccountId));
         Assert.Equal(partial ? 1 : 0, Directory.GetFiles(_directory, "*.json").Length);
-        Assert.Equal("authentication_required", (await new AccountClosureRecoveryStore(fixture).ReadAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default)).Error);
+        Assert.Equal("authentication_required", (await new AccountClosureRecoveryStore(fixture).ReadAsync(new AccountClosureRecoveryRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), default)).Error);
         await db.RetentionWorkItems.Where(x => x.PublicId == claim.WorkId).ExecuteUpdateAsync(x => x.SetProperty(j => j.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         var retry = Assert.IsType<RetentionClaim>(await new RetentionWorkStore(fixture).TryClaimAsync(claim.WorkId, DateTimeOffset.UnixEpoch, TimeSpan.FromMinutes(5), default));
         await ExpiryExecutor().ExecuteAsync(retry, default);

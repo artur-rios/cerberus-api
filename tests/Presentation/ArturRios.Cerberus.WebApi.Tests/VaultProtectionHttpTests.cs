@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -231,7 +232,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/unlock" + (invalid == "query" ? "?owner=untrusted" : ""))
         { Content = new ByteArrayContent(body) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (invalid == "compressed")
             request.Content.Headers.ContentEncoding.Add("gzip");
         if (invalid != "missingHeader")
@@ -344,7 +345,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
     {
         var actor = Guid.NewGuid();
         var id = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
         if (state != "missing")
         {
             await using var db = fixture.Context();
@@ -379,7 +380,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
     private async Task<HttpResponseMessage> Unlock(VaultProofChallenge c, string proof, byte[]? raw = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/vault/unlock") { Content = new ByteArrayContent(raw ?? s_unlockBody) };
-        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add(ChallengeHeader, c.ChallengeId.ToString());
         request.Headers.Add(ProofHeader, proof);
         return await Gateway.Client.SendAsync(request);
@@ -397,7 +398,7 @@ public class VaultProtectionHttpTests(RegistrationApiFixture fixture, SharedApiH
     {
         var claims = new List<Claim> { new("id", actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (freshness != "missing")
-            claims.Add(new("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
+            claims.Add(new Claim("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims,
             DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
     }

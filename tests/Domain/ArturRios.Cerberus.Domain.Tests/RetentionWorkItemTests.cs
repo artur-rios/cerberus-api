@@ -1,10 +1,11 @@
+using System.Globalization;
 using ArturRios.Cerberus.Domain.Operations;
 
 namespace ArturRios.Cerberus.Domain.Tests;
 
 public class RetentionWorkItemTests
 {
-    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-07T00:00:00Z");
+    private static readonly DateTimeOffset s_now = DateTimeOffset.Parse("2026-10-07T00:00:00Z", CultureInfo.InvariantCulture);
 
     [UnitFact]
     public void GivenDueWork_WhenClaiming_ThenHoldAnExclusiveTimedLease()

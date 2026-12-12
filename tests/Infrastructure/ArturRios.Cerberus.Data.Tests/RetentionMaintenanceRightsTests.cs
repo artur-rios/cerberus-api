@@ -1,6 +1,7 @@
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
+using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Shared.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -87,7 +88,7 @@ public partial class RetentionMaintenanceTests
         await AssociationSetup.Profile(fixture, s, keys);
         var items = await AssociationSetup.Items(fixture, foreign);
         var grant = await AssociationSetup.Grant(fixture, foreign, foreignKeys, s, keys, items.Collection);
-        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
+        Assert.Null((await new AccountClosureStore(fixture).RequestAsync(new AccountClosureRequest(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1), default)).Error);
         await using var db = fixture.CreateContext();
         var due = await db.Database.SqlQuery<DateTimeOffset>($"SELECT statement_timestamp()-interval '1 second' AS \"Value\"").SingleAsync();
         await db.Accounts.Where(x => x.Id == s.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.ClosureRequestedAt, due.AddDays(-30)).SetProperty(a => a.ClosurePurgeAt, due));
@@ -131,7 +132,7 @@ public partial class RetentionMaintenanceTests
         if (missing is not null)
         { var revoke = (missing switch { "streamDelete" => "REVOKE DELETE ON cerberus.sync_stream FROM ", "profileUpdate" => "REVOKE UPDATE ON cerberus.profile FROM ", _ => "REVOKE USAGE ON SEQUENCE cerberus.server_sequence FROM " }) + quoted; await db.Database.ExecuteSqlRawAsync(revoke); }
         var connection = new NpgsqlConnectionStringBuilder(db.Database.GetConnectionString()) { Username = role, Password = "fixture-retention-role-password", Pooling = false };
-        return new(connection.ConnectionString);
+        return new RestrictedRetentionFactory(connection.ConnectionString);
     }
     private sealed class RestrictedRetentionFactory(string connection) : IDbContextFactory<AppDbContext>
     { public AppDbContext CreateDbContext() => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options); }

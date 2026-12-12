@@ -103,7 +103,7 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
     public async Task GivenExistingIdentityWithoutOwnershipProof_WhenPosting_ThenNeverLinkByEmail()
     {
         var command = Request();
-        fixture.Users[command.Identity.Email] = new(Guid.NewGuid(), "other-fixture-password");
+        fixture.Users[command.Identity.Email] = new RegistrationApiFixture.User(Guid.NewGuid(), "other-fixture-password");
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", command);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await using var context = fixture.Context();
@@ -114,7 +114,7 @@ public class RegistrationHttpTests(RegistrationApiFixture fixture, SharedApiHost
     public async Task GivenPendingMfa_WhenPosting_ThenRequireCompletionBeforeBinding()
     {
         var command = Request();
-        fixture.Users[command.Identity.Email] = new(Guid.NewGuid(), command.Identity.Password, Mfa: true);
+        fixture.Users[command.Identity.Email] = new RegistrationApiFixture.User(Guid.NewGuid(), command.Identity.Password, Mfa: true);
         using var response = await Gateway.Client.PostAsJsonAsync("/api/accounts", command);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         await using var context = fixture.Context();

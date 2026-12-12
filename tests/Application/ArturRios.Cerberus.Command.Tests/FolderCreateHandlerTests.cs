@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Command.Folders;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Folders;
@@ -44,7 +43,7 @@ public class FolderCreateHandlerTests
         if (kind == "folder")
             c.ParentFolderId = Guid.Empty;
         if (kind == "time")
-            c.EditedAt = new(9, TimeSpan.Zero);
+            c.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
         if (kind == "selfParent")
             c.ParentFolderId = c.FolderId;
         var r = await Handler(new Mock<IFolderCreateStore>(MockBehavior.Strict).Object).HandleAsync(c);
@@ -60,12 +59,12 @@ public class FolderCreateHandlerTests
     public async Task GivenValidCommand_WhenHandling_ThenSendTrustedHashAndReturnOnlyNormalizedPublicMetadata(string kind)
     {
         var c = Command();
-        c.EditedAt = kind == "maximum" ? DateTimeOffset.MaxValue : kind == "minimum" ? new(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
+        c.EditedAt = kind == "maximum" ? DateTimeOffset.MaxValue : kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
         FolderCreateRequest? captured = null;
         CancellationToken received = default;
         using var source = new CancellationTokenSource();
         var store = new Mock<IFolderCreateStore>(MockBehavior.Strict);
-        store.Setup(x => x.CreateAsync(It.IsAny<FolderCreateRequest>(), It.IsAny<CancellationToken>())).Returns<FolderCreateRequest, CancellationToken>((r, t) => { captured = r; received = t; return Task.FromResult(new VaultResult<FolderCreateDetails>(new(c.FolderId, 1, 7, Normalize(c.EditedAt)))); });
+        store.Setup(x => x.CreateAsync(It.IsAny<FolderCreateRequest>(), It.IsAny<CancellationToken>())).Returns<FolderCreateRequest, CancellationToken>((r, t) => { captured = r; received = t; return Task.FromResult(new VaultResult<FolderCreateDetails>(new FolderCreateDetails(c.FolderId, 1, 7, Normalize(c.EditedAt)))); });
         var result = await Handler(store.Object).HandleAsync(c, source.Token);
         Assert.True(result.Success);
         Assert.Contains("folder_created", result.Messages);
@@ -98,7 +97,7 @@ public class FolderCreateHandlerTests
     {
         var c = Command();
         var store = new Mock<IFolderCreateStore>();
-        store.Setup(x => x.CreateAsync(It.IsAny<FolderCreateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<FolderCreateDetails>(new(c.FolderId, 1, 7, Normalize(c.EditedAt)), error));
+        store.Setup(x => x.CreateAsync(It.IsAny<FolderCreateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<FolderCreateDetails>(new FolderCreateDetails(c.FolderId, 1, 7, Normalize(c.EditedAt)), error));
         var r = await Handler(store.Object).HandleAsync(c);
         var expected = error is "secret_internal_error" or "folder_created" or "" ? "persistence_unavailable" : error;
         Assert.False(r.Success);

@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +8,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
@@ -169,7 +172,7 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var before = await ExportSnapshot(s);
         using var request = ExportRequest(s, kind == "revision" ? "{\"expectedRevision\":2}" : "{\"expectedRevision\":1}");
         if (kind == "query")
-            request.RequestUri = new(ExportPath + "?ownerId=forged", UriKind.Relative);
+            request.RequestUri = new Uri(ExportPath + "?ownerId=forged", UriKind.Relative);
         if (kind == "duplicate")
             request.Headers.TryAddWithoutValidation(AccessHeader, s.Handle);
         if (kind is "noAccess" or "badHandle" or "emptyHandle")
@@ -177,11 +180,11 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         if (kind == "noToken")
             request.Headers.Authorization = null;
         if (kind == "badToken")
-            request.Headers.Authorization = new("Bearer", "invalid");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid");
         if (kind == "scope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         if (kind is "emptyBody" or "oversized" or "bom" or "utf8")
-        { request.Content = new ByteArrayContent(kind switch { "emptyBody" => [], "oversized" => Encoding.UTF8.GetBytes(new string(' ', 65537)), "bom" => [239, 187, 191, .. Encoding.UTF8.GetBytes("{\"expectedRevision\":1}")], _ => [0xc3, 0x28] }); request.Content.Headers.ContentType = new("application/json"); }
+        { request.Content = new ByteArrayContent(kind switch { "emptyBody" => [], "oversized" => Encoding.UTF8.GetBytes(new string(' ', 65537)), "bom" => [239, 187, 191, .. Encoding.UTF8.GetBytes("{\"expectedRevision\":1}")], _ => [0xc3, 0x28] }); request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json"); }
         if (kind == "compression")
             request.Content!.Headers.ContentEncoding.Add("gzip");
         if (kind is "noMedia" or "text" or "parameter" or "charset" or "duplicateCharset")
@@ -206,10 +209,10 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         using var request = ExportRequest(s);
         var claims = new List<Claim> { new("id", s.Actor.ToString()), new("roleId", "3"), new("scopeId", RegistrationApiFixture.Scope.ToString()) };
         if (kind != "missing")
-            claims.Add(new("iat", kind == "malformed" ? "invalid" : (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (kind == "old" ? -120 : kind == "future" ? 120 : 0)).ToString(System.Globalization.CultureInfo.InvariantCulture), kind == "malformed" ? ClaimValueTypes.String : ClaimValueTypes.Integer64));
+            claims.Add(new Claim("iat", kind == "malformed" ? "invalid" : (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (kind == "old" ? -120 : kind == "future" ? 120 : 0)).ToString(System.Globalization.CultureInfo.InvariantCulture), kind == "malformed" ? ClaimValueTypes.String : ClaimValueTypes.Integer64));
         if (kind == "duplicate")
-            claims.Add(new("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
-        request.Headers.Authorization = new("Bearer", SignedExportToken(claims));
+            claims.Add(new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SignedExportToken(claims));
         using var response = await Gateway.Client.SendAsync(request);
         await ExportFailure(response, status);
         Assert.Equal(before, await ExportSnapshot(s));
@@ -223,10 +226,10 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var s = await SetupExport();
         var before = await ExportSnapshot(s);
         IEnumerable<Claim> claims = software
-            ? [new("id", Guid.NewGuid().ToString()), new("scopeId", RegistrationApiFixture.Scope.ToString()), new("credentialId", Guid.NewGuid().ToString()), new("tokenKind", "application")]
-            : [new("id", Guid.NewGuid().ToString()), new("roleId", "2"), new("ownedScopeIds", RegistrationApiFixture.Scope.ToString())];
+            ? [new Claim("id", Guid.NewGuid().ToString()), new Claim("scopeId", RegistrationApiFixture.Scope.ToString()), new Claim("credentialId", Guid.NewGuid().ToString()), new Claim("tokenKind", "application")]
+            : [new Claim("id", Guid.NewGuid().ToString()), new Claim("roleId", "2"), new Claim("ownedScopeIds", RegistrationApiFixture.Scope.ToString())];
         using var request = ExportRequest(s);
-        request.Headers.Authorization = new("Bearer", SignedExportToken(claims, software ? "fixture-applications" : "fixture-audience"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SignedExportToken(claims, software ? "fixture-applications" : "fixture-audience"));
         using var response = await Gateway.Client.SendAsync(request);
         await ExportFailure(response, 401);
         Assert.Equal(before, await ExportSnapshot(s));
@@ -242,21 +245,21 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         var recordBytes = EncryptContent(root, accountId, recordId);
         var handle = ProtocolBinary.Encode(RandomNumberGenerator.GetBytes(32));
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(actor, "fixture-password", Deleted: state == "deletedIdentity", IdentityUnavailable: state == "identityUnavailable");
         await using var db = fixture.Context();
         var owner = new Account { PublicId = accountId, HeimdallPublicId = actor, DetailsEnvelope = [11, 13, 17], State = state == "closing" ? AccountState.ClosurePending : AccountState.Active };
         db.Accounts.Add(owner);
         await db.SaveChangesAsync();
         using var protection = new ProtectionFixture();
-        db.VaultProtections.Add(new() { AccountId = owner.Id, Material = JsonSerializer.SerializeToUtf8Bytes(protection.Material, s_exportJson), Revision = 1, KeyEpoch = 1, RecoveryGeneration = 1 });
-        db.VaultAccessSessions.Add(new() { AccountId = owner.Id, HandleVerifier = verifier, ProfileId = state == "selected" ? 777 : null, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-5), ExpiresAt = state == "expired" ? DateTimeOffset.UtcNow.AddHours(-1) : DateTimeOffset.UtcNow.AddHours(1), Revoked = state == "revoked", PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultProtections.Add(new VaultProtection { AccountId = owner.Id, Material = JsonSerializer.SerializeToUtf8Bytes(protection.Material, s_exportJson), Revision = 1, KeyEpoch = 1, RecoveryGeneration = 1 });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = owner.Id, HandleVerifier = verifier, ProfileId = state == "selected" ? 777 : null, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-5), ExpiresAt = state == "expired" ? DateTimeOffset.UtcNow.AddHours(-1) : DateTimeOffset.UtcNow.AddHours(1), Revoked = state == "revoked", PolicyRevision = 1, RevocationGeneration = 1 });
         var edited = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var record = new VaultRecord { AccountId = owner.Id, PublicId = recordId, Envelope = recordBytes, EditedAt = edited };
         db.Records.Add(record);
         for (var i = 0; i < extraRecords; i++)
-            db.Records.Add(new() { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [21, 23, 29], EditedAt = edited });
+            db.Records.Add(new VaultRecord { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [21, 23, 29], EditedAt = edited });
         if (state == "terminal")
-            db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = accountId, DeletedAt = edited });
+            db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = accountId, DeletedAt = edited });
         await db.SaveChangesAsync();
         long foreignId = 0;
         var foreignProfile = Guid.Empty;
@@ -268,8 +271,8 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
             await db.SaveChangesAsync();
             foreignId = foreign.Id;
             foreignProfile = Guid.NewGuid();
-            db.Profiles.Add(new() { AccountId = foreign.Id, PublicId = foreignProfile, Envelope = canary, KeyWrappers = canary, EditedAt = edited });
-            var profile = new ArturRios.Cerberus.Domain.Profiles.Profile { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [31, 37], KeyWrappers = [41, 43], EditedAt = edited };
+            db.Profiles.Add(new Profile { AccountId = foreign.Id, PublicId = foreignProfile, Envelope = canary, KeyWrappers = canary, EditedAt = edited });
+            var profile = new Profile { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [31, 37], KeyWrappers = [41, 43], EditedAt = edited };
             var folder = new VaultFolder { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [47, 53], EditedAt = edited };
             var collection = new VaultCollection { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [59, 61], EditedAt = edited };
             var shared = new VaultCollection { AccountId = foreign.Id, PublicId = Guid.NewGuid(), Envelope = canary, EditedAt = edited };
@@ -278,32 +281,32 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
             db.Collections.AddRange(collection, shared);
             await db.SaveChangesAsync();
             record.FolderId = folder.Id;
-            db.ProfileRecords.Add(new() { AccountId = owner.Id, ProfileId = profile.Id, RecordId = record.Id });
-            db.ProfileFolders.Add(new() { AccountId = owner.Id, ProfileId = profile.Id, FolderId = folder.Id });
-            db.ProfileCollections.AddRange(new() { ProfileId = profile.Id, CollectionId = collection.Id }, new() { ProfileId = profile.Id, CollectionId = shared.Id });
-            db.CollectionRecords.Add(new() { AccountId = owner.Id, CollectionId = collection.Id, RecordId = record.Id });
-            db.CollectionFolders.Add(new() { AccountId = owner.Id, CollectionId = collection.Id, FolderId = folder.Id });
-            db.CollectionGrants.AddRange(new() { PublicId = Guid.NewGuid(), CollectionId = collection.Id, RecipientAccountId = foreign.Id, RecipientKeyEnvelope = [67, 71] }, new() { PublicId = Guid.NewGuid(), CollectionId = shared.Id, RecipientAccountId = owner.Id, RecipientKeyEnvelope = canary });
+            db.ProfileRecords.Add(new ProfileRecord { AccountId = owner.Id, ProfileId = profile.Id, RecordId = record.Id });
+            db.ProfileFolders.Add(new ProfileFolder { AccountId = owner.Id, ProfileId = profile.Id, FolderId = folder.Id });
+            db.ProfileCollections.AddRange(new ProfileCollection { ProfileId = profile.Id, CollectionId = collection.Id }, new ProfileCollection { ProfileId = profile.Id, CollectionId = shared.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = owner.Id, CollectionId = collection.Id, RecordId = record.Id });
+            db.CollectionFolders.Add(new CollectionFolder { AccountId = owner.Id, CollectionId = collection.Id, FolderId = folder.Id });
+            db.CollectionGrants.AddRange(new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = collection.Id, RecipientAccountId = foreign.Id, RecipientKeyEnvelope = [67, 71] }, new CollectionGrant { PublicId = Guid.NewGuid(), CollectionId = shared.Id, RecipientAccountId = owner.Id, RecipientKeyEnvelope = canary });
             var software = new SoftwareGrant { PublicId = Guid.NewGuid(), AccountId = owner.Id, HeimdallSoftwarePublicId = Guid.NewGuid(), RecipientKey = [73, 79] };
             db.SoftwareGrants.Add(software);
             await db.SaveChangesAsync();
-            db.SoftwareGrantRecords.Add(new() { AccountId = owner.Id, GrantId = software.Id, RecordId = record.Id, RecipientKeyEnvelope = [83, 89] });
-            db.SoftwareGrantCollections.Add(new() { AccountId = owner.Id, GrantId = software.Id, CollectionId = collection.Id, RecipientKeyEnvelope = [97, 101] });
+            db.SoftwareGrantRecords.Add(new SoftwareGrantRecord { AccountId = owner.Id, GrantId = software.Id, RecordId = record.Id, RecipientKeyEnvelope = [83, 89] });
+            db.SoftwareGrantCollections.Add(new SoftwareGrantCollection { AccountId = owner.Id, GrantId = software.Id, CollectionId = collection.Id, RecipientKeyEnvelope = [97, 101] });
             var deleted = edited.AddHours(-1);
             var retained = new VaultRecord { AccountId = owner.Id, PublicId = Guid.NewGuid(), Envelope = [103, 107], EditedAt = edited, DeletedAt = deleted, PurgeAt = deleted.AddHours(720) };
             db.Records.Add(retained);
             var op = new TrashOperation { AccountId = owner.Id, RootResourceKind = "record", RootResourceId = retained.PublicId, DeletedAt = deleted, PurgeAt = deleted.AddHours(720) };
             db.TrashOperations.Add(op);
             await db.SaveChangesAsync();
-            db.TrashEntries.Add(new() { OperationId = op.Id, ResourceKind = "record", ResourceId = retained.PublicId, AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(new RecordAssociationSnapshot(folder.PublicId, [profile.PublicId], [collection.PublicId]), s_exportJson) });
+            db.TrashEntries.Add(new TrashEntry { OperationId = op.Id, ResourceKind = "record", ResourceId = retained.PublicId, AssociationSnapshot = JsonSerializer.SerializeToUtf8Bytes(new RecordAssociationSnapshot(folder.PublicId, [profile.PublicId], [collection.PublicId]), s_exportJson) });
             await db.SaveChangesAsync();
         }
         if (state == "missing")
             await db.Accounts.Where(x => x.Id == owner.Id).ExecuteDeleteAsync();
-        return new(actor, accountId, owner.Id, handle, verifier, recordId, recordBytes, root, foreignId, foreignProfile, canary);
+        return new ExportState(actor, accountId, owner.Id, handle, verifier, recordId, recordBytes, root, foreignId, foreignProfile, canary);
     }
     private static HttpRequestMessage ExportRequest(ExportState s, string body = "{\"expectedRevision\":1}")
-    { var request = new HttpRequestMessage(HttpMethod.Post, ExportPath) { Content = new StringContent(body, Encoding.UTF8, "application/json") }; request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add(AccessHeader, s.Handle); return request; }
+    { var request = new HttpRequestMessage(HttpMethod.Post, ExportPath) { Content = new StringContent(body, Encoding.UTF8, "application/json") }; request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor)); request.Headers.Add(AccessHeader, s.Handle); return request; }
     private async Task<string> ExportSnapshot(ExportState s)
     {
         await using var db = fixture.Context();
@@ -337,7 +340,7 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
         return JsonSerializer.SerializeToUtf8Bytes(new EncryptedEnvelope("cerberus-content-v1", 1, encodedSalt, ProtocolBinary.Encode(nonce), ProtocolBinary.Encode(cipher), ProtocolBinary.Encode(tag)), s_exportJson);
     }
     private static byte[] DecryptContent(byte[] root, Guid owner, Guid resource, EncryptedEnvelope e)
-    { Assert.True(ProtocolBinary.TryDecode(e.KeySalt, 32, out var salt)); Assert.True(ProtocolBinary.TryDecode(e.Nonce, 12, out var nonce)); Assert.True(ProtocolBinary.TryDecode(e.Ciphertext, null, out var cipher)); Assert.True(ProtocolBinary.TryDecode(e.Tag, 16, out var tag)); var key = ContentKey(root, owner, resource, e.KeyEpoch, salt!); try { var plain = new byte[cipher!.Length]; using var aead = new AesGcm(key, 16); aead.Decrypt(nonce!, cipher, tag!, plain, ContentAad(owner, resource, e.KeyEpoch, e.KeySalt)); return plain; } finally { CryptographicOperations.ZeroMemory(key); } }
+    { Assert.True(ProtocolBinary.TryDecode(e.KeySalt, 32, out var salt)); Assert.True(ProtocolBinary.TryDecode(e.Nonce, 12, out var nonce)); Assert.True(ProtocolBinary.TryDecode(e.Ciphertext, null, out var cipher)); Assert.True(ProtocolBinary.TryDecode(e.Tag, 16, out var tag)); var key = ContentKey(root, owner, resource, e.KeyEpoch, salt); try { var plain = new byte[cipher.Length]; using var aead = new AesGcm(key, 16); aead.Decrypt(nonce, cipher, tag, plain, ContentAad(owner, resource, e.KeyEpoch, e.KeySalt)); return plain; } finally { CryptographicOperations.ZeroMemory(key); } }
     private static byte[] ContentKey(byte[] root, Guid owner, Guid resource, long epoch, byte[] salt) => HKDF.DeriveKey(HashAlgorithmName.SHA256, root, 32, salt, JsonSerializer.SerializeToUtf8Bytes(new object[] { "cerberus-aead-key-v1", "cerberus-content-v1", owner.ToString("D"), "record", resource.ToString("D"), epoch, Array.Empty<object>() }));
     private static byte[] ContentAad(Guid owner, Guid resource, long epoch, string salt) => JsonSerializer.SerializeToUtf8Bytes(new object[] { "cerberus-aead-v1", "cerberus-content-v1", owner.ToString("D"), "record", resource.ToString("D"), epoch, Array.Empty<object>(), salt });
     private static Task SaveExportBody(string name, string raw)

@@ -2,6 +2,7 @@ using System.Data.Common;
 using ArturRios.Cerberus.Data.Records;
 using ArturRios.Cerberus.Data.Sync;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Sync;
 using ArturRios.Cerberus.Shared.Configuration;
@@ -24,14 +25,14 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
         var items = await AssociationSetup.Items(fixture, owner);
         await using (var db = fixture.CreateContext())
         {
-            db.CollectionRecords.Add(new() { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
+            db.CollectionRecords.Add(new CollectionRecord { AccountId = owner.InternalId, CollectionId = items.Collection.Id, RecordId = items.Record.Id });
             await db.SaveChangesAsync();
         }
         await AssociationSetup.Grant(fixture, owner, ownerKey, recipient, key, items.Collection, CollectionGrantAccess.ReadWrite);
         var time = DateTimeOffset.UtcNow.AddDays(1);
-        var batch = new SyncEditsRequest(owner.Actor, owner.Verifier, new([
-            new SyncRecordUpdate(Guid.NewGuid(), new(items.Record.PublicId, ProfileSetup.Envelope(), time)),
-            new SyncCollectionUpdate(Guid.NewGuid(), new(items.Collection.PublicId, ProfileSetup.Envelope(), time))]));
+        var batch = new SyncEditsRequest(owner.Actor, owner.Verifier, new SyncEditsInput([
+            new SyncRecordUpdate(Guid.NewGuid(), new SyncContentEditInput(items.Record.PublicId, ProfileSetup.Envelope(), time)),
+            new SyncCollectionUpdate(Guid.NewGuid(), new SyncContentEditInput(items.Collection.PublicId, ProfileSetup.Envelope(), time))]));
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var reached = Signal();
         var release = Signal();
@@ -41,10 +42,10 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
             async c => { holder = ((NpgsqlConnection)c.Connection!).ProcessID; reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }));
         var observed = new ProfileSetup.Factory(fixture, new Before(c => c.CommandText.StartsWith("SELECT FROM cerberus.account ", StringComparison.Ordinal),
             c => { waiter = ((NpgsqlConnection)c.Connection!).ProcessID; started.TrySetResult(); return Task.CompletedTask; }));
-        var upload = new SyncEditsStore(paused, new() { MaxPageSize = 100 }).UploadAsync(batch, ct.Token);
+        var upload = new SyncEditsStore(paused, new CerberusOptions { MaxPageSize = 100 }).UploadAsync(batch, ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var online = new RecordUpdateStore(observed).UpdateAsync(new(recipient.Actor, recipient.Verifier, items.Record.PublicId,
-            new(1, ProfileSetup.Envelope(), time.AddSeconds(1))), ct.Token);
+        var online = new RecordUpdateStore(observed).UpdateAsync(new RecordUpdateRequest(recipient.Actor, recipient.Verifier, items.Record.PublicId,
+            new RecordUpdateInput(1, ProfileSetup.Envelope(), time.AddSeconds(1))), ct.Token);
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -68,9 +69,9 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
     {
         using var key = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, key);
-        var edit = new SyncRecordCreate(Guid.NewGuid(), new(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000), []));
-        var request = new SyncEditsRequest(s.Actor, s.Verifier, new([edit]));
-        var store = new SyncEditsStore(fixture, new() { MaxPageSize = 100 });
+        var edit = new SyncRecordCreate(Guid.NewGuid(), new RecordCreateInput(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000), []));
+        var request = new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit]));
+        var store = new SyncEditsStore(fixture, new CerberusOptions { MaxPageSize = 100 });
         var results = await Task.WhenAll(store.UploadAsync(request, default), store.UploadAsync(request, default));
         Assert.All(results, r => Assert.Null(r.Error));
         Assert.Equal(results[0].Details!.Outcomes, results[1].Details!.Outcomes);
@@ -86,7 +87,7 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
     {
         using var key = new ProtectionFixture();
         var s = await ProfileSetup.Create(fixture, key);
-        var edit = new SyncRecordCreate(Guid.NewGuid(), new(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000), []));
+        var edit = new SyncRecordCreate(Guid.NewGuid(), new RecordCreateInput(Guid.NewGuid(), ProfileSetup.Envelope(), DateTimeOffset.FromUnixTimeSeconds(1000), []));
         var deadline = RealTime.Soon(RealTime.s_setupLead);
         await using var blocker = fixture.CreateContext();
         if (change == "expiry")
@@ -99,7 +100,7 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var observed = new ProfileSetup.Factory(fixture, new Before(c => c.CommandText.StartsWith("SELECT FROM cerberus.account ", StringComparison.Ordinal),
             c => { waiter = ((NpgsqlConnection)c.Connection!).ProcessID; reached.TrySetResult(); return Task.CompletedTask; }));
-        var pending = new SyncEditsStore(observed, new() { MaxPageSize = 100 }).UploadAsync(new(s.Actor, s.Verifier, new([edit])), ct.Token);
+        var pending = new SyncEditsStore(observed, new CerberusOptions { MaxPageSize = 100 }).UploadAsync(new SyncEditsRequest(s.Actor, s.Verifier, new SyncEditsInput([edit])), ct.Token);
         try
         {
             await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -141,9 +142,9 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
         await AssociationSetup.Grant(fixture, owner, ownerKey, first, key1, a.Collection, CollectionGrantAccess.ReadWrite);
         await AssociationSetup.Grant(fixture, owner, ownerKey, second, key2, a.Collection, CollectionGrantAccess.ReadWrite);
         var time = DateTimeOffset.UtcNow.AddDays(1);
-        SyncRecordUpdate Edit(Guid id) => new(Guid.NewGuid(), new(id, ProfileSetup.Envelope(), time));
-        var one = new SyncEditsRequest(first.Actor, first.Verifier, new([Edit(a.Record.PublicId), Edit(b.Record.PublicId)]));
-        var two = new SyncEditsRequest(second.Actor, second.Verifier, new([Edit(b.Record.PublicId), Edit(a.Record.PublicId)]));
+        SyncRecordUpdate Edit(Guid id) => new(Guid.NewGuid(), new SyncContentEditInput(id, ProfileSetup.Envelope(), time));
+        var one = new SyncEditsRequest(first.Actor, first.Verifier, new SyncEditsInput([Edit(a.Record.PublicId), Edit(b.Record.PublicId)]));
+        var two = new SyncEditsRequest(second.Actor, second.Verifier, new SyncEditsInput([Edit(b.Record.PublicId), Edit(a.Record.PublicId)]));
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var reached = Signal();
         var release = Signal();
@@ -153,9 +154,9 @@ public class SyncEditsConcurrencyTests(PostgresFixture fixture) : IClassFixture<
             async c => { holder = ((NpgsqlConnection)c.Connection!).ProcessID; reached.TrySetResult(); await release.Task.WaitAsync(ct.Token); }));
         var observed = new ProfileSetup.Factory(fixture, new Before(c => c.CommandText.StartsWith("SELECT FROM cerberus.account ", StringComparison.Ordinal),
             c => { waiter = ((NpgsqlConnection)c.Connection!).ProcessID; started.TrySetResult(); return Task.CompletedTask; }));
-        var upload1 = new SyncEditsStore(paused, new() { MaxPageSize = 100 }).UploadAsync(one, ct.Token);
+        var upload1 = new SyncEditsStore(paused, new CerberusOptions { MaxPageSize = 100 }).UploadAsync(one, ct.Token);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var upload2 = new SyncEditsStore(observed, new() { MaxPageSize = 100 }).UploadAsync(two, ct.Token);
+        var upload2 = new SyncEditsStore(observed, new CerberusOptions { MaxPageSize = 100 }).UploadAsync(two, ct.Token);
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));

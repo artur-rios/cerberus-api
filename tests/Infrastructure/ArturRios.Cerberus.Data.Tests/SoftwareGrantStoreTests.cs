@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Software;
+using ArturRios.Cerberus.Domain.Operations;
+using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Software;
@@ -75,16 +77,16 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
         await using (var db = fixture.CreateContext())
         {
             if (mode != "unselectedCollection")
-                db.ProfileCollections.Add(new() { ProfileId = profile, CollectionId = s.Items.Collection.Id });
+                db.ProfileCollections.Add(new ProfileCollection { ProfileId = profile, CollectionId = s.Items.Collection.Id });
             if (mode is "direct" or "unselectedCollection" or "PerProfile")
-                db.ProfileRecords.Add(new() { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
+                db.ProfileRecords.Add(new ProfileRecord { AccountId = s.Owner.InternalId, ProfileId = profile, RecordId = s.Items.Record.Id });
             if (mode == "folder")
             {
                 await db.Records.Where(x => x.Id == s.Items.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, s.Items.Folder.Id));
-                db.ProfileFolders.Add(new() { AccountId = s.Owner.InternalId, ProfileId = profile, FolderId = s.Items.Folder.Id });
+                db.ProfileFolders.Add(new ProfileFolder { AccountId = s.Owner.InternalId, ProfileId = profile, FolderId = s.Items.Folder.Id });
             }
             if (mode == "collection")
-                db.CollectionRecords.Add(new() { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
+                db.CollectionRecords.Add(new CollectionRecord { AccountId = s.Owner.InternalId, CollectionId = s.Items.Collection.Id, RecordId = s.Items.Record.Id });
             await db.SaveChangesAsync();
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Owner.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ProfileId, profile));
         }
@@ -403,7 +405,7 @@ public class SoftwareGrantStoreTests(PostgresFixture fixture) : IClassFixture<Po
     }
     private async Task Sql(string statement, params object[] values) { await using var db = fixture.CreateContext(); await db.Database.ExecuteSqlRawAsync(statement, values); }
     private async Task Terminal(string kind, Guid id)
-    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+    { await using var db = fixture.CreateContext(); db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
     private sealed class Fault(string stage) : DbCommandInterceptor
     {
         private bool _written;
@@ -470,8 +472,8 @@ internal sealed class SoftwareGrantSetup : IDisposable
     {
         var key = ProtectionFixture.Public(recipient ?? Recipient);
         var targets = items ?? Items;
-        return new(Owner.Actor, Owner.Verifier, new(grant ?? Grant, identity ?? Identity, expected,
-            new(key.Crv, key.Kty, key.X, key.Y),
+        return new SoftwareGrantRequest(Owner.Actor, Owner.Verifier, new SoftwareGrantInput(grant ?? Grant, identity ?? Identity, expected,
+            new SoftwareRecipientKey(key.Crv, key.Kty, key.X, key.Y),
             [Target("record", targets.Record.PublicId, expected, grant, identity, key),
              Target("collection", targets.Collection.PublicId, expected, grant, identity, key)]));
     }
@@ -482,7 +484,7 @@ internal sealed class SoftwareGrantSetup : IDisposable
         var wrapper = Target("profile", input.ProfileId, grant: input.ProfileId, identity: Owner.Actor,
             recipient: Protection.Material.RecipientKey).KeyEnvelope;
         input = input with { KeyWrappers = input.KeyWrappers with { MasterKeyWrapper = wrapper } };
-        Assert.Null((await new ArturRios.Cerberus.Data.Profiles.ProfileCreateStore(fixture).CreateAsync(new(Owner.Actor, Owner.Verifier, input), default)).Error);
+        Assert.Null((await new Profiles.ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(Owner.Actor, Owner.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         return await db.Profiles.Where(x => x.PublicId == input.ProfileId).Select(x => x.Id).SingleAsync();
     }
@@ -500,7 +502,7 @@ internal sealed class SoftwareGrantSetup : IDisposable
             Signature = ProtectionFixture.Encode(signer.SignData(envelope.SigningBytes(owner ?? Owner.AccountId,
             signedKind ?? kind, signedId ?? id), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
         };
-        return new(kind, id, envelope);
+        return new SoftwareGrantTargetInput(kind, id, envelope);
     }
     internal static async Task<string> Vault(PostgresFixture fixture, long owner)
     {

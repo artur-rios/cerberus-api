@@ -40,7 +40,7 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         var issued = User.FindAll("iat").ToArray();
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
-            || !ArturRios.Cerberus.Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+            || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
         command.SetContext(actor, issuedAt, Request.Headers.TryGetValue("X-Cerberus-Vault-Access", out var access) ? access.ToString() : null);
         return (await commands.ExecuteCommandAsync<DeleteAccountCommand, AccountDeletionOutput>(command, cancellationToken)).ToActionResult(statusMap: AccountDeletionMessages.StatusCodes);
@@ -67,7 +67,7 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         var issued = User.FindAll("iat").ToArray();
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
-            || !ArturRios.Cerberus.Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+            || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
         command.SetContext(actor, issuedAt);
         return (await commands.ExecuteCommandAsync<CancelAccountClosureCommand, AccountClosureCancellationOutput>(command, cancellationToken))
@@ -95,7 +95,7 @@ public sealed class AccountController(CommandMediator commands, QueryMediator qu
             return Unauthorized(ProcessOutput.New.WithError("authentication_required"));
         if (issued.Length != 1 || !long.TryParse(issued[0].Value, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var issuedAt)
-            || !ArturRios.Cerberus.Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
+            || !Domain.Accounts.FreshAuthentication.IsFresh(issuedAt, clock.GetUtcNow()))
             return Unauthorized(ProcessOutput.New.WithError("fresh_authentication_required"));
         command.SetContext(actor, issuedAt);
         return (await commands.ExecuteCommandAsync<RequestAccountClosureCommand, AccountClosureOutput>(command, cancellationToken))

@@ -10,7 +10,6 @@ using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Query.Accounts;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -213,7 +212,7 @@ public class AccountUpdateHttpTests(RegistrationApiFixture fixture, SharedApiHos
     {
         var id = Guid.NewGuid();
         var identity = Guid.NewGuid();
-        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new(identity, "fixture-password");
+        fixture.Users[Guid.NewGuid().ToString("N") + "@example.test"] = new RegistrationApiFixture.User(identity, "fixture-password");
         var handle = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.True(OpaqueAccessHandle.TryHash(handle, out var verifier));
         if (state != "missing")

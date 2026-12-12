@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Command.Authentication;
 using ArturRios.Cerberus.Domain.Accounts;
@@ -150,7 +149,7 @@ public class AuthenticationHttpTests(RegistrationApiFixture fixture, SharedApiHo
     private LoginCommand User(bool mfa = false, string prefix = "owner")
     {
         var input = new LoginCommand { Email = prefix + "-" + Guid.NewGuid().ToString("N") + "@example.test", Password = "fixture-password" };
-        fixture.Users[input.Email] = new(Guid.NewGuid(), input.Password, mfa);
+        fixture.Users[input.Email] = new RegistrationApiFixture.User(Guid.NewGuid(), input.Password, mfa);
         return input;
     }
     private async Task<AuthenticationAccount> Bind(string email, AccountState state = AccountState.Active, bool erased = false)
@@ -161,7 +160,7 @@ public class AuthenticationHttpTests(RegistrationApiFixture fixture, SharedApiHo
         if (erased)
             context.TerminalErasures.Add(new TerminalErasure { ResourceId = id, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
         await context.SaveChangesAsync();
-        return new(id, 3);
+        return new AuthenticationAccount(id, 3);
     }
     private static async Task AssertFailure(HttpResponseMessage response, HttpStatusCode expected)
     {

@@ -107,7 +107,7 @@ public partial class AccountDeletionHttpTests
     private sealed class TestFactory(string connection, IInterceptor? interceptor = null) : IDbContextFactory<AppDbContext>
     {
         public AppDbContext CreateDbContext()
-        { var b = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) b.AddInterceptors(interceptor); return new(b.Options); }
+        { var b = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection); if (interceptor is not null) b.AddInterceptors(interceptor); return new AppDbContext(b.Options); }
     }
     private sealed class ClaimCommittedIntent(RegistrationApiFixture fixture, Guid account) : DbTransactionInterceptor
     {

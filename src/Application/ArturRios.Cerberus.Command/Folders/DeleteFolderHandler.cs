@@ -20,7 +20,7 @@ public sealed class DeleteFolderHandler(IValidator<DeleteFolderCommand> validato
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier)
             || !(await validator.ValidateAsync(command, cancellationToken)).IsValid)
             return output.WithError("validation_failed");
-        var result = await store.TrashAsync(new(command.Actor, verifier, command.FolderId, command.ExpectedRevision), cancellationToken);
+        var result = await store.TrashAsync(new FolderTrashRequest(command.Actor, verifier, command.FolderId, command.ExpectedRevision), cancellationToken);
         if (result is null || result.Error is not null && result.Data is not null)
             return output.WithError("persistence_unavailable");
         if (result.Error is not null)

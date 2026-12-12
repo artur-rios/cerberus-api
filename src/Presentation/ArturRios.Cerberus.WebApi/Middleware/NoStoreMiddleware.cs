@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Http;
 
 namespace ArturRios.Cerberus.WebApi.Middleware;
 

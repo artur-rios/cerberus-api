@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Profiles;
@@ -25,7 +26,7 @@ public partial class TrashRestoreHttpTests
             "record" => new { recordId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), folderId = (Guid?)null },
             "folder" => new { folderId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), parentFolderId = (Guid?)null },
             "collection" => new { collectionId = id, envelope = env, editedAt = DateTimeOffset.UnixEpoch, profileIds = Array.Empty<Guid>(), recordIds = Array.Empty<Guid>(), folderIds = Array.Empty<Guid>() },
-            _ => new ProfileCreateInput(id, env, new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
+            _ => new ProfileCreateInput(id, env, new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], [])
         };
         var route = "/api/" + (kind == "collection" ? "collections" : kind == "profile" ? "profiles" : kind + "s");
         using (var created = await Send(s, route, HttpMethod.Post, Bytes(input)))
@@ -90,13 +91,13 @@ public partial class TrashRestoreHttpTests
         if (kind == "authority")
             request.Headers.Add("X-Cerberus-Owner", Guid.NewGuid().ToString());
         if (kind == "media")
-            request.Content!.Headers.ContentType = new("text/plain");
+            request.Content!.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
         if (kind is "noBearer" or "noBearerOversized")
             request.Headers.Authorization = null;
         if (kind == "wrongScope")
-            request.Headers.Authorization = new("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RegistrationApiFixture.Token(s.Actor, Guid.NewGuid()));
         if (kind is "deleted" or "unavailable")
-            fixture.Users[s.Actor + "@example.test"] = new(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
+            fixture.Users[s.Actor + "@example.test"] = new RegistrationApiFixture.User(s.Actor, "fixture-password", Deleted: kind == "deleted", IdentityUnavailable: kind == "unavailable");
         using var response = await Gateway.Client.SendAsync(request);
         await Failure(response, status);
         Assert.Equal(before, await Snapshot(s));
@@ -132,7 +133,7 @@ public partial class TrashRestoreHttpTests
         using var scoped = new ProtectionFixture();
         var s = await Setup(keys);
         var id = Guid.NewGuid();
-        using (var created = await Send(s, "/api/profiles", HttpMethod.Post, Bytes(new ProfileCreateInput(id, Envelope(), new("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], []))))
+        using (var created = await Send(s, "/api/profiles", HttpMethod.Post, Bytes(new ProfileCreateInput(id, Envelope(), new ProfileKeyWrappers("Master", scoped.Material.UnlockVerifier, keys.Wrap(s.AccountId, "profile", id, s.Actor), null), DateTimeOffset.UnixEpoch, [], [], []))))
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         await CreateTrashRecord(s, [id]);
         await using var db = fixture.Context();

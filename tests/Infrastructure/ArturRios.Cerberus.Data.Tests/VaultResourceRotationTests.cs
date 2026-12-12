@@ -204,7 +204,7 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var others = await ForeignAndRevoked(s);
         await using var db = fixture.CreateContext();
         var grants = JsonSerializer.Serialize(await db.CollectionGrants.AsNoTracking().Where(x => s.Grants.Select(g => g.Id).Contains(x.Id)).OrderBy(x => x.Id).ToArrayAsync());
-        var request = await Request(s, owner, new(s.Owner.AccountId, 1, 1, "rewrap", owner.Rewrap(), []));
+        var request = await Request(s, owner, new ProtectionChange(s.Owner.AccountId, 1, 1, "rewrap", owner.Rewrap(), []));
         Assert.Null((await Store().ChangeAsync(request, default)).Error);
         Assert.Equal(rows, JsonSerializer.Serialize(await ResourceRows(s)));
         Assert.Equal(others, await ForeignAndRevoked(s));
@@ -301,7 +301,7 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         var items = new[] { await AssociationSetup.Items(fixture, state, Guid.NewGuid()), await AssociationSetup.Items(fixture, state, Guid.NewGuid()) };
         var foreign = await AssociationSetup.Items(fixture, other);
         var profile = ProfileSetup.Input(state, owner, scoped, "PerProfile");
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(state.Actor, state.Verifier, profile), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, profile), default)).Error);
         var grants = new[] { await AssociationSetup.Grant(fixture, state, owner, other, recipient, items[0].Collection), await AssociationSetup.Grant(fixture, state, owner, other, recipient, items[1].Collection, CollectionGrantAccess.ReadWrite) };
         var revoked = await AssociationSetup.Grant(fixture, state, owner, removed, recipient, items[0].Collection);
         var received = await AssociationSetup.Grant(fixture, other, recipient, state, owner, foreign.Collection);
@@ -311,17 +311,17 @@ public class VaultResourceRotationTests(PostgresFixture fixture) : IClassFixture
         await db.Folders.Where(x => x.Id == items[1].Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, deleted).SetProperty(v => v.PurgeAt, deleted.AddDays(30)));
         await db.Collections.Where(x => x.Id == items[1].Collection.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.DeletedAt, deleted).SetProperty(v => v.PurgeAt, deleted.AddDays(30)));
         await db.CollectionGrants.Where(x => x.Id == revoked.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.State, CollectionGrantState.Revoked));
-        return new(state, other, items, foreign, profile, grants, revoked, received);
+        return new Scenario(state, other, items, foreign, profile, grants, revoked, received);
     }
     private static ProtectionChange Change(Scenario s, ProtectionFixture owner, ProtectionFixture recipient, ProtectionFixture scoped)
     {
         var content = new List<ContentReplacement> { new("account", s.Owner.AccountId, 1, ProfileSetup.Envelope(2)), new("profile", s.Profile.ProfileId, 1, ProfileSetup.Envelope(2), s.Profile.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.Owner.AccountId, "profile", s.Profile.ProfileId, s.Owner.Actor, 2, 2), PasswordWrapper = scoped.Rewrap().PasswordWrapper }) };
         foreach (var item in s.Items)
-        { content.Add(new("record", item.Record.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new("folder", item.Folder.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new("collection", item.Collection.PublicId, 1, ProfileSetup.Envelope(2))); }
-        return new(s.Owner.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [.. content]) { GrantReplacements = [.. s.Grants.Select(g => new CollectionGrantReplacement(g.PublicId, 1, owner.WrapGrant(s.Owner.AccountId, s.Items.Single(i => i.Collection.Id == g.CollectionId).Collection.PublicId, g.PublicId, s.Recipient.Actor, recipient.Material.RecipientKey, 2, 2)))] };
+        { content.Add(new ContentReplacement("record", item.Record.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new ContentReplacement("folder", item.Folder.PublicId, 1, ProfileSetup.Envelope(2))); content.Add(new ContentReplacement("collection", item.Collection.PublicId, 1, ProfileSetup.Envelope(2))); }
+        return new ProtectionChange(s.Owner.AccountId, 1, 1, "rotate-content", owner.Rewrap(), [.. content]) { GrantReplacements = [.. s.Grants.Select(g => new CollectionGrantReplacement(g.PublicId, 1, owner.WrapGrant(s.Owner.AccountId, s.Items.Single(i => i.Collection.Id == g.CollectionId).Collection.PublicId, g.PublicId, s.Recipient.Actor, recipient.Material.RecipientKey, 2, 2)))] };
     }
     private async Task<ProtectionChangeRequest> Request(Scenario s, ProtectionFixture owner, ProtectionChange c)
-    { var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json); var result = await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(result.Error); return new(s.Owner.Actor, s.Owner.Verifier, result.Data!.ChallengeId, owner.Sign(result.Data), raw, c); }
+    { var raw = JsonSerializer.SerializeToUtf8Bytes(c, ProtectionFixture.Json); var result = await new VaultProtectionStore(fixture).ChallengeAsync(s.Owner.Actor, "change-protection", ProtocolBinary.Encode(SHA256.HashData(raw)), default); Assert.Null(result.Error); return new ProtectionChangeRequest(s.Owner.Actor, s.Owner.Verifier, result.Data!.ChallengeId, owner.Sign(result.Data), raw, c); }
     private VaultProtectionChangeStore Store() => new(fixture);
     private async Task Unconsumed(ProtectionChangeRequest r) { await using var db = fixture.CreateContext(); Assert.False((await db.VaultUnlockChallenges.SingleAsync(x => x.PublicId == r.ChallengeId)).Consumed); }
     private sealed record Row(string Kind, Guid Id, long Account, long Revision, long Sequence, DateTimeOffset EditedAt, DateTimeOffset? DeletedAt, DateTimeOffset? PurgeAt, byte[] Envelope);

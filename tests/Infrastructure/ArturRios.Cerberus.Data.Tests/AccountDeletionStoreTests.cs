@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Text.Json;
 using ArturRios.Cerberus.Data.Accounts;
 using ArturRios.Cerberus.Data.Erasure;
 using ArturRios.Cerberus.Data.Operations;
@@ -17,7 +16,7 @@ namespace ArturRios.Cerberus.Data.Tests;
 public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "cerberus-account-erasure-" + Guid.NewGuid().ToString("N"));
-    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new(_directory); } }
+    private FileErasureLedger Ledger { get { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new FileErasureLedger(_directory); } }
     private AccountDeletionStore Store(IDbContextFactory<AppDbContext>? factory = null, IErasureLedger? ledger = null) => new(factory ?? fixture, ledger ?? Ledger, new CerberusOptions { RetentionInterval = "00:01:00" }, TimeProvider.System);
     [FunctionalFact]
     public async Task GivenOwnedAndForeignSharedData_WhenDeletingAccount_ThenPurgeOnlyOwnedDataAndReserveTypedIdentifiers()
@@ -50,7 +49,7 @@ public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClass
         Assert.True(await db.Accounts.AnyAsync(x => x.Id == w.Owner.InternalId));
         Assert.True(await db.TerminalErasures.AnyAsync(x => x.ResourceKind == "account" && x.ResourceId == w.Owner.AccountId));
         Assert.False(await db.VaultAccessSessions.AnyAsync(x => x.AccountId == w.Owner.InternalId && !x.Revoked));
-        Assert.Equal("not_found", (await new AccountClosureCancellationStore(fixture).CancelAsync(new(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2), default)).Error);
+        Assert.Equal("not_found", (await new AccountClosureCancellationStore(fixture).CancelAsync(new AccountClosureCancellationRequest(w.Owner.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2), default)).Error);
         var work = await db.RetentionWorkItems.SingleAsync(x => x.OperationKey == "account-erase/" + w.Owner.AccountId);
         Assert.Null(work.CompletedAt);
         await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(v => v.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
@@ -142,10 +141,10 @@ public partial class AccountDeletionStoreTests(PostgresFixture fixture) : IClass
         var outgoing = await AssociationSetup.Grant(fixture, a, owner, c, recipient, own.Collection);
         await AssociationSetup.Grant(fixture, b, other, c, recipient, foreign.Collection);
         await using var db = fixture.CreateContext();
-        db.RegistrationOperations.Add(new() { OperationId = Guid.NewGuid(), AccountPublicId = a.AccountId, RequestFingerprint = new string('a', 64), CompletedIdentityId = a.Actor });
+        db.RegistrationOperations.Add(new RegistrationOperation { OperationId = Guid.NewGuid(), AccountPublicId = a.AccountId, RequestFingerprint = new string('a', 64), CompletedIdentityId = a.Actor });
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cerberus.record SET folder_id={own.Folder.Id} WHERE id={own.Record.Id}");
-        return new(a, b, c, own, foreign, incoming, outgoing, profile);
+        return new World(a, b, c, own, foreign, incoming, outgoing, profile);
     }
     private static AccountDeletionRequest Request(ProfileSetup.State s) => new(s.Actor, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), s.Verifier, 1);
     private static async Task Purged(AppDbContext db, World w)

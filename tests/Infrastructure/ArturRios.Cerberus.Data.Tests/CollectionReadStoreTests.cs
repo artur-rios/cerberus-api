@@ -6,10 +6,14 @@ using ArturRios.Cerberus.Data.Collections;
 using ArturRios.Cerberus.Data.Folders;
 using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Records;
+using ArturRios.Cerberus.Domain.Access;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Collections;
+using ArturRios.Cerberus.Domain.Folders;
+using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Profiles;
 using ArturRios.Cerberus.Domain.Protection;
+using ArturRios.Cerberus.Domain.Records;
 using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -43,7 +47,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         var request = selected ? s with { Verifier = await Selected(s, p.Id) } : s;
         var before = await Snapshot(s);
         var capture = new CaptureRead();
-        var result = await Store(capture).ReadAsync(new(request.Actor, request.Verifier, a.Collection.PublicId), default);
+        var result = await Store(capture).ReadAsync(new CollectionReadRequest(request.Actor, request.Verifier, a.Collection.PublicId), default);
         Assert.Null(result.Error);
         var data = result.Data!;
         Assert.Equal(a.Collection.PublicId, data.Collection.CollectionId);
@@ -112,14 +116,14 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         var a = await AssociationSetup.Items(fixture, s);
         await Members(s, a.Collection, [a.Record.Id], [a.Folder.Id]);
         var input = ProfileSetup.Input(s, owner, key) with { RecordIds = kind == "record" ? [a.Record.PublicId] : [], FolderIds = kind == "folder" ? [a.Folder.PublicId] : [] };
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         var p = await db.Profiles.SingleAsync(x => x.PublicId == input.ProfileId);
         var request = s with { Verifier = await Selected(s, p.Id) };
         if (kind == "record")
-            Assert.Null((await new RecordReadStore(fixture).ReadAsync(new(s.Actor, request.Verifier, a.Record.PublicId), default)).Error);
+            Assert.Null((await new RecordReadStore(fixture).ReadAsync(new RecordReadRequest(s.Actor, request.Verifier, a.Record.PublicId), default)).Error);
         else
-            Assert.Null((await new FolderReadStore(fixture).ReadAsync(new(s.Actor, request.Verifier, a.Folder.PublicId), default)).Error);
+            Assert.Null((await new FolderReadStore(fixture).ReadAsync(new FolderReadRequest(s.Actor, request.Verifier, a.Folder.PublicId), default)).Error);
         var result = await Read(request, a.Collection.PublicId);
         Assert.Equal("not_found", result.Error);
         Assert.Null(result.Data);
@@ -190,7 +194,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
                 await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.DeletedAt, DateTimeOffset.UtcNow));
             if (kind.EndsWith("Terminal", StringComparison.Ordinal))
             {
-                db.TerminalErasures.Add(new() { ResourceKind = kind == "recordTerminal" ? "record" : kind == "profileTerminal" ? "profile" : "folder", ResourceId = kind == "recordTerminal" ? a.Record.PublicId : kind == "profileTerminal" ? p.PublicId : kind == "folderTerminal" ? a.Folder.PublicId : root.PublicId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "recordTerminal" ? "record" : kind == "profileTerminal" ? "profile" : "folder", ResourceId = kind == "recordTerminal" ? a.Record.PublicId : kind == "profileTerminal" ? p.PublicId : kind == "folderTerminal" ? a.Folder.PublicId : root.PublicId, DeletedAt = DateTimeOffset.UtcNow });
                 await db.SaveChangesAsync();
             }
             // Simulate persisted corruption that normal composite foreign keys prevent.
@@ -242,13 +246,13 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         var child = await Folder(s, root.Id);
         await using (var db = fixture.CreateContext())
         {
-            await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, child.Id).SetProperty(f => f.DeletedAt, hidden ? (DateTimeOffset?)DateTimeOffset.UtcNow : null));
+            await db.Folders.Where(x => x.Id == root.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, child.Id).SetProperty(f => f.DeletedAt, hidden ? DateTimeOffset.UtcNow : null));
             await db.Folders.Where(x => x.Id == a.Folder.Id).ExecuteUpdateAsync(x => x.SetProperty(f => f.ParentFolderId, child.Id));
             await db.Records.Where(x => x.Id == a.Record.Id).ExecuteUpdateAsync(x => x.SetProperty(r => r.FolderId, child.Id));
         }
         await Members(s, a.Collection, kind == "record" ? [a.Record.Id] : [], kind == "folder" ? [a.Folder.Id] : []);
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var result = await Store().ReadAsync(new(s.Actor, s.Verifier, a.Collection.PublicId), ct.Token);
+        var result = await Store().ReadAsync(new CollectionReadRequest(s.Actor, s.Verifier, a.Collection.PublicId), ct.Token);
         if (!hidden && kind != "unrelated")
         { Assert.Equal("persistence_unavailable", result.Error); Assert.Null(result.Data); }
         else
@@ -290,9 +294,9 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         await Members(s, a.Collection, [a.Record.Id], [a.Folder.Id]);
         var input = ProfileSetup.Input(s, owner, key);
         input = input with { ProfileId = id, KeyWrappers = input.KeyWrappers with { MasterKeyWrapper = owner.Wrap(s.AccountId, "profile", id, s.Actor) }, CollectionIds = [id] };
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(s.Actor, s.Verifier, input), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(s.Actor, s.Verifier, input), default)).Error);
         await using (var db = fixture.CreateContext())
-        { db.TerminalErasures.Add(new() { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+        { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind, ResourceId = id, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         var result = await Read(s, id);
         if (kind == "collection")
         { Assert.Equal("not_found", result.Error); Assert.Null(result.Data); }
@@ -404,7 +408,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
             if (kind == "closing")
                 a.State = AccountState.ClosurePending;
             if (kind == "terminal")
-                db.TerminalErasures.Add(new() { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceId = s.AccountId, ResourceKind = "account", DeletedAt = DateTimeOffset.UtcNow });
             if (kind == "revoked")
                 v.Revoked = true;
             if (kind == "expired")
@@ -455,7 +459,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
             if (kind == "trash")
                 await db.Profiles.Where(x => x.Id == p.Id).ExecuteUpdateAsync(x => x.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow));
             if (kind == "terminal")
-            { db.TerminalErasures.Add(new() { ResourceKind = "profile", ResourceId = p.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
+            { db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "profile", ResourceId = p.PublicId, DeletedAt = DateTimeOffset.UtcNow }); await db.SaveChangesAsync(); }
         }
         var result = await Read(s with { Verifier = verifier }, target.PublicId);
         Assert.Equal(error, result.Error);
@@ -503,7 +507,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
             if (kind == "ownerClosing")
                 await db.Accounts.Where(x => x.Id == foreign.InternalId).ExecuteUpdateAsync(x => x.SetProperty(a => a.State, AccountState.ClosurePending));
             if (kind.EndsWith("Terminal", StringComparison.Ordinal))
-                db.TerminalErasures.Add(new() { ResourceKind = kind == "grantTerminal" ? "grant" : kind == "ownerTerminal" ? "account" : "collection", ResourceId = kind == "grantTerminal" ? grant.PublicId : kind == "ownerTerminal" ? foreign.AccountId : target.PublicId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = kind == "grantTerminal" ? "grant" : kind == "ownerTerminal" ? "account" : "collection", ResourceId = kind == "grantTerminal" ? grant.PublicId : kind == "ownerTerminal" ? foreign.AccountId : target.PublicId, DeletedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }
         var result = await Read(s, target.PublicId);
@@ -718,7 +722,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
             if (kind == "session")
                 await db.VaultAccessSessions.Where(x => x.HandleVerifier == request.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.Revoked, true));
         });
-        var result = await Store(interceptor).ReadAsync(new(s.Actor, request.Verifier, a.Collection.PublicId), default);
+        var result = await Store(interceptor).ReadAsync(new CollectionReadRequest(s.Actor, request.Verifier, a.Collection.PublicId), default);
         Assert.Null(result.Error);
         Assert.Equal(new[] { p.PublicId }, result.Data!.ProfileIds);
         Assert.Equal(new[] { a.Record.PublicId }, result.Data.RecordIds);
@@ -758,7 +762,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
             { parent = (await Folder(account, parent)).Id; await Collection(account); }
         }
         var capture = new CaptureRead();
-        var result = await Store(capture).ReadAsync(new(s.Actor, selected ? await Selected(s, p.Id) : s.Verifier, target.PublicId), default);
+        var result = await Store(capture).ReadAsync(new CollectionReadRequest(s.Actor, selected ? await Selected(s, p.Id) : s.Verifier, target.PublicId), default);
         Assert.Null(result.Error);
         Assert.Equal(1, capture.Readers);
         await using var db = fixture.CreateContext();
@@ -789,7 +793,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         await using (var db = fixture.CreateContext())
             await db.VaultAccessSessions.Where(x => x.HandleVerifier == s.Verifier).ExecuteUpdateAsync(x => x.SetProperty(v => v.ExpiresAt, deadline));
         var before = await Snapshot(s);
-        var result = await Store(new ExpireBeforeRead(deadline)).ReadAsync(new(s.Actor, s.Verifier, target.PublicId), default);
+        var result = await Store(new ExpireBeforeRead(deadline)).ReadAsync(new CollectionReadRequest(s.Actor, s.Verifier, target.PublicId), default);
         Assert.Equal("vault_access_denied", result.Error);
         Assert.Null(result.Data);
         Assert.Equal(before, await Snapshot(s));
@@ -804,7 +808,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         var s = await ProfileSetup.Create(fixture, owner);
         var target = await Collection(s);
         var before = await Snapshot(s);
-        var result = await Store(new FailRead(cancellation)).ReadAsync(new(s.Actor, s.Verifier, target.PublicId), default);
+        var result = await Store(new FailRead(cancellation)).ReadAsync(new CollectionReadRequest(s.Actor, s.Verifier, target.PublicId), default);
         Assert.Equal("persistence_unavailable", result.Error);
         Assert.Null(result.Data);
         Assert.Equal(before, await Snapshot(s));
@@ -822,7 +826,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
         if (!duringRead)
             ct.Cancel();
         var store = duringRead ? Store(new CancelRead(ct)) : Store();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ReadAsync(new(s.Actor, s.Verifier, target.PublicId), ct.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ReadAsync(new CollectionReadRequest(s.Actor, s.Verifier, target.PublicId), ct.Token));
     }
 
     [FunctionalFact]
@@ -845,13 +849,13 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
     [InlineData("target", "validation_failed")]
     public async Task GivenInvalidTrustedRequest_WhenGetting_ThenRejectBeforePersistence(string kind, string error)
     {
-        var result = await new CollectionReadStore(null!).ReadAsync(new(kind == "actor" ? Guid.Empty : Guid.NewGuid(), new string('a', 64), kind == "target" ? Guid.Empty : Guid.NewGuid()), default);
+        var result = await new CollectionReadStore(null!).ReadAsync(new CollectionReadRequest(kind == "actor" ? Guid.Empty : Guid.NewGuid(), new string('a', 64), kind == "target" ? Guid.Empty : Guid.NewGuid()), default);
         Assert.Equal(error, result.Error);
         Assert.Null(result.Data);
     }
 
     private CollectionReadStore Store(IInterceptor? interceptor = null) => new(interceptor is null ? fixture : new ProfileSetup.Factory(fixture, interceptor));
-    private Task<VaultResult<CollectionReadDetails>> Read(ProfileSetup.State state, Guid target) => Store().ReadAsync(new(state.Actor, state.Verifier, target), default);
+    private Task<VaultResult<CollectionReadDetails>> Read(ProfileSetup.State state, Guid target) => Store().ReadAsync(new CollectionReadRequest(state.Actor, state.Verifier, target), default);
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private async Task<VaultCollection> Collection(ProfileSetup.State state)
     {
@@ -880,7 +884,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
     private async Task<Profile> Profile(ProfileSetup.State state, ProtectionFixture owner, ProtectionFixture scoped, Guid[] collections)
     {
         var input = ProfileSetup.Input(state, owner, scoped) with { CollectionIds = collections };
-        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new(state.Actor, state.Verifier, input), default)).Error);
+        Assert.Null((await new ProfileCreateStore(fixture).CreateAsync(new ProfileCreateRequest(state.Actor, state.Verifier, input), default)).Error);
         await using var db = fixture.CreateContext();
         return await db.Profiles.AsNoTracking().SingleAsync(x => x.PublicId == input.ProfileId);
     }
@@ -895,7 +899,7 @@ public class CollectionReadStoreTests(PostgresFixture fixture, ITestOutputHelper
     {
         var verifier = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         await using var db = fixture.CreateContext();
-        db.VaultAccessSessions.Add(new() { AccountId = state.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
+        db.VaultAccessSessions.Add(new VaultAccessSession { AccountId = state.InternalId, ProfileId = profile, HandleVerifier = verifier, IssuedAt = DateTimeOffset.UtcNow.AddMinutes(-1), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), PolicyRevision = 1, RevocationGeneration = 1 });
         await db.SaveChangesAsync();
         return verifier;
     }

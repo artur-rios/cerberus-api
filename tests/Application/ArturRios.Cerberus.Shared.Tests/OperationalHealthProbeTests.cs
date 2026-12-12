@@ -19,7 +19,7 @@ public sealed class OperationalHealthProbeTests
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).Returns(() => { Interlocked.Increment(ref invoked); return Task.FromResult(identity); });
         var database = new Database(_ => { Interlocked.Increment(ref invoked); return Task.FromResult(db); });
-        var result = await new OperationalHealthProbe(database, provider.Object, new(), new(), TimeProvider.System).CheckAsync(default);
+        var result = await new OperationalHealthProbe(database, provider.Object, new RestoreTrafficGate(), new CerberusOptions(), TimeProvider.System).CheckAsync(default);
         Assert.Equal(2, invoked);
         Assert.Equal(expected, result.Status);
         Assert.Equal(["database", "identity", "restore"], result.Components.Select(x => x.Name));
@@ -34,7 +34,7 @@ public sealed class OperationalHealthProbeTests
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).Returns(() => databaseFailure ? Task.FromResult(true) : throw new HttpRequestException("private-provider-address-password"));
         var database = new Database(_ => databaseFailure ? throw new InvalidOperationException("private-database-host-password") : Task.FromResult(true));
-        var result = await new OperationalHealthProbe(database, provider.Object, new(), new(), TimeProvider.System).CheckAsync(default);
+        var result = await new OperationalHealthProbe(database, provider.Object, new RestoreTrafficGate(), new CerberusOptions(), TimeProvider.System).CheckAsync(default);
         Assert.Equal("unhealthy", result.Status);
         var raw = System.Text.Json.JsonSerializer.Serialize(result);
         Assert.DoesNotContain("private-", raw);
@@ -49,7 +49,7 @@ public sealed class OperationalHealthProbeTests
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        var probe = new OperationalHealthProbe(new Database(_ => { started.SetResult(); return release.Task; }), provider.Object, gate, new() { RestoreRequired = true }, TimeProvider.System);
+        var probe = new OperationalHealthProbe(new Database(_ => { started.SetResult(); return release.Task; }), provider.Object, gate, new CerberusOptions { RestoreRequired = true }, TimeProvider.System);
         var pending = probe.CheckAsync(default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.False(await Reconcile(gate, false));
@@ -68,7 +68,7 @@ public sealed class OperationalHealthProbeTests
             Assert.True(await Reconcile(gate, true));
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        var result = await new OperationalHealthProbe(new Database(_ => Task.FromResult(true)), provider.Object, gate, new() { RestoreRequired = true }, TimeProvider.System).CheckAsync(default);
+        var result = await new OperationalHealthProbe(new Database(_ => Task.FromResult(true)), provider.Object, gate, new CerberusOptions { RestoreRequired = true }, TimeProvider.System).CheckAsync(default);
         Assert.Equal(open ? "healthy" : "unhealthy", result.Status);
     }
     [UnitTheory]
@@ -83,7 +83,7 @@ public sealed class OperationalHealthProbeTests
         { started.SetResult(); try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); return true; } finally { stopped.SetResult(); } }
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => identityStall ? Stall(ct) : Task.FromResult(true));
-        var pending = new OperationalHealthProbe(new Database(ct => identityStall ? Task.FromResult(true) : Stall(ct)), provider.Object, new(), new(), time).CheckAsync(default);
+        var pending = new OperationalHealthProbe(new Database(ct => identityStall ? Task.FromResult(true) : Stall(ct)), provider.Object, new RestoreTrafficGate(), new CerberusOptions(), time).CheckAsync(default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         time.Advance(TimeSpan.FromSeconds(5));
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(2));
@@ -102,7 +102,7 @@ public sealed class OperationalHealthProbeTests
         { if (Interlocked.Increment(ref entered) == 2) started.SetResult(); try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); return true; } finally { Interlocked.Increment(ref exited); } }
         var provider = new Mock<IHeimdallClient>();
         provider.Setup(x => x.VerifyScopeAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => Stall(ct));
-        var pending = new OperationalHealthProbe(new Database(Stall), provider.Object, new(), new(), TimeProvider.System).CheckAsync(cancellation.Token);
+        var pending = new OperationalHealthProbe(new Database(Stall), provider.Object, new RestoreTrafficGate(), new CerberusOptions(), TimeProvider.System).CheckAsync(cancellation.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);

@@ -239,7 +239,7 @@ public class IdentityUpdateStoreTests(PostgresFixture fixture) : IClassFixture<P
         public AppDbContext CreateDbContext()
         {
             using var source = fixture.CreateContext();
-            return new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(source.Database.GetConnectionString()).AddInterceptors(interceptor).Options);
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(source.Database.GetConnectionString()).AddInterceptors(interceptor).Options);
         }
     }
     private sealed class UnavailableFactory : IDbContextFactory<AppDbContext>

@@ -1,5 +1,4 @@
 using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
@@ -24,7 +23,7 @@ public partial class TrashEmptyStoreTests
         if (!futureLive)
             await db.RetentionWorkItems.Where(x => x.Id == work.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.ClaimExpiresAt, DateTimeOffset.UtcNow.AddSeconds(-1)));
         var before = DateTimeOffset.UtcNow;
-        var result = await jobs.TryCompleteAsync(claim!, DateTimeOffset.UtcNow.AddHours(futureLive ? 1 : -1), default);
+        var result = await jobs.TryCompleteAsync(claim, DateTimeOffset.UtcNow.AddHours(futureLive ? 1 : -1), default);
         Assert.Equal(futureLive, result);
         var after = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.Id == work.Id);
         if (futureLive)
@@ -50,7 +49,7 @@ public partial class TrashEmptyStoreTests
         var signal = new PermanentDeleteSetup.LockSignal("retention_work_item");
         var arm = RealTime.ArmInHolder(signal.Reached.Task, held, "UPDATE cerberus.retention_work_item SET claim_expires_at=@deadline WHERE id=@id", ("id", work.Id));
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var pending = new RetentionWorkStore(new ProfileSetup.Factory(fixture, signal, arm)).TryCompleteAsync(claim!, DateTimeOffset.UtcNow.AddHours(-1), ct.Token);
+        var pending = new RetentionWorkStore(new ProfileSetup.Factory(fixture, signal, arm)).TryCompleteAsync(claim, DateTimeOffset.UtcNow.AddHours(-1), ct.Token);
         try
         { await signal.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(pending.IsCompleted); await RealTime.Past(await arm.Deadline); }
         finally { await tx.CommitAsync(); }

@@ -16,7 +16,7 @@ public sealed class GetRecordHandler(IRecordReadStore store) : IQueryHandlerAsyn
             return output.WithError("vault_access_required");
         if (query.RecordId == Guid.Empty || !OpaqueAccessHandle.TryHash(query.Access, out var verifier))
             return output.WithError("validation_failed");
-        var result = await store.ReadAsync(new(query.Actor, verifier, query.RecordId), cancellationToken);
+        var result = await store.ReadAsync(new RecordReadRequest(query.Actor, verifier, query.RecordId), cancellationToken);
         if (result?.Error is not null)
             return output.WithError(result.Data is not null ? "persistence_unavailable" : RecordReadMessages.SafeError(result.Error));
         var data = result?.Data;

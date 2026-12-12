@@ -33,23 +33,23 @@ public sealed class AccountUpdateStore(IDbContextFactory<AppDbContext> factory) 
                 Allowed = permitted.Any(p => p.Id == a.Id)
             }).SingleOrDefaultAsync(cancellationToken);
             if (snapshot is null || snapshot.State != AccountState.Active || snapshot.Erased)
-                return new(Error: "not_found");
+                return new AccountUpdateResult(Error: "not_found");
             if (!snapshot.Allowed)
-                return new(Error: "vault_access_denied");
+                return new AccountUpdateResult(Error: "vault_access_denied");
             if (snapshot.Revision != request.ExpectedRevision || snapshot.Revision == long.MaxValue)
-                return new(Error: "revision_conflict");
+                return new AccountUpdateResult(Error: "revision_conflict");
 
             // The UPDATE is the linearization point. All authorization predicates and
             // the expected revision are rechecked atomically, including competing edits.
             var changed = await AuthorizedAt(null).Where(a => a.PublicId == snapshot.PublicId && a.Revision == request.ExpectedRevision)
                 .ExecuteUpdateAsync(set => set.SetProperty(a => a.DetailsEnvelope, request.DetailsEnvelope)
                     .SetProperty(a => a.Revision, a => a.Revision + 1), cancellationToken);
-            return changed == 1 ? new(snapshot.PublicId, request.ExpectedRevision + 1) : new(Error: "revision_conflict");
+            return changed == 1 ? new AccountUpdateResult(snapshot.PublicId, request.ExpectedRevision + 1) : new AccountUpdateResult(Error: "revision_conflict");
         }
         catch (Exception exception) when (exception is DbException or TimeoutException
             || exception is InvalidOperationException { InnerException: DbException or TimeoutException })
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountUpdateResult(Error: "persistence_unavailable"); }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        { return new(Error: "persistence_unavailable"); }
+        { return new AccountUpdateResult(Error: "persistence_unavailable"); }
     }
 }

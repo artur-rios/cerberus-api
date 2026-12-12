@@ -104,7 +104,7 @@ public sealed class OpenApiStatusContractTests
     }
 
     private static IEnumerable<int> VaultProtectionQueryMessagesStatuses() =>
-        ArturRios.Cerberus.Query.Protection.VaultProtectionQueryMessages.StatusCodes.Values;
+        Query.Protection.VaultProtectionQueryMessages.StatusCodes.Values;
 
     // What the pipeline itself answers for the action, whatever its handler does.
     private static HashSet<int> Pipeline(Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action)

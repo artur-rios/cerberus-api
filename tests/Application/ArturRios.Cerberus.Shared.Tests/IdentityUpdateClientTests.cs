@@ -172,7 +172,7 @@ public class IdentityUpdateClientTests
     private static HeimdallClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
     {
         var options = Options();
-        return new(new HttpClient(new Transport(handler)) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, new HeimdallTokenValidator(options));
+        return new HeimdallClient(new HttpClient(new Transport(handler)) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, new HeimdallTokenValidator(options));
     }
     private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

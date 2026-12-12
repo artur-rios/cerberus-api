@@ -73,8 +73,8 @@ internal sealed class AccountExportRow
     private static bool Direction(string source, string target) => source switch { "profile" => target is "record" or "folder" or "collection", "collection" => target is "record" or "folder", "record" or "folder" => target == "folder", _ => false };
     private static bool Access(string access) => access is "read-only" or "read-write";
     private static bool State(string state) => state is "active" or "revoked";
-    internal static bool Counter(long n) => n is > 0 and <= AccountExportSql.Max;
-    internal static bool Timestamp(DateTimeOffset t) => t.Offset == TimeSpan.Zero && t >= DateTimeOffset.UnixEpoch && t.Ticks % 10 == 0;
+    private static bool Counter(long n) => n is > 0 and <= AccountExportSql.Max;
+    private static bool Timestamp(DateTimeOffset t) => t.Offset == TimeSpan.Zero && t >= DateTimeOffset.UnixEpoch && t.Ticks % 10 == 0;
     private static bool OptionalId(Guid? id) => id is null || id != Guid.Empty;
     private static bool Native(Guid id, long rev, long sequence, DateTimeOffset edit, DateTimeOffset? deleted, DateTimeOffset? purge, byte[] bytes, AccountExportHeader header) =>
         id != Guid.Empty && Counter(rev) && Counter(sequence) && Timestamp(edit) && bytes is not null

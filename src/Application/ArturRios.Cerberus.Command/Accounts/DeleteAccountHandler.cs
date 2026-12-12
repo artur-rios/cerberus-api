@@ -18,7 +18,7 @@ public sealed class DeleteAccountHandler(IAccountDeletionStore store, TimeProvid
             return output.WithError("vault_access_required");
         if (!OpaqueAccessHandle.TryHash(command.VaultAccess, out var verifier) || !new AccountDeletionInput(command.ExpectedRevision).IsValid())
             return output.WithError("validation_failed");
-        var result = await store.DeleteAsync(new(command.Actor, command.AuthenticationIssuedAt, verifier, command.ExpectedRevision), cancellationToken);
+        var result = await store.DeleteAsync(new AccountDeletionRequest(command.Actor, command.AuthenticationIssuedAt, verifier, command.ExpectedRevision), cancellationToken);
         if (result.Error is { } error)
             return output.WithError(result.Details is null && error is "validation_failed" or "authentication_required" or "fresh_authentication_required"
             or "vault_access_required" or "vault_access_denied" or "not_found" or "revision_conflict" or "persistence_unavailable" ? error : "persistence_unavailable");

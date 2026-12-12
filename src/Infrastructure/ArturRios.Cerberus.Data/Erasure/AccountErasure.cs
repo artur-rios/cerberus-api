@@ -81,14 +81,14 @@ internal static class AccountErasure
     {
         var targets = await TargetsAsync(db, id, ct);
         if (!targets.Any(x => x.ResourceKind == "account" && x.ResourceId == id))
-            targets.Add(new() { ResourceKind = "account", ResourceId = id });
+            targets.Add(new Target { ResourceKind = "account", ResourceId = id });
         var entries = new List<ErasureEntry>();
-        foreach (var t in targets.OrderBy(x => x.ResourceKind == "account" ? 0 : 1).ThenBy(x => x.ResourceKind).ThenBy(x => x.ResourceId))
+        foreach (var t in targets.OrderBy(x => x.ResourceKind == "account" ? 0 : 1).ThenBy(x => x.ResourceKind, StringComparer.Ordinal).ThenBy(x => x.ResourceId))
         {
             var marker = await db.TerminalErasures.AsNoTracking().SingleOrDefaultAsync(x => x.ResourceKind == t.ResourceKind && x.ResourceId == t.ResourceId, ct);
             if (marker is null || !TerminalResourceIdentity.IsValid(marker.ResourceKind, marker.ResourceId) || marker.DeletedAt.Offset != TimeSpan.Zero || marker.DeletedAt < DateTimeOffset.UnixEpoch || marker.DeletedAt.Ticks % 10 != 0)
                 throw new InvalidOperationException("Typed account erasure intent is required.");
-            entries.Add(new(marker.ResourceId, marker.ResourceKind, marker.DeletedAt));
+            entries.Add(new ErasureEntry(marker.ResourceId, marker.ResourceKind, marker.DeletedAt));
         }
         return entries;
     }
@@ -105,7 +105,7 @@ internal static class AccountErasure
         async Task<int> Delete(string sql, params object[] values)
         {
             await Fence();
-            var args = values.Append<object>(new NpgsqlParameter("erase_id", id)).ToList();
+            var args = values.Append(new NpgsqlParameter("erase_id", id)).ToList();
             var guard = " AND EXISTS(SELECT FROM cerberus.terminal_erasure terminal WHERE terminal.resource_kind='account' AND terminal.resource_id=@erase_id)";
             if (claim is not null)
             {

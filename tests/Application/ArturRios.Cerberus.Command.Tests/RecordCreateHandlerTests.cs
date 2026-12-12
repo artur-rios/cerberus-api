@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Command.Records;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Protection;
@@ -43,7 +42,7 @@ public class RecordCreateHandlerTests
         if (kind == "folder")
             c.FolderId = Guid.Empty;
         if (kind == "time")
-            c.EditedAt = new(9, TimeSpan.Zero);
+            c.EditedAt = new DateTimeOffset(9, TimeSpan.Zero);
         var r = await Handler(new Mock<IRecordCreateStore>(MockBehavior.Strict).Object).HandleAsync(c);
         Assert.False(r.Success);
         Assert.Contains(error, r.Errors);
@@ -56,12 +55,12 @@ public class RecordCreateHandlerTests
     public async Task GivenValidCommand_WhenHandling_ThenSendTrustedHashAndReturnOnlyNormalizedPublicMetadata(string kind)
     {
         var c = Command();
-        c.EditedAt = kind == "minimum" ? new(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
+        c.EditedAt = kind == "minimum" ? new DateTimeOffset(10, TimeSpan.Zero) : kind == "pre2000" ? new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero).AddTicks(19) : DateTimeOffset.UnixEpoch.AddTicks(19);
         RecordCreateRequest? captured = null;
         CancellationToken received = default;
         using var source = new CancellationTokenSource();
         var store = new Mock<IRecordCreateStore>(MockBehavior.Strict);
-        store.Setup(x => x.CreateAsync(It.IsAny<RecordCreateRequest>(), It.IsAny<CancellationToken>())).Returns<RecordCreateRequest, CancellationToken>((r, t) => { captured = r; received = t; return Task.FromResult(new VaultResult<RecordCreateDetails>(new(c.RecordId, 1, 7, Normalize(c.EditedAt)))); });
+        store.Setup(x => x.CreateAsync(It.IsAny<RecordCreateRequest>(), It.IsAny<CancellationToken>())).Returns<RecordCreateRequest, CancellationToken>((r, t) => { captured = r; received = t; return Task.FromResult(new VaultResult<RecordCreateDetails>(new RecordCreateDetails(c.RecordId, 1, 7, Normalize(c.EditedAt)))); });
         var result = await Handler(store.Object).HandleAsync(c, source.Token);
         Assert.True(result.Success);
         Assert.Contains("record_created", result.Messages);
@@ -94,7 +93,7 @@ public class RecordCreateHandlerTests
     {
         var c = Command();
         var store = new Mock<IRecordCreateStore>();
-        store.Setup(x => x.CreateAsync(It.IsAny<RecordCreateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecordCreateDetails>(new(c.RecordId, 1, 7, Normalize(c.EditedAt)), error));
+        store.Setup(x => x.CreateAsync(It.IsAny<RecordCreateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new VaultResult<RecordCreateDetails>(new RecordCreateDetails(c.RecordId, 1, 7, Normalize(c.EditedAt)), error));
         var r = await Handler(store.Object).HandleAsync(c);
         var expected = error is "secret_internal_error" or "record_created" or "" ? "persistence_unavailable" : error;
         Assert.False(r.Success);

@@ -1,7 +1,5 @@
 using System.Text.Json;
 using ArturRios.Cerberus.Data.Erasure;
-using ArturRios.Cerberus.Data.Operations;
-using ArturRios.Cerberus.Data.Profiles;
 using ArturRios.Cerberus.Data.Trash;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Operations;
@@ -131,7 +129,7 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
             if (damage == "closing")
                 a.State = AccountState.ClosurePending;
             if (damage == "terminal")
-                db.TerminalErasures.Add(new() { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
+                db.TerminalErasures.Add(new TerminalErasure { ResourceKind = "account", ResourceId = s.AccountId, DeletedAt = DateTimeOffset.UtcNow });
             if (damage == "selected")
                 v.ProfileId = p;
             if (damage == "revoked")
@@ -187,8 +185,8 @@ public partial class TrashEmptyStoreTests(PostgresFixture fixture) : IClassFixtu
         var job = await db.RetentionWorkItems.AsNoTracking().SingleAsync(x => x.OperationKey == "trash-erase/" + s.AccountId);
         Assert.NotNull(job.ClaimToken);
         Assert.Null(job.CompletedAt);
-        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
-        var page = await new TrashListStore(fixture).ListAsync(new(s.Actor, s.Verifier, 50, 0, null), default);
+        Assert.Equal("not_found", (await new TrashRestoreStore(fixture).RestoreAsync(new TrashRestoreRequest(s.Actor, s.Verifier, root.OperationId, root.Revision), default)).Error);
+        var page = await new TrashListStore(fixture).ListAsync(new TrashListRequest(s.Actor, s.Verifier, 50, 0, null), default);
         Assert.Null(page.Error);
         Assert.Empty(page.Data!.Items);
         var pending = JsonSerializer.Serialize(job);

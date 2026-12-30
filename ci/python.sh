@@ -14,8 +14,8 @@
 # Renovate follows the release below (the comment above it), but not the checksums: when it moves the release, copy the
 # sha256 of that release's two assets (its release page lists them) and CPYTHON_VERSION into this file by hand.
 # renovate: datasource=github-releases depName=astral-sh/python-build-standalone versioning=loose
-CPYTHON_RELEASE=20261021
-CPYTHON_VERSION=3.14.9
+CPYTHON_RELEASE=20261215
+CPYTHON_VERSION=3.15.3
 
 ensure_python3() {
   if command -v python3 >/dev/null 2>&1; then
@@ -27,10 +27,10 @@ ensure_python3() {
   case $arch in
     x86_64)
       asset="cpython-${CPYTHON_VERSION}+${CPYTHON_RELEASE}-x86_64-unknown-linux-gnu-install_only.tar.gz"
-      sha256=dfa4c5a40c47f338f41658017be550c72247c391e6bfb1fa4da03ebc8451abdf ;;
+      sha256=77d546b24ce1aa47a12680ce41ed6daab65f55777fe56de6592a1bab71dbe49f ;;
     aarch64)
       asset="cpython-${CPYTHON_VERSION}+${CPYTHON_RELEASE}-aarch64-unknown-linux-gnu-install_only.tar.gz"
-      sha256=847895ba727440b012207bb0192282d7e182eb991ae5c7bb5c35c6a12a99e732 ;;
+      sha256=0d8b85bd41118a9fcb280fd246473671ed0ff97549cdc01908709ccb2f00ba6b ;;
     *)
       echo "ci/python.sh: no python3 on the PATH, and no pinned build for $arch" >&2
       return 1 ;;

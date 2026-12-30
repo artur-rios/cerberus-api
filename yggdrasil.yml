@@ -9,7 +9,7 @@
 
 checks:
   test:                                  # specifications, protocol harness, vulnerability scan, build, OpenAPI contract, tests, coverage (ci/test.sh)
-    image: mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
+    image: mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
     run: ci/test.sh
     docker: true                         # the functional suite starts PostgreSQL through Testcontainers
     credentials:
@@ -18,7 +18,7 @@ checks:
     # The coverage report, and the .trx results of every test project.
     archive: "docs/coverage-report/**,**/TestResults/*.trx"
   docker:                                # the API's container image can still be built (ci/docker.sh)
-    image: docker:29.9.3-cli@sha256:5a7af0dcb0e46c803efe9b45371dd21cb500e5b4453250394ac6f06d49b6e6f1
+    image: docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
     run: ci/docker.sh
     docker: true                         # the CI engine's socket: the image is built by it
     # Only what the image build reads besides the source files. A source-only change compiles what `test` already
@@ -36,5 +36,5 @@ checks:
 
 # What the old Tests workflow checked for pull requests into main besides the code: the protocol review gate.
 branchPolicy:
-  image: python:3.14.9-alpine@sha256:dbeb11d16bb95c3a7e3c25c842cb9f20cbc8c18f8be0461a4a0dcc861ad386a0
+  image: python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
   run: sh ci/branch-policy.sh

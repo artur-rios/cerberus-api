@@ -15,7 +15,7 @@
 # sha256 of that release's two assets (its release page lists them) and CPYTHON_VERSION into this file by hand.
 # renovate: datasource=github-releases depName=astral-sh/python-build-standalone versioning=loose
 CPYTHON_RELEASE=20261215
-CPYTHON_VERSION=3.15.3
+CPYTHON_VERSION=3.14.11
 
 ensure_python3() {
   if command -v python3 >/dev/null 2>&1; then
@@ -27,10 +27,10 @@ ensure_python3() {
   case $arch in
     x86_64)
       asset="cpython-${CPYTHON_VERSION}+${CPYTHON_RELEASE}-x86_64-unknown-linux-gnu-install_only.tar.gz"
-      sha256=77d546b24ce1aa47a12680ce41ed6daab65f55777fe56de6592a1bab71dbe49f ;;
+      sha256=a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018 ;;
     aarch64)
       asset="cpython-${CPYTHON_VERSION}+${CPYTHON_RELEASE}-aarch64-unknown-linux-gnu-install_only.tar.gz"
-      sha256=0d8b85bd41118a9fcb280fd246473671ed0ff97549cdc01908709ccb2f00ba6b ;;
+      sha256=5426f31ae33f3ace9fed4fea4a381ba8d2592792778933de9e44ca20e2a1805c ;;
     *)
       echo "ci/python.sh: no python3 on the PATH, and no pinned build for $arch" >&2
       return 1 ;;

@@ -714,10 +714,14 @@ public class CollectionCreateStoreTests(PostgresFixture fixture) : IClassFixture
     {
         using var owner = new ProtectionFixture();
         using var scoped = new ProtectionFixture();
+        await using var db = fixture.CreateContext();
+        // The profile must sit well above where the regressed sequence restarts (1), or the create's own allocations
+        // climb past it and nothing looks regressed: on a fresh database, when this case runs before the others of
+        // the class, the profile's sequence is only a few steps from 1.
+        await db.Database.ExecuteSqlRawAsync("SELECT setval('cerberus.server_sequence',GREATEST((SELECT last_value FROM cerberus.server_sequence),1000),true)");
         var s = await ProfileSetup.Create(fixture, owner);
         var p = await Profile(s, owner, scoped);
         var before = await Snapshot(s);
-        await using var db = fixture.CreateContext();
         var previous = await db.Database.SqlQuery<long>($"SELECT last_value AS \"Value\" FROM cerberus.server_sequence").SingleAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT setval('cerberus.server_sequence',{(kind == "rootExhausted" ? ProtocolBinary.MaxInteger : kind == "parentExhausted" ? ProtocolBinary.MaxInteger - 1 : 1)},true)");
         try

@@ -17,23 +17,23 @@
 # Renovate follows the release below (the comment above it), but not the checksums: when it moves the release, copy the
 # sha256 of that release's two archives (its release page lists them) into this file by hand.
 # renovate: datasource=github-releases depName=adoptium/temurin25-binaries versioning=loose
-TEMURIN_RELEASE="jdk-25.0.5+8"
+TEMURIN_RELEASE="jdk-25.0.5.1+2"
 
 ensure_java() {
   if command -v java >/dev/null 2>&1 && command -v javac >/dev/null 2>&1; then
     return 0
   fi
 
-  # jdk-25.0.5+8 is the release's tag; its archive names the same version as 25.0.5_8.
+  # jdk-25.0.5.1+2 is the release's tag; its archive names the same version as 25.0.5.1_2.
   local version arch asset sha256 directory archive java_home
   version=${TEMURIN_RELEASE#jdk-}
   case $(uname -m) in
     x86_64)
       arch=x64
-      sha256=68982529869257d0ee6b824ec5aa270ff8b118bb438670da0b97ebdab178d7fb ;;
+      sha256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0 ;;
     aarch64)
       arch=aarch64
-      sha256=bb5b2ded252f21c6090cf780b0a408ad0d83bbb557e702955643557f13231880 ;;
+      sha256=c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984 ;;
     *)
       echo "ci/java.sh: no java on the PATH, and no pinned build for $(uname -m)" >&2
       return 1 ;;

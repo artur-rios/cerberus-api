@@ -276,6 +276,10 @@ development into `develop` only; it is still required before any release.
   while retaining underlying resources and other profiles' memberships.
 - Complete vault content rotation covering retained owned records, folders, collections and active owned grants,
   including trash; received and revoked grants remain unchanged.
+- `docs/operations/heimdall.md` says how to make the emails Heimdall sends for Cerberus, such as the
+  second-factor code, come from Cerberus' address and not from Heimdall's default sender: the address
+  listed for Heimdall's client in Hermes, then the scope's sender set by a Heimdall System Admin (#169).
+  Nothing changes in the API, which sends no email.
 
 ### Changed
 

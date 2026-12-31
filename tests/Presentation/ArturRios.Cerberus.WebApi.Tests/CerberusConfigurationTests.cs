@@ -30,6 +30,33 @@ public class CerberusConfigurationTests
         Assert.Equal("environment-secret-value", CerberusConfiguration.Load(configuration).AuthValidationSecret);
         Assert.Equal("protected-durable-key-value", CerberusConfiguration.Load(configuration).RegistrationFingerprintKey);
     }
+    [UnitFact]
+    public void GivenKeySetAddressInEnvironmentAndCheckedInValue_WhenLoading_ThenEnvironmentWins()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cerberus:HeimdallJwksUrl"] = "https://replace-with-your-heimdall-host.example/.well-known/jwks.json",
+            ["CERBERUS_HEIMDALL_JWKS_URL"] = "http://heimdall-api.production:8080/.well-known/jwks.json"
+        }).Build();
+        Assert.Equal("http://heimdall-api.production:8080/.well-known/jwks.json", CerberusConfiguration.Load(configuration).HeimdallJwksUrl);
+    }
+    [UnitFact]
+    public void GivenOnlyCheckedInKeySetAddress_WhenLoading_ThenUseIt()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cerberus:HeimdallJwksUrl"] = "https://identity.example.test/.well-known/jwks.json"
+        }).Build();
+        Assert.Equal("https://identity.example.test/.well-known/jwks.json", CerberusConfiguration.Load(configuration).HeimdallJwksUrl);
+    }
+    [UnitFact]
+    public void GivenNoSharedSecretAnywhere_WhenLoading_ThenTheOverlapIsOff()
+    {
+        var options = CerberusConfiguration.Load(new ConfigurationBuilder().Build());
+        Assert.Null(options.AuthValidationSecret);
+        Assert.Null(options.AuthValidationSecretPrevious);
+        Assert.Null(options.HeimdallJwksUrl);
+    }
 }
 
 public sealed class OperationalHealthConfigurationTests

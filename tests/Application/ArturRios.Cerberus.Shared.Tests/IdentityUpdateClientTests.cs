@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
-using ArturRios.Jwt;
+using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Shared.Tests;
 
@@ -197,15 +197,14 @@ public class IdentityUpdateClientTests
     private static string Token(Guid? scope = null)
     {
         var options = Options();
-        return new JwtHandler().CreateToken(new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = (scope ?? options.HeimdallScopeId).ToString() }));
+        return HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = (scope ?? options.HeimdallScopeId).ToString() });
     }
     private static HttpResponseMessage Response() => new(HttpStatusCode.OK)
     { Content = new StringContent(JsonSerializer.Serialize(new { success = true, errors = Array.Empty<string>(), data = Data() }), Encoding.UTF8, "application/json") };
     private static HeimdallClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
     {
         var options = Options();
-        return new HeimdallClient(new HttpClient(new Transport(handler)) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, new HeimdallTokenValidator(options));
+        return new HeimdallClient(new HttpClient(new Transport(handler)) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, HeimdallKeys.Tokens(options));
     }
     private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

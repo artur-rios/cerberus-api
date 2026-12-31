@@ -61,6 +61,8 @@ and [restore runbook](docs/operations/restore.md).
 Copy the reviewed nonsecret settings into the host's `appsettings.json` or supply named
 `CERBERUS_...` environment keys, which take precedence over `Cerberus:Property` values.
 Supply all credentials and identity scope separately through protected configuration.
+Heimdall's tokens are verified against the key set it publishes: set `CERBERUS_HEIMDALL_JWKS_URL`
+(see [token verification](docs/operations/heimdall.md#token-verification)); no shared signing secret is needed.
 Registration requires an independent durable `CERBERUS_REGISTRATION_FINGERPRINT_KEY`;
 preserve it across replicas, restores and routine identity-signing-key rotation.
 

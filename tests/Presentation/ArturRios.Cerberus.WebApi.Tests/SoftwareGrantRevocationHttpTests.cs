@@ -8,7 +8,7 @@ using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.Domain.Resources;
-using ArturRios.Jwt;
+using ArturRios.Cerberus.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -212,8 +212,7 @@ public sealed class SoftwareGrantRevocationHttpTests : IClassFixture<SoftwareGra
                 claims["id"] = "malformed";
             }
 
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", new JwtHandler().CreateToken(new JwtConfiguration(60,
-                "fixture-issuer", "fixture-audience", "fixture-only-signing-key-32-characters", claims)));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", HeimdallKeys.Token(60, "fixture-issuer", "fixture-audience", claims));
         }
         if (kind == "compression")
         {

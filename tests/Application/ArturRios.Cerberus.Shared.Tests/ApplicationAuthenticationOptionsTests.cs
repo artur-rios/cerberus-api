@@ -23,7 +23,7 @@ public class ApplicationAuthenticationOptionsTests
     [InlineData("not-ascii-validation-secret-xxxxxxxx-é")]
     public void GivenInvalidPreviousValidationKey_WhenValidating_ThenRejectWithoutEchoingSecret(string secret)
     {
-        var o = ApplicationAuthFixture.Options();
+        var o = ApplicationAuthFixture.OverlapOptions();
         o.AuthValidationSecretPrevious = secret;
         var r = new CerberusOptionsValidator().Validate(null, o);
         Assert.True(r.Failed);
@@ -36,7 +36,7 @@ public class ApplicationAuthenticationOptionsTests
     [UnitFact]
     public void GivenRegistrationFingerprintKeyReusesPreviousSigningKey_WhenValidating_ThenRejectCrossPurposeReuse()
     {
-        var o = ApplicationAuthFixture.Options();
+        var o = ApplicationAuthFixture.OverlapOptions();
         o.RegistrationFingerprintKey = o.AuthValidationSecretPrevious;
         var r = new CerberusOptionsValidator().Validate(null, o);
         Assert.True(r.Failed);
@@ -47,7 +47,7 @@ public class ApplicationAuthenticationOptionsTests
     [InlineData(true)]
     public void GivenDistinctApplicationAudienceAndOptionalValidRotationKey_WhenValidating_ThenAccept(bool previous)
     {
-        var o = ApplicationAuthFixture.Options();
+        var o = ApplicationAuthFixture.OverlapOptions();
         if (!previous)
         {
             o.AuthValidationSecretPrevious = null;

@@ -90,6 +90,12 @@ public static class Startup
             .WriteTo.Console(new JsonFormatter()));
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(TimeProvider.System);
+        // Heimdall's signing keys, fetched by a client of their own that sends no credential and follows no redirect:
+        // HeimdallJwks bounds the fetch (its time, its size, once a minute) and fetches nothing until a token needs it.
+        builder.Services.AddHttpClient(HeimdallJwks.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+        builder.Services.AddSingleton<HeimdallJwks>();
         builder.Services.AddSingleton<HeimdallTokenValidator>();
         builder.Services.AddSingleton<HeimdallApplicationTokenValidator>();
         builder.Services.AddScoped<CommandMediator>();

@@ -3,6 +3,7 @@ using System.Text.Json;
 using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
+using ArturRios.Cerberus.TestSupport;
 using ArturRios.Jwt;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -18,7 +19,7 @@ namespace ArturRios.Cerberus.WebApi.Tests;
 public sealed class RegistrationApiFixture : IAsyncLifetime
 {
     public static readonly Guid Scope = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111");
-    private const string Secret = "fixture-only-signing-key-32-characters";
+    private const string KeySetPath = "/.well-known/jwks.json";
     private static readonly string s_leasePrivatePem = FixtureLeaseKey();
     public static Domain.Protection.PublicJwk LeasePublicKey
     {
@@ -34,8 +35,8 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         return key.ExportPkcs8PrivateKeyPem();
     }
     private readonly string _serviceToken = ServiceToken();
-    private readonly HeimdallTokenValidator _tokens = new(new CerberusOptions
-    { HeimdallScopeId = Scope, AuthIssuer = "fixture-issuer", AuthAudience = "fixture-audience", AuthValidationSecret = Secret });
+    private readonly HeimdallTokenValidator _tokens = HeimdallKeys.Tokens(new CerberusOptions
+    { HeimdallScopeId = Scope, HeimdallJwksUrl = HeimdallKeys.JwksUrl, AuthIssuer = "fixture-issuer", AuthAudience = "fixture-audience" });
     // Durability off: nothing here outlives the container, and a clean stop (StopDatabaseAsync) still flushes it.
     private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:18.6-alpine")
         .WithCommand("-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Build();
@@ -43,8 +44,12 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
     private WebApplication _identity = null!;
     private string _ledger = null!;
     private int _identityCalls;
+    private int _keySetCalls;
     private int _identityUpdateCalls;
     public int IdentityCalls => Volatile.Read(ref _identityCalls);
+    // Fetches of the key set, counted apart: they verify tokens and are no call about an identity.
+    public int KeySetCalls => Volatile.Read(ref _keySetCalls);
+    public string KeySetUrl { get; private set; } = null!;
     public int IdentityUpdateCalls => Volatile.Read(ref _identityUpdateCalls);
     public ConcurrentDictionary<Guid, (string Bearer, string Body)> IdentityUpdates { get; } = new();
     public ConcurrentDictionary<string, User> Users { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -63,12 +68,14 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         _identity = builder.Build();
-        _identity.Use(async (_, next) =>
+        _identity.Use(async (request, next) =>
         {
-            Interlocked.Increment(ref _identityCalls);
+            Interlocked.Increment(ref request.Request.Path == KeySetPath ? ref _keySetCalls : ref _identityCalls);
             await next();
         });
         _identity.Urls.Add("http://127.0.0.1:0");
+        // Heimdall's key set, as it publishes it: the hosts under test fetch it over HTTP, as they do in production.
+        _identity.MapGet(KeySetPath, () => Results.Text(JwksDocument.From([HeimdallKeys.Current.Public]), "application/json"));
         _identity.MapPost("/api/auth/login", (LoginInput input) =>
         {
             if (input.Email.StartsWith("unavailable-", StringComparison.Ordinal))
@@ -186,6 +193,7 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
         });
         await _identity.StartAsync();
         var address = _identity.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        KeySetUrl = address + KeySetPath;
         _ledger = Directory.CreateTempSubdirectory("cerberus-registration-ledger-").FullName;
         var values = new Dictionary<string, string>
         {
@@ -193,12 +201,12 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
             ["CERBERUS_DATA_CONNECTIONSTRING"] = _database.GetConnectionString(),
             ["CERBERUS_DATA_DATABASETYPE"] = "PostgreSql",
             ["CERBERUS_HEIMDALL_BASE_URL"] = address,
+            ["CERBERUS_HEIMDALL_JWKS_URL"] = KeySetUrl,
             ["CERBERUS_HEIMDALL_SCOPE_ID"] = Scope.ToString(),
             ["CERBERUS_HEIMDALL_SERVICE_CREDENTIAL"] = _serviceToken,
             ["CERBERUS_AUTH_ISSUER"] = "fixture-issuer",
             ["CERBERUS_AUTH_AUDIENCE"] = "fixture-audience",
             ["CERBERUS_AUTH_APPLICATION_AUDIENCE"] = "fixture-applications",
-            ["CERBERUS_AUTH_VALIDATION_SECRET"] = Secret,
             ["CERBERUS_REGISTRATION_FINGERPRINT_KEY"] = "independent-durable-fixture-key-32-bytes",
             ["CERBERUS_OFFLINE_LEASE_ISSUER"] = "fixture-lease-issuer",
             ["CERBERUS_OFFLINE_LEASE_PRIVATE_KEY_PEM"] = s_leasePrivatePem,
@@ -244,11 +252,9 @@ public sealed class RegistrationApiFixture : IAsyncLifetime
 
         Directory.Delete(_ledger, recursive: true);
     }
-    public static string Token(Guid id, Guid? scope = null) => new JwtHandler().CreateToken(new JwtConfiguration(60, "fixture-issuer", "fixture-audience", Secret,
-        new Dictionary<string, string> { ["id"] = id.ToString(), ["roleId"] = "3", ["scopeId"] = (scope ?? Scope).ToString() }));
+    public static string Token(Guid id, Guid? scope = null) => HeimdallKeys.Token(60, "fixture-issuer", "fixture-audience", new Dictionary<string, string> { ["id"] = id.ToString(), ["roleId"] = "3", ["scopeId"] = (scope ?? Scope).ToString() });
     // The shared fixture outlives a minute; request identity tokens remain short-lived.
-    private static string ServiceToken() => new JwtHandler().CreateToken(new JwtConfiguration(3600, "fixture-issuer", "fixture-audience", Secret,
-        new Dictionary<string, string> { ["id"] = Guid.Parse("527a1001-8ef5-4c9b-a565-333333333333").ToString(), ["roleId"] = "2", ["ownedScopeIds"] = Scope.ToString() }));
+    private static string ServiceToken() => HeimdallKeys.Token(3600, "fixture-issuer", "fixture-audience", new Dictionary<string, string> { ["id"] = Guid.Parse("527a1001-8ef5-4c9b-a565-333333333333").ToString(), ["roleId"] = "2", ["ownedScopeIds"] = Scope.ToString() });
     private static IResult Person(User user) => Envelope(new { id = user.Id, name = user.Name, email = user.Email, role = 3, scopeId = Scope, isDeleted = user.Deleted, emailVerified = user.EmailVerified, twoFactorEnabled = user.Mfa, ownedScopeIds = Array.Empty<Guid>() });
     private static IResult Envelope(object data) => Results.Json(new { success = true, errors = Array.Empty<string>(), messages = Array.Empty<string>(), data });
     private sealed record LoginInput(string Email, string Password, Guid ScopeId);

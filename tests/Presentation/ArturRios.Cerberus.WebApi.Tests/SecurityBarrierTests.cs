@@ -3,8 +3,8 @@ using System.Text;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
+using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi.Middleware;
-using ArturRios.Jwt;
 using Microsoft.AspNetCore.Http;
 using Moq;
 
@@ -18,7 +18,7 @@ public sealed class SecurityBarrierTests
         var context = Context();
         var called = false;
         await new ProtectedEndpointMiddleware(_ => { called = true; return Task.CompletedTask; })
-            .InvokeAsync(context, new HeimdallTokenValidator(Options()), new Mock<IHeimdallClient>(MockBehavior.Strict).Object, new HeimdallApplicationTokenValidator(Options()));
+            .InvokeAsync(context, HeimdallKeys.Tokens(Options()), new Mock<IHeimdallClient>(MockBehavior.Strict).Object, HeimdallKeys.ApplicationTokens(Options()));
         Assert.False(called);
         Assert.Equal(401, context.Response.StatusCode);
     }
@@ -30,15 +30,14 @@ public sealed class SecurityBarrierTests
     {
         var context = Context();
         var options = Options();
-        var token = new JwtHandler().CreateToken(new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            new Dictionary<string, string> { ["id"] = "527a1001-8ef5-4c9b-a565-222222222222", ["scopeId"] = options.HeimdallScopeId.ToString() }));
+        var token = HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, new Dictionary<string, string> { ["id"] = "527a1001-8ef5-4c9b-a565-222222222222", ["scopeId"] = options.HeimdallScopeId.ToString() });
         context.Request.Headers.Authorization = "Bearer " + token;
         var upstream = new Mock<IHeimdallClient>(MockBehavior.Strict);
         upstream.Setup(x => x.RevalidateAsync(token, It.IsAny<CancellationToken>()))
             .ReturnsAsync(active ? HeimdallAuthorization.Authorized : HeimdallAuthorization.Denied);
         var called = false;
         await new ProtectedEndpointMiddleware(_ => { called = true; return Task.CompletedTask; })
-            .InvokeAsync(context, new HeimdallTokenValidator(options), upstream.Object, new HeimdallApplicationTokenValidator(options));
+            .InvokeAsync(context, HeimdallKeys.Tokens(options), upstream.Object, HeimdallKeys.ApplicationTokens(options));
         Assert.Equal(active, called);
         if (active)
         {
@@ -69,15 +68,14 @@ public sealed class SecurityBarrierTests
     {
         var options = Options();
         options.MaxRequestBytes = 1024;
-        var token = new JwtHandler().CreateToken(new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            new Dictionary<string, string> { ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = options.HeimdallScopeId.ToString() }));
+        var token = HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, new Dictionary<string, string> { ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = options.HeimdallScopeId.ToString() });
         using var transport = new HttpClient(new DependencyFailure((HttpStatusCode)upstreamStatus)) { BaseAddress = new Uri("https://fixture.example.test") };
-        var identity = new HeimdallClient(transport, options, new HeimdallTokenValidator(options));
+        var identity = new HeimdallClient(transport, options, HeimdallKeys.Tokens(options));
         var context = Context();
         context.Request.Headers.Authorization = "Bearer " + token;
         var executed = false;
         await new ProtectedEndpointMiddleware(_ => { executed = true; return Task.CompletedTask; })
-            .InvokeAsync(context, new HeimdallTokenValidator(options), identity, new HeimdallApplicationTokenValidator(options));
+            .InvokeAsync(context, HeimdallKeys.Tokens(options), identity, HeimdallKeys.ApplicationTokens(options));
         Assert.False(executed);
         Assert.Equal(expected, context.Response.StatusCode);
         var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
@@ -103,7 +101,7 @@ public sealed class SecurityBarrierTests
     {
         AuthIssuer = "fixture-issuer",
         AuthAudience = "fixture-audience",
-        AuthValidationSecret = "fixture-only-signing-key-32-characters",
+        HeimdallJwksUrl = HeimdallKeys.JwksUrl,
         HeimdallScopeId = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111")
     };
 }

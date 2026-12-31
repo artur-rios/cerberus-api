@@ -18,7 +18,6 @@ using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 namespace ArturRios.Cerberus.WebApi.Tests;
 
 [Collection("Registration host")]
@@ -497,6 +496,6 @@ public class ProfileAccessHttpTests(RegistrationApiFixture fixture, SharedApiHos
         }
 
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims,
-            DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
+            DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), HeimdallKeys.Credentials));
     }
 }

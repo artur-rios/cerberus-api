@@ -4,13 +4,16 @@ namespace ArturRios.Cerberus.Shared.Tests;
 
 public class CerberusOptionsValidatorTests
 {
+    internal const string OverlapSecret = "test-only-ASCII-secret-at-least-32-bytes";
+
     [UnitTheory]
     [InlineData(null)]
     [InlineData("short")]
-    [InlineData("test-only-ASCII-secret-at-least-32-bytes")]
+    [InlineData(OverlapSecret)]
     public void GivenMissingWeakOrIdentityKeyReusedForRegistration_WhenValidating_ThenReject(string? key)
     {
         var options = ValidOptions();
+        options.AuthValidationSecret = OverlapSecret;
         options.RegistrationFingerprintKey = key;
         var result = new CerberusOptionsValidator().Validate(null, options);
         Assert.True(result.Failed);
@@ -27,6 +30,8 @@ public class CerberusOptionsValidatorTests
         var message = string.Join(";", result.Failures!);
         Assert.Contains("CERBERUS_BACKUP_RETENTION", message);
         Assert.Contains("CERBERUS_AUTH_ISSUER", message);
+        Assert.Contains("CERBERUS_HEIMDALL_JWKS_URL", message);
+        Assert.DoesNotContain("CERBERUS_AUTH_VALIDATION_SECRET", message);
         Assert.DoesNotContain("sensitive-connection", message);
         Assert.DoesNotContain("sensitive-credential", message);
     }
@@ -103,12 +108,12 @@ public class CerberusOptionsValidatorTests
         ConnectionString = "Host=localhost;Database=cerberus_test;Username=test;Password=test",
         DatabaseType = "PostgreSql",
         HeimdallBaseUrl = "https://identity.example.test/",
+        HeimdallJwksUrl = "http://heimdall-api.test:8080/.well-known/jwks.json",
         HeimdallScopeId = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111"),
         HeimdallServiceCredential = "test-only-service-credential",
         AuthIssuer = "https://identity.example.test",
         AuthAudience = "cerberus",
         AuthApplicationAudience = "cerberus-applications",
-        AuthValidationSecret = "test-only-ASCII-secret-at-least-32-bytes",
         RegistrationFingerprintKey = "independent-durable-fixture-key-32-bytes",
         BackupRetention = "7.00:00:00",
         LogRetention = "7.00:00:00",
@@ -119,6 +124,84 @@ public class CerberusOptionsValidatorTests
         MaxRequestBytes = 1024 * 1024,
         MaxPageSize = 100
     };
+
+    [UnitTheory]
+    [InlineData("http://heimdall-api.production:8080/.well-known/jwks.json")]
+    [InlineData("http://heimdall-api.homologation:8080/.well-known/jwks.json")]
+    [InlineData("https://identity.example.test/.well-known/jwks.json")]
+    [InlineData("http://localhost:5000/.well-known/jwks.json")]
+    public void GivenInternalOrPublicKeySetAddress_WhenValidatingForProduction_ThenAcceptHttpAndHttps(string address)
+    {
+        var options = ValidOptions();
+        options.HeimdallJwksUrl = address;
+        Assert.True(new CerberusOptionsValidator().Validate(null, options).Succeeded);
+        Assert.True(new CerberusOptionsValidator(production: false).Validate(null, options).Succeeded);
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("/.well-known/jwks.json")]
+    [InlineData("heimdall-api.production:8080/.well-known/jwks.json")]
+    [InlineData("ftp://heimdall-api.production/.well-known/jwks.json")]
+    [InlineData("file:///etc/cerberus/jwks.json")]
+    [InlineData("http://reader:private-password@heimdall-api.production:8080/.well-known/jwks.json")]
+    public void GivenMissingOrUnusableKeySetAddress_WhenValidating_ThenRejectNamingTheSettingOnly(string? address)
+    {
+        var options = ValidOptions();
+        options.HeimdallJwksUrl = address;
+        foreach (var production in new[] { true, false })
+        {
+            var result = new CerberusOptionsValidator(production).Validate(null, options);
+            Assert.True(result.Failed);
+            Assert.Equal(["Invalid or missing CERBERUS_HEIMDALL_JWKS_URL."], result.Failures);
+        }
+    }
+
+    [UnitFact]
+    public void GivenNoSharedSecret_WhenValidating_ThenAcceptBecauseTheOverlapIsOptional()
+    {
+        var options = ValidOptions();
+        Assert.Null(options.AuthValidationSecret);
+        Assert.Null(options.AuthValidationSecretPrevious);
+        Assert.True(new CerberusOptionsValidator().Validate(null, options).Succeeded);
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenOverlapSecrets_WhenValidating_ThenAcceptTheCurrentOneAloneOrWithThePrevious(bool previous)
+    {
+        var options = ValidOptions();
+        options.AuthValidationSecret = OverlapSecret;
+        options.AuthValidationSecretPrevious = previous ? "previous-fixture-signing-key-at-least-32-bytes" : null;
+        Assert.True(new CerberusOptionsValidator().Validate(null, options).Succeeded);
+    }
+
+    [UnitTheory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("short")]
+    [InlineData("not-ascii-validation-secret-xxxxxxxx-é")]
+    public void GivenInvalidCurrentValidationSecret_WhenValidating_ThenRejectWithoutEchoingSecret(string secret)
+    {
+        var options = ValidOptions();
+        options.AuthValidationSecret = secret;
+        var result = new CerberusOptionsValidator().Validate(null, options);
+        Assert.True(result.Failed);
+        Assert.Equal(["Invalid or missing CERBERUS_AUTH_VALIDATION_SECRET."], result.Failures);
+    }
+
+    [UnitFact]
+    public void GivenPreviousSecretWithoutTheCurrentOne_WhenValidating_ThenRejectTheLeftover()
+    {
+        var options = ValidOptions();
+        options.AuthValidationSecretPrevious = "previous-fixture-signing-key-at-least-32-bytes";
+        var result = new CerberusOptionsValidator().Validate(null, options);
+        Assert.True(result.Failed);
+        Assert.Equal(["Invalid or missing CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS."], result.Failures);
+    }
 
     [UnitFact]
     public void GivenIntervalOutsideTimerRange_WhenValidating_ThenRejectBeforeWorkerStarts()

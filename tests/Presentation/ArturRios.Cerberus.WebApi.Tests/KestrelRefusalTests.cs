@@ -4,8 +4,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
+using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi.Middleware;
-using ArturRios.Jwt;
 using ArturRios.Mediator.Command;
 using ArturRios.Mediator.Query;
 using Microsoft.AspNetCore.Builder;
@@ -27,7 +27,7 @@ public sealed class KestrelRefusalTests
     {
         AuthIssuer = "fixture-issuer",
         AuthAudience = "fixture-audience",
-        AuthValidationSecret = "fixture-only-signing-key-32-characters",
+        HeimdallJwksUrl = HeimdallKeys.JwksUrl,
         HeimdallScopeId = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111")
     };
 
@@ -128,8 +128,7 @@ public sealed class KestrelRefusalTests
             return (operation.Key, path.Key, response is not null, response?["description"]?.GetValue<string>() ?? "");
         }));
 
-    private static string Token() => new JwtHandler().CreateToken(new JwtConfiguration(60, s_options.AuthIssuer!, s_options.AuthAudience!,
-        s_options.AuthValidationSecret!, new Dictionary<string, string> { ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = s_options.HeimdallScopeId.ToString() }));
+    private static string Token() => HeimdallKeys.Token(60, s_options.AuthIssuer!, s_options.AuthAudience!, new Dictionary<string, string> { ["id"] = Guid.NewGuid().ToString(), ["scopeId"] = s_options.HeimdallScopeId.ToString() });
 
     private static async Task<string> Send(WebApplication api, string request, bool shutdown = false, TimeSpan? wait = null)
     {
@@ -181,8 +180,8 @@ public sealed class KestrelRefusalTests
         builder.Services.AddScoped<CommandMediator>();
         builder.Services.AddScoped<QueryMediator>();
         builder.Services.AddSingleton(s_options);
-        builder.Services.AddSingleton(new HeimdallTokenValidator(s_options));
-        builder.Services.AddSingleton(new HeimdallApplicationTokenValidator(s_options));
+        builder.Services.AddSingleton(HeimdallKeys.Tokens(s_options));
+        builder.Services.AddSingleton(HeimdallKeys.ApplicationTokens(s_options));
         var identity = new Mock<IHeimdallClient>();
         identity.Setup(x => x.RevalidateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(HeimdallAuthorization.Authorized);
         builder.Services.AddSingleton(identity.Object);

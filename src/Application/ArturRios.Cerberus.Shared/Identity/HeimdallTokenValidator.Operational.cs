@@ -6,11 +6,9 @@ namespace ArturRios.Cerberus.Shared.Identity;
 
 public sealed partial class HeimdallTokenValidator
 {
-    public Task<ClaimsPrincipal?> ValidateOperationalAsync(string token) => Task.FromResult(OperationalPrincipal(token));
-
-    private ClaimsPrincipal? OperationalPrincipal(string token)
+    public async Task<ClaimsPrincipal?> ValidateOperationalAsync(string token)
     {
-        var principal = ValidateSigned(token);
+        var principal = await ValidateSignedAsync(token);
         if (principal is null)
         {
             return null;

@@ -2,6 +2,7 @@ using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
+using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi.Operations;
 using ArturRios.Configuration.Enums;
 using ArturRios.Util.Test.Functional;
@@ -81,6 +82,16 @@ public class FoundationHostTests : WebApiTest<Program>
         using var scope = application.Services.CreateScope();
         var services = scope.ServiceProvider;
         Assert.IsType<HeimdallClient>(services.GetRequiredService<IHeimdallClient>());
+        var keySet = services.GetRequiredService<HeimdallJwks>();
+        Assert.Same(keySet, application.Services.GetRequiredService<HeimdallJwks>());
+        Assert.Empty(keySet.Keys);
+        Assert.NotNull(services.GetRequiredService<HeimdallTokenValidator>());
+        Assert.NotNull(services.GetRequiredService<HeimdallApplicationTokenValidator>());
+        Assert.NotNull(services.GetRequiredService<IHttpClientFactory>().CreateClient(HeimdallJwks.HttpClientName));
+        var options = services.GetRequiredService<Shared.Configuration.CerberusOptions>();
+        Assert.Equal("http://127.0.0.1:1/.well-known/jwks.json", options.HeimdallJwksUrl);
+        Assert.Null(options.AuthValidationSecret);
+        Assert.Null(options.AuthValidationSecretPrevious);
         Assert.NotNull(services.GetRequiredService<IDbContextFactory<AppDbContext>>());
         Assert.NotNull(services.GetRequiredService<IRetentionWorkStore>());
         Assert.NotNull(services.GetRequiredService<ITerminalErasureStore>());
@@ -88,6 +99,58 @@ public class FoundationHostTests : WebApiTest<Program>
         Assert.IsType<RetentionExecutor>(services.GetRequiredService<IRetentionExecutor>());
         Assert.Contains(services.GetServices<IHostedService>(), service => service is RetentionWorker);
         Assert.NotNull(services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1"));
+    }
+
+    [FunctionalFact]
+    public async Task GivenHeimdallKeySetOutOfReachAndNoSharedSecret_WhenRequestingWithTokens_ThenRefuseThemAndKeepServing()
+    {
+        foreach (var token in new[]
+        {
+            HeimdallKeys.Token(60, "fixture-issuer", "fixture-audience", new Dictionary<string, string> { ["id"] = Guid.NewGuid().ToString(), ["roleId"] = "3", ["scopeId"] = Guid.NewGuid().ToString() }),
+            HeimdallKeys.Hs256("{\"iss\":\"fixture-issuer\",\"aud\":\"fixture-audience\"}", "fixture-only-signing-key-32-characters")
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/accounts/me");
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var response = await Gateway.Client.SendAsync(request);
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Contains("authentication_required", await response.Content.ReadAsStringAsync());
+        }
+
+        using var live = await Gateway.Client.GetAsync("/unknown-resource");
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, live.StatusCode);
+    }
+
+    [FunctionalTheory]
+    [InlineData("local")]
+    [InlineData("Production")]
+    public void GivenMissingKeySetAddress_WhenStarting_ThenRefuseNamingTheSetting(string environment)
+    {
+        var exception = Assert.Throws<OptionsValidationException>(() => Startup.CreateApplication(
+            ["--environment=" + environment, "--CERBERUS_HEIMDALL_JWKS_URL="]));
+        Assert.Contains("CERBERUS_HEIMDALL_JWKS_URL", exception.Message);
+    }
+
+    [FunctionalTheory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public void GivenNonLocalHost_WhenConfiguringThePlatformInternalHttpKeySetAddress_ThenStart(string environment)
+    {
+        using var application = Startup.CreateApplication(
+            ["--environment=" + environment, "--CERBERUS_HEIMDALL_JWKS_URL=http://heimdall-api.production:8080/.well-known/jwks.json"]);
+        Assert.Equal("http://heimdall-api.production:8080/.well-known/jwks.json",
+            application.Services.GetRequiredService<Shared.Configuration.CerberusOptions>().HeimdallJwksUrl);
+    }
+
+    [FunctionalFact]
+    public void GivenOverlapSecretsInTheEnvironment_WhenStarting_ThenStartWithTheOverlapOn()
+    {
+        using var application = Startup.CreateApplication(["--environment=local",
+            "--CERBERUS_AUTH_VALIDATION_SECRET=fixture-only-signing-key-32-characters",
+            "--CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS=previous-fixture-signing-key-32-characters"]);
+        var options = application.Services.GetRequiredService<Shared.Configuration.CerberusOptions>();
+        Assert.Equal("fixture-only-signing-key-32-characters", options.AuthValidationSecret);
+        Assert.Equal("previous-fixture-signing-key-32-characters", options.AuthValidationSecretPrevious);
     }
 
     [FunctionalFact]
@@ -131,12 +194,13 @@ public class FoundationHostTests : WebApiTest<Program>
                 ["CERBERUS_DATA_CONNECTIONSTRING"] = "Host=localhost;Database=unused;Username=test;Password=test",
                 ["CERBERUS_DATA_DATABASETYPE"] = "PostgreSql",
                 ["CERBERUS_HEIMDALL_BASE_URL"] = "https://heimdall.example.test",
+                // Nothing listens there: this host runs with Heimdall's key set out of reach, and no shared secret.
+                ["CERBERUS_HEIMDALL_JWKS_URL"] = "http://127.0.0.1:1/.well-known/jwks.json",
                 ["CERBERUS_HEIMDALL_SCOPE_ID"] = Guid.NewGuid().ToString(),
                 ["CERBERUS_HEIMDALL_SERVICE_CREDENTIAL"] = "fixture-only-credential",
                 ["CERBERUS_AUTH_ISSUER"] = "fixture-issuer",
                 ["CERBERUS_AUTH_AUDIENCE"] = "fixture-audience",
                 ["CERBERUS_AUTH_APPLICATION_AUDIENCE"] = "fixture-applications",
-                ["CERBERUS_AUTH_VALIDATION_SECRET"] = "fixture-only-signing-key-32-characters",
                 ["CERBERUS_REGISTRATION_FINGERPRINT_KEY"] = "independent-durable-fixture-key-32-bytes",
                 ["CERBERUS_BACKUP_RETENTION"] = "7.00:00:00",
                 ["CERBERUS_LOG_RETENTION"] = "7.00:00:00",

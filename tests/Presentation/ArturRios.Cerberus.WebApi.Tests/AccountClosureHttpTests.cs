@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
+using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
@@ -191,8 +192,7 @@ public class AccountClosureHttpTests(RegistrationApiFixture fixture, SharedApiHo
 
         var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
             "fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5),
-            new Microsoft.IdentityModel.Tokens.SigningCredentials(new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(
-                Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256)));
+            HeimdallKeys.Credentials));
         using var request = ClosureRequest(actor, "{\"expectedRevision\":1}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await Gateway.Client.SendAsync(request);

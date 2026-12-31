@@ -6,7 +6,7 @@ using System.Text.Json;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
-using Microsoft.IdentityModel.Tokens;
+using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Shared.Tests;
 
@@ -122,7 +122,7 @@ public sealed class OperationalHealthAuthorizationTests
             json = json.Replace("\"id\":", $"\"id\":\"{s_other}\",\"id\":", StringComparison.Ordinal);
         }
 
-        var token = kind == "empty" ? "" : kind == "malformed" ? "not-a-token" : Sign(options, json);
+        var token = kind == "empty" ? "" : kind == "malformed" ? "not-a-token" : Sign(json);
         Assert.Equal(OperationalAuthorization.Unauthenticated, await Authorizer(http, options).AuthorizeAsync(token, default));
     }
     [UnitTheory]
@@ -192,7 +192,7 @@ public sealed class OperationalHealthAuthorizationTests
         c["exp"] = expires;
         var entered = 0;
         using var http = Transport(options, async r => { Interlocked.Increment(ref entered); var remaining = DateTimeOffset.FromUnixTimeSeconds(expires).AddMilliseconds(100) - DateTimeOffset.UtcNow; if (remaining > TimeSpan.Zero) { await Task.Delay(remaining); } return Live(options, actor, r); });
-        Assert.Equal(OperationalAuthorization.Unauthenticated, await Authorizer(http, options).AuthorizeAsync(Sign(options, JsonSerializer.Serialize(c)), default));
+        Assert.Equal(OperationalAuthorization.Unauthenticated, await Authorizer(http, options).AuthorizeAsync(Sign(JsonSerializer.Serialize(c)), default));
         Assert.True(entered > 0, "Expiry must occur after a real provider request; initial refusal cannot satisfy this case.");
     }
     [UnitTheory]
@@ -228,9 +228,8 @@ public sealed class OperationalHealthAuthorizationTests
         }
         return d;
     }
-    private static string Token(CerberusOptions o, string actor) => Sign(o, JsonSerializer.Serialize(Claims(o, actor)));
-    private static string Sign(CerberusOptions o, string json)
-    { var h = Base64UrlEncoder.Encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"); var p = Base64UrlEncoder.Encode(json); var data = h + "." + p; return data + "." + Base64UrlEncoder.Encode(System.Security.Cryptography.HMACSHA256.HashData(Encoding.UTF8.GetBytes(o.AuthValidationSecret!), Encoding.UTF8.GetBytes(data))); }
+    private static string Token(CerberusOptions o, string actor) => Sign(JsonSerializer.Serialize(Claims(o, actor)));
+    private static string Sign(string json) => HeimdallKeys.Current.Sign(json);
     private static HttpResponseMessage Live(CerberusOptions o, string actor, HttpRequestMessage r, string kind = "ok")
     {
         if (int.TryParse(kind, out var status))
@@ -261,7 +260,7 @@ public sealed class OperationalHealthAuthorizationTests
     }
     private static HttpClient Transport(CerberusOptions o, Func<HttpRequestMessage, Task<HttpResponseMessage>> send) => new(new Handler(send)) { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
     private static OperationalHealthAuthorizer Authorizer(HttpClient c, CerberusOptions o)
-    { var tokens = new HeimdallTokenValidator(o); var apps = new HeimdallApplicationTokenValidator(o); return new OperationalHealthAuthorizer(o, tokens, apps, new HeimdallClient(c, o, tokens), new HeimdallApplicationClient(c, o, apps)); }
+    { var tokens = HeimdallKeys.Tokens(o); var apps = HeimdallKeys.ApplicationTokens(o); return new OperationalHealthAuthorizer(o, tokens, apps, new HeimdallClient(c, o, tokens), new HeimdallApplicationClient(c, o, apps)); }
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => send(r); }
     private sealed class PendingBody : MemoryStream

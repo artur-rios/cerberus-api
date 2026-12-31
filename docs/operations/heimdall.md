@@ -100,3 +100,29 @@ Heimdall issues such a token, and whoever holds the secret can sign one, so remo
 unset them (an empty value is refused at start-up) and restart; no code change is needed. With
 neither set, an HS256 token is refused whatever it is signed with. The durable registration
 fingerprint secret must differ from both while they are set.
+
+## The emails Heimdall sends for Cerberus
+
+Heimdall sends the emails of Cerberus' identities itself, through Hermes: the second-factor code at
+sign-in, and whatever else it sends a person of the scope. Unless the scope names a sender, they come
+from Heimdall's default one, and a person who only knows Cerberus sees Heimdall. The sender is a
+setting of Cerberus' scope in Heimdall, set once in each environment with the scope's other
+settings. It needs Hermes 1.2.0 and heimdall-api 8.5.0, or later.
+
+1. **Let Heimdall send from Cerberus' address.** Hermes sends for a client only from the addresses
+   that client lists. In the environment's Hermes, add Cerberus' address to Heimdall's client:
+   `HERMES_CLIENTS__<n>__SENDERS__<i>=Cerberus <cerberus@mail.techcraftsmen.dev>`, `<n>` being
+   Heimdall's client and `<i>` the next free sender. The address is on the domain that
+   environment's Hermes sends from (its `MAILGUN_DOMAIN`): `mail.techcraftsmen.dev` in production.
+   Homologation's Mailgun sandbox sends only from its own domain, so use an address of that domain
+   there. Restart Hermes: it refuses to start when a client lists an address twice.
+2. **Set the scope's sender.** As a Heimdall System Admin (a Scope Admin cannot), set `senderName`
+   to `Cerberus` and `senderAddress` to that address on Cerberus' scope, in heimdall-ui or with
+   `PUT /api/scopes/{id}/email-links`. That request's body is the whole state of the scope's
+   verification and password-reset links: send them with the sender, since one left out is cleared.
+   Heimdall answers 400 "Heimdall may not send from this address." while Hermes does not list the
+   address for its client, which is why the first step comes first, and 503 while it cannot reach
+   Hermes.
+
+Cerberus has no setting of its own for this, and nothing in it changes: it never sends an email.
+To check, sign in as an identity with a second factor by email and read the code's sender.

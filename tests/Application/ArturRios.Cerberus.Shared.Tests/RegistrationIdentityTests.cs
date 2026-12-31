@@ -4,7 +4,7 @@ using System.Text.Json;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
-using ArturRios.Jwt;
+using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Shared.Tests;
 
@@ -163,10 +163,8 @@ public class RegistrationIdentityTests
         options.HeimdallServiceCredential = Token(options, service: true);
         return options;
     }
-    private static string Token(CerberusOptions options, bool service = false) => new JwtHandler().CreateToken(
-        new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            service ? new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "2", ["ownedScopeIds"] = options.HeimdallScopeId.ToString() }
-            : new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = options.HeimdallScopeId.ToString() }));
+    private static string Token(CerberusOptions options, bool service = false) => HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, service ? new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "2", ["ownedScopeIds"] = options.HeimdallScopeId.ToString() }
+            : new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = options.HeimdallScopeId.ToString() });
     private static HttpResponseMessage Login(CerberusOptions options) => Envelope(new { token = Token(options), expiresAt = DateTimeOffset.UtcNow.AddMinutes(5), emailVerified = true, requiresTwoFactor = false });
     private static HttpResponseMessage Person(CerberusOptions options) => Envelope(new { id = s_identity, scopeId = options.HeimdallScopeId, role = 3, isDeleted = false });
     private static HttpResponseMessage Envelope(object data) => new(HttpStatusCode.OK)
@@ -175,7 +173,7 @@ public class RegistrationIdentityTests
     { Content = new StringContent("upstream-sensitive-body", Encoding.UTF8, "application/json") };
     private static HttpClient Transport(Func<HttpRequestMessage, HttpResponseMessage> response, CerberusOptions options) =>
         new(new Handler(response)) { BaseAddress = new Uri(options.HeimdallBaseUrl!) };
-    private static HeimdallClient Client(HttpClient transport, CerberusOptions options) => new(transport, options, new HeimdallTokenValidator(options));
+    private static HeimdallClient Client(HttpClient transport, CerberusOptions options) => new(transport, options, HeimdallKeys.Tokens(options));
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(response(request));

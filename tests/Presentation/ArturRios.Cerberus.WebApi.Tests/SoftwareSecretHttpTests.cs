@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Data;
@@ -314,8 +313,9 @@ public sealed class SoftwareSecretHttpTests(RegistrationApiFixture fixture)
             payload["roleId"] = 3;
         }
 
-        var signed = ProtectionFixture.Encode(Bytes(new { alg = "HS256", typ = "JWT" })) + "." + ProtectionFixture.Encode(Bytes(payload));
-        return signed + "." + ProtectionFixture.Encode(HMACSHA256.HashData(Encoding.UTF8.GetBytes(mode == "signature" ? "wrong-fixture-only-signing-key-32-characters" : "fixture-only-signing-key-32-characters"), Encoding.ASCII.GetBytes(signed)));
+        var json = Encoding.UTF8.GetString(Bytes(payload));
+        // "signature": another key's signature under the published key's id.
+        return mode == "signature" ? new HeimdallKey().Sign(json, HeimdallKeys.Current.Header()) : HeimdallKeys.Current.Sign(json);
     }
     private static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, ProtectionFixture.Json);
     private static void AssertNoStore(HttpResponseMessage response) { Assert.Equal("no-store", response.Headers.CacheControl!.ToString()); Assert.Null(response.Headers.ETag); Assert.Null(response.Content.Headers.LastModified); }

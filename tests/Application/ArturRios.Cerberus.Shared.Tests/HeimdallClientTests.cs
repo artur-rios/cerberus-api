@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Identity;
-using ArturRios.Jwt;
+using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Shared.Tests;
 
@@ -253,7 +253,7 @@ public sealed class HeimdallClientTests
         response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var transport = new HttpClient(new FixtureHandler(_ => Task.FromResult(response)))
         { BaseAddress = new Uri(options.HeimdallBaseUrl!), Timeout = TimeSpan.FromMilliseconds(50) };
-        var client = new HeimdallClient(transport, options, new HeimdallTokenValidator(options));
+        var client = new HeimdallClient(transport, options, HeimdallKeys.Tokens(options));
 
         var status = await client.VerifyApplicationAsync(s_application, default).WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -446,8 +446,7 @@ public sealed class HeimdallClientTests
     private static string ServiceToken(string role, string ownedScopes)
     {
         var options = CerberusOptionsValidatorTests.ValidOptions();
-        return new JwtHandler().CreateToken(new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = role, ["ownedScopeIds"] = ownedScopes }));
+        return HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = role, ["ownedScopeIds"] = ownedScopes });
     }
 
     [UnitTheory]
@@ -499,8 +498,7 @@ public sealed class HeimdallClientTests
     private static string Token()
     {
         var options = CerberusOptionsValidatorTests.ValidOptions();
-        return new JwtHandler().CreateToken(new JwtConfiguration(60, options.AuthIssuer!, options.AuthAudience!, options.AuthValidationSecret!,
-            new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = options.HeimdallScopeId.ToString() }));
+        return HeimdallKeys.Token(60, options.AuthIssuer!, options.AuthAudience!, new Dictionary<string, string> { ["id"] = s_identity.ToString(), ["roleId"] = "3", ["scopeId"] = options.HeimdallScopeId.ToString() });
     }
 
     [UnitFact]
@@ -511,7 +509,7 @@ public sealed class HeimdallClientTests
         response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var transport = new HttpClient(new FixtureHandler(_ => Task.FromResult(response)))
         { BaseAddress = new Uri(options.HeimdallBaseUrl!), Timeout = TimeSpan.FromMilliseconds(50) };
-        var client = new HeimdallClient(transport, options, new HeimdallTokenValidator(options));
+        var client = new HeimdallClient(transport, options, HeimdallKeys.Tokens(options));
         Assert.Null(await client.LoginAsync("fixture@example.test", "fixture-password", default).WaitAsync(TimeSpan.FromSeconds(2)));
     }
 
@@ -527,7 +525,7 @@ public sealed class HeimdallClientTests
     private static HeimdallClient Client(HttpMessageHandler handler, Configuration.CerberusOptions? configuration = null)
     {
         var options = configuration ?? CerberusOptionsValidatorTests.ValidOptions();
-        return new HeimdallClient(new HttpClient(handler) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, new HeimdallTokenValidator(options));
+        return new HeimdallClient(new HttpClient(handler) { BaseAddress = new Uri(options.HeimdallBaseUrl!) }, options, HeimdallKeys.Tokens(options));
     }
 
     private static HttpResponseMessage Envelope(object data) => new(HttpStatusCode.OK)

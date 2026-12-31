@@ -16,6 +16,7 @@ public static class CerberusConfiguration
             ConnectionString = Value("CERBERUS_DATA_CONNECTIONSTRING", nameof(CerberusOptions.ConnectionString)),
             DatabaseType = Value("CERBERUS_DATA_DATABASETYPE", nameof(CerberusOptions.DatabaseType)),
             HeimdallBaseUrl = Value("CERBERUS_HEIMDALL_BASE_URL", nameof(CerberusOptions.HeimdallBaseUrl)),
+            HeimdallJwksUrl = Value("CERBERUS_HEIMDALL_JWKS_URL", nameof(CerberusOptions.HeimdallJwksUrl)),
             HeimdallScopeId = Guid.TryParse(Value("CERBERUS_HEIMDALL_SCOPE_ID", nameof(CerberusOptions.HeimdallScopeId)), out var scope) ? scope : Guid.Empty,
             HeimdallServiceCredential = Value("CERBERUS_HEIMDALL_SERVICE_CREDENTIAL", nameof(CerberusOptions.HeimdallServiceCredential)),
             AuthIssuer = Value("CERBERUS_AUTH_ISSUER", nameof(CerberusOptions.AuthIssuer)),

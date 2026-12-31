@@ -279,6 +279,27 @@ development into `develop` only; it is still required before any release.
 
 ### Changed
 
+- Heimdall's tokens (person, service and application) are verified as ES256 against the key set Heimdall publishes
+  at `/.well-known/jwks.json`, no longer as HS256 with a shared secret
+  ([#120](https://git.techcraftsmen.net/artur-rios/cerberus-api/issues/120)); Heimdall has signed every token ES256
+  since its 3.0.0 and accepts no HS256 since 4.0.0. For an operator:
+  - **Set `CERBERUS_HEIMDALL_JWKS_URL`.** It is required: start-up refuses to run without an absolute `http` or
+    `https` address there, naming the setting. Inside the platform it is the internal address,
+    `http://heimdall-api.<environment>:8080/.well-known/jwks.json`; anywhere else,
+    `https://<Heimdall's public host>/.well-known/jwks.json`.
+  - **Remove `CERBERUS_AUTH_VALIDATION_SECRET` and `CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS`.** Both are now
+    optional and serve only an overlap with a Heimdall older than 3.0.0: while the first is set, a token the key set
+    did not verify is still checked against the secrets, as HS256 only. Unset them and restart; no code change is
+    needed, and with neither set an HS256 token is refused. An empty value, or the previous secret without the
+    current one, stops start-up.
+  - The key set is fetched when a token names a key (`kid`) Cerberus does not know, at most once a minute, and kept
+    in memory; nothing is fetched at start-up, so Cerberus starts while Heimdall is down. A fetch that fails keeps
+    the keys already known and logs `Heimdall's signing keys were not refreshed from …` as a warning. While no key
+    is known and no secret is set, every token is refused with 401. A token without a `kid`, or naming a key
+    Heimdall does not publish, is refused. See
+    [token verification](docs/operations/heimdall.md#token-verification).
+  - Claims, issuer, audiences, lifetimes and every endpoint are unchanged; so is the OpenAPI contract.
+
 - The OpenAPI document (`docs/contracts/openapi.json`) is now OpenAPI 3.1 (`"openapi": "3.1.2"`, it was 3.0.4), so a
   client generator that reads 3.1 (swagger_parser 2) accepts the `null`s the API writes: 3.0's `nullable` counts only
   beside a `type`, which a reference does not have. Nullable fields use 3.1's null type instead of the `nullable`
@@ -394,6 +415,11 @@ development into `develop` only; it is still required before any release.
   regressions with the rest of the transaction.
 
 ### Security
+
+- No key that can sign a Heimdall token needs to be configured in Cerberus any more: it holds Heimdall's public keys
+  only. Each kind of key verifies its own algorithm only (a published key ES256, an overlap secret HS256), in
+  separate checks, so a token's `alg` header never selects the kind of key and an HS256 token keyed with a published
+  public key is refused.
 
 - GHSA-jhxf-6qff-p2jg (a denial of service in `Microsoft.Bcl.Cryptography` up to 10.0.15, which failed NuGet's
   restore audit with `NU1903`): `ArturRios.Jwt` 1.5.0 → 1.5.1, `ArturRios.Util.WebApi` 6.0.2 → 6.0.3 and, test-only,

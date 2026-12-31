@@ -1,4 +1,3 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Configuration;
@@ -6,36 +5,25 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace ArturRios.Cerberus.Shared.Identity;
 
-public sealed class HeimdallApplicationTokenValidator(CerberusOptions options)
+public sealed class HeimdallApplicationTokenValidator(CerberusOptions options, HeimdallJwks jwks)
 {
     private static readonly string[] s_personAuthority = ["roleId", "role", "roles", ClaimTypes.Role, "ownedScopeIds", "mfaPending"];
-    public Task<ClaimsPrincipal?> ValidateAsync(string token) => Task.FromResult(Validate(token));
-    private ClaimsPrincipal? Validate(string token)
+    public async Task<ClaimsPrincipal?> ValidateAsync(string token)
     {
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(options.AuthApplicationAudience)
-            || options.AuthApplicationAudience == options.AuthAudience || options.HeimdallScopeId == Guid.Empty
-            || string.IsNullOrWhiteSpace(options.AuthValidationSecret))
+            || options.AuthApplicationAudience == options.AuthAudience || options.HeimdallScopeId == Guid.Empty)
         {
             return null;
         }
 
         try
         {
-            var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
-            var principal = handler.ValidateToken(token, new TokenValidationParameters
+            if (await HeimdallSigningKeys.VerifyAsync(token, options.AuthApplicationAudience, options, jwks) is not { } verified)
             {
-                ValidIssuer = options.AuthIssuer,
-                ValidAudience = options.AuthApplicationAudience,
-                IssuerSigningKeys = HeimdallSigningKeys.Read(options),
-                ValidateIssuer = true,
-                ValidateAudience = true,
-                ValidateLifetime = true,
-                ValidateIssuerSigningKey = true,
-                RequireSignedTokens = true,
-                RequireExpirationTime = true,
-                ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-                ClockSkew = TimeSpan.Zero
-            }, out _);
+                return null;
+            }
+
+            var principal = verified.Principal;
             var parts = token.Split('.');
             if (parts.Length != 3)
             {
@@ -46,7 +34,7 @@ public sealed class HeimdallApplicationTokenValidator(CerberusOptions options)
             using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(parts[1]));
             var h = header.RootElement;
             var p = payload.RootElement;
-            if (!UniqueObject(h) || !UniqueObject(p) || Text(h, "alg") != SecurityAlgorithms.HmacSha256
+            if (!UniqueObject(h) || !UniqueObject(p) || Text(h, "alg") != verified.Algorithm
                 || Text(p, "iss") != options.AuthIssuer || Text(p, "aud") != options.AuthApplicationAudience
                 || Text(p, "tokenKind") != "application" || s_personAuthority.Any(x => p.TryGetProperty(x, out _))
                 || !Id(p, "id", out _) || !Id(p, "credentialId", out _)

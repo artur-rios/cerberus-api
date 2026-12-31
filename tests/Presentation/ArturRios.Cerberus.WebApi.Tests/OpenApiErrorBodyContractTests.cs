@@ -6,6 +6,7 @@ using ArturRios.Cerberus.Query.Sync;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
 using ArturRios.Cerberus.Shared.Operations;
+using ArturRios.Cerberus.TestSupport;
 using ArturRios.Cerberus.WebApi.Middleware;
 using ArturRios.Mediator.Command;
 using ArturRios.Mediator.Query;
@@ -100,8 +101,8 @@ public sealed class OpenApiErrorBodyContractTests
         {
             case "authentication":
                 context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(), "fixture-protected-endpoint"));
-                await new ProtectedEndpointMiddleware(unreachable).InvokeAsync(context, new HeimdallTokenValidator(Options()),
-                    new Mock<IHeimdallClient>(MockBehavior.Strict).Object, new HeimdallApplicationTokenValidator(Options()));
+                await new ProtectedEndpointMiddleware(unreachable).InvokeAsync(context, HeimdallKeys.Tokens(Options()),
+                    new Mock<IHeimdallClient>(MockBehavior.Strict).Object, HeimdallKeys.ApplicationTokens(Options()));
                 break;
             case "restore":
                 await new RestoreBarrierMiddleware(unreachable).InvokeAsync(context, new RestoreTrafficGate());
@@ -279,7 +280,7 @@ public sealed class OpenApiErrorBodyContractTests
     {
         AuthIssuer = "fixture-issuer",
         AuthAudience = "fixture-audience",
-        AuthValidationSecret = "fixture-only-signing-key-32-characters",
+        HeimdallJwksUrl = HeimdallKeys.JwksUrl,
         HeimdallScopeId = Guid.Parse("527a1001-8ef5-4c9b-a565-111111111111")
     };
 }

@@ -22,15 +22,24 @@ public sealed class CerberusOptionsValidator(bool production = true) : IValidate
         Require(Uri.TryCreate(options.HeimdallBaseUrl, UriKind.Absolute, out var endpoint)
                 && (endpoint.Scheme == Uri.UriSchemeHttps || (!production && endpoint.IsLoopback && endpoint.Scheme == Uri.UriSchemeHttp))
                 && string.IsNullOrEmpty(endpoint.UserInfo), "CERBERUS_HEIMDALL_BASE_URL");
+        // The key set holds public keys only and the platform's internal address has no TLS, so http is accepted in
+        // every environment, as the sibling APIs accept it for theirs.
+        Require(Uri.TryCreate(options.HeimdallJwksUrl, UriKind.Absolute, out var keySet)
+                && (keySet.Scheme == Uri.UriSchemeHttps || keySet.Scheme == Uri.UriSchemeHttp)
+                && string.IsNullOrEmpty(keySet.UserInfo), "CERBERUS_HEIMDALL_JWKS_URL");
         Require(options.HeimdallScopeId != Guid.Empty, "CERBERUS_HEIMDALL_SCOPE_ID");
         Require(!string.IsNullOrWhiteSpace(options.HeimdallServiceCredential), "CERBERUS_HEIMDALL_SERVICE_CREDENTIAL");
         Require(!string.IsNullOrWhiteSpace(options.AuthIssuer), "CERBERUS_AUTH_ISSUER");
         Require(!string.IsNullOrWhiteSpace(options.AuthAudience), "CERBERUS_AUTH_AUDIENCE");
         Require(!string.IsNullOrWhiteSpace(options.AuthApplicationAudience) && options.AuthApplicationAudience != options.AuthAudience,
             "CERBERUS_AUTH_APPLICATION_AUDIENCE");
-        Require(options.AuthValidationSecretPrevious is null || options.AuthValidationSecretPrevious is { Length: >= 32 } previous
+        // Both HS256 secrets are optional: they serve only the overlap with a Heimdall that still signs with them, and
+        // are removed by unsetting them. The previous one extends the current one, so alone it is a leftover.
+        Require(options.AuthValidationSecretPrevious is null || options.AuthValidationSecret is not null
+            && options.AuthValidationSecretPrevious is { Length: >= 32 } previous
             && previous.All(c => c is >= '!' and <= '~'), "CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS");
-        Require(options.AuthValidationSecret is { Length: >= 32 } secret && secret.All(c => c is >= '!' and <= '~'), "CERBERUS_AUTH_VALIDATION_SECRET");
+        Require(options.AuthValidationSecret is null || options.AuthValidationSecret is { Length: >= 32 } secret
+            && secret.All(c => c is >= '!' and <= '~'), "CERBERUS_AUTH_VALIDATION_SECRET");
         Require(options.RegistrationFingerprintKey is { Length: >= 32 } registrationKey
                 && registrationKey.All(c => c is >= '!' and <= '~') && registrationKey != options.AuthValidationSecret && registrationKey != options.AuthValidationSecretPrevious,
             "CERBERUS_REGISTRATION_FINGERPRINT_KEY");

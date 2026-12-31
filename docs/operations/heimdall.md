@@ -15,7 +15,8 @@ upstream error text is never returned.
 - Registration: `POST /api/scopes/{configuredScope}/persons`, using only a validated narrow
   scope-owner service JWT. Role 2 must own exactly that scope. No global-admin or unscoped
   person-creation fallback exists; the returned user must be role 3 in the configured scope.
-- Online authorization: validate HS256 signature, issuer, audience, expiry, configured scope
+- Online authorization: validate the ES256 signature against Heimdall's published key set
+  (see [Token verification](#token-verification)), issuer, audience, expiry, configured scope
   and nonempty public identity GUID, then `GET /api/persons/{identity}` with that user token.
   Require the active role-3 identity and current scope to match before executing a protected
   endpoint. A missing current deletion flag is not interpreted as active.
@@ -41,13 +42,7 @@ never accepts the application secret or mints the token. Provision
 `CERBERUS_AUTH_APPLICATION_AUDIENCE` to the exact Heimdall application audience;
 it is required and must differ from `CERBERUS_AUTH_AUDIENCE` for people.
 
-Both audiences use configured HS256 trusted issuer keys. The current key is
-`CERBERUS_AUTH_VALIDATION_SECRET`; optional
-`CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS` retains the immediately previous
-trusted key during rotation. Each key has at least 32 printable ASCII characters.
-The durable registration fingerprint secret must differ from both. Provision
-these protected values consistently across replicas before rotating Heimdall.
-Retire the previous key explicitly after the accepted token lifetime window.
+Both audiences are verified the same way: see [Token verification](#token-verification).
 
 Only `GET /api/software-secrets` accepts an application bearer. Require the exact
 application audience, issuer, `tokenKind=application`, canonical application,
@@ -61,3 +56,47 @@ The dedicated client disables redirects and HTTP logging, bounds the complete
 response, and rechecks token lifetime after network waits. Scope credentials used
 for human grant administration never substitute for the application's own token.
 See the [retrieval contract](../security/software-secret-retrieval-api.md).
+
+## Token verification
+
+Heimdall signs every token (person, service and application) with ES256 since its 3.0.0, stamps
+the key's RFC 7638 thumbprint on the `kid` header, and publishes the public keys at
+`GET /.well-known/jwks.json`. Heimdall 4.0.0 holds no shared secret at all. Cerberus verifies
+tokens against that key set, for both audiences.
+
+| Setting | Required | Value |
+| --- | --- | --- |
+| `CERBERUS_HEIMDALL_JWKS_URL` | yes | Where Heimdall publishes its key set. Inside the platform, the internal address `http://heimdall-api.<environment>:8080/.well-known/jwks.json`; anywhere else `https://<Heimdall's public host>/.well-known/jwks.json`. |
+| `CERBERUS_AUTH_VALIDATION_SECRET` | no | The overlap only: the HS256 secret of a Heimdall older than 3.0.0. At least 32 printable ASCII characters. |
+| `CERBERUS_AUTH_VALIDATION_SECRET_PREVIOUS` | no | The overlap only: the secret before that one. Refused without `CERBERUS_AUTH_VALIDATION_SECRET`. |
+
+`CERBERUS_HEIMDALL_JWKS_URL` is an absolute `http` or `https` address without credentials in it;
+start-up refuses anything else, naming the setting. Plain `http` is accepted in every environment,
+unlike `CERBERUS_HEIMDALL_BASE_URL`: the key set holds public keys only, and the platform's internal
+address has no TLS. Outside the platform's network, use `https`: whoever can answer that request
+decides which keys Cerberus trusts.
+
+How the key set is used:
+
+- Nothing is fetched at start-up, so Cerberus starts while Heimdall is down. The first token that
+  names a key fetches the key set; the keys are then kept in memory, per replica.
+- A token naming a `kid` Cerberus does not know fetches the key set again, at most once a minute
+  for the whole replica, and concurrent requests share that one fetch. Tokens with invented key
+  ids therefore cost Heimdall one request a minute. A rotated key is picked up within a minute of
+  its first token.
+- A fetch has five seconds, reads at most 64 KiB, follows no redirect and sends no credential. One
+  that fails, or holds no usable ES256 key, changes nothing: the keys already known stay in use
+  and a warning names the reason (`Heimdall's signing keys were not refreshed from …`), never the
+  body. A successful refresh logs the key ids at information level.
+- A token without a `kid`, or naming a key Heimdall does not publish, is refused. While no key is
+  known and no secret is configured, every token is refused (401); nothing else stops working.
+- Only ES256 is accepted against the published keys, whatever a token's `alg` header says: an
+  HS256 token keyed with a published public key is refused.
+
+The overlap. While `CERBERUS_AUTH_VALIDATION_SECRET` is set, a token the key set did not verify
+gets a second, separate check with the shared secrets only, under HS256 only, so tokens a Heimdall
+older than 3.0.0 issued stay valid. Every claim check applies to them unchanged. No current
+Heimdall issues such a token, and whoever holds the secret can sign one, so remove both variables:
+unset them (an empty value is refused at start-up) and restart; no code change is needed. With
+neither set, an HS256 token is refused whatever it is signed with. The durable registration
+fingerprint secret must differ from both while they are set.

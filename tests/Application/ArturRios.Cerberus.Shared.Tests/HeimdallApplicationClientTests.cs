@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ArturRios.Cerberus.Shared.Identity;
+using ArturRios.Cerberus.TestSupport;
 
 namespace ArturRios.Cerberus.Shared.Tests;
 
@@ -18,7 +19,7 @@ public class HeimdallApplicationClientTests
         using var http = new HttpClient(new Callback((request, _) =>
         { calls++; Assert.Equal("/api/applications/self", request.RequestUri!.AbsolutePath); Assert.Equal("Bearer " + token, request.Headers.Authorization!.ToString()); return Task.FromResult(Response(p)); }))
         { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
-        var client = new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o));
+        var client = new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o));
         for (var i = 0; i < 2; i++)
         {
             var r = await client.AuthenticateAsync(token, default);
@@ -104,7 +105,7 @@ public class HeimdallApplicationClientTests
             return Task.FromResult(new HttpResponseMessage(status) { Content = content });
         }))
         { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
-        var r = await new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o)).AuthenticateAsync(token, default);
+        var r = await new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o)).AuthenticateAsync(token, default);
         Assert.Equal(kind == "denied" ? "authentication_required" : "identity_unavailable", r.Error);
         Assert.Null(r.Identity);
     }
@@ -113,7 +114,7 @@ public class HeimdallApplicationClientTests
     {
         var o = ApplicationAuthFixture.Options();
         using var http = new HttpClient(new Callback((_, _) => throw new InvalidOperationException("Provider must not be reached."))) { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
-        var r = await new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o)).AuthenticateAsync("invalid", default);
+        var r = await new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o)).AuthenticateAsync("invalid", default);
         Assert.Equal("authentication_required", r.Error);
         Assert.Null(r.Identity);
     }
@@ -125,7 +126,7 @@ public class HeimdallApplicationClientTests
         var o = ApplicationAuthFixture.Options();
         var token = ApplicationAuthFixture.Token(o, ApplicationAuthFixture.Payload(o));
         using var http = new HttpClient(new Callback(async (_, ct) => { if (transport) { throw new HttpRequestException("private-network-details"); } await Task.Delay(Timeout.InfiniteTimeSpan, ct); throw new InvalidOperationException(); })) { BaseAddress = new Uri(o.HeimdallBaseUrl!), Timeout = TimeSpan.FromMilliseconds(50) };
-        var r = await new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o)).AuthenticateAsync(token, default);
+        var r = await new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o)).AuthenticateAsync(token, default);
         Assert.Equal("identity_unavailable", r.Error);
         Assert.Null(r.Identity);
     }
@@ -136,7 +137,7 @@ public class HeimdallApplicationClientTests
         var token = ApplicationAuthFixture.Token(o, ApplicationAuthFixture.Payload(o));
         using var ct = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
         using var http = new HttpClient(new Callback(async (_, token) => { await Task.Delay(Timeout.InfiniteTimeSpan, token); throw new InvalidOperationException(); })) { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o)).AuthenticateAsync(token, ct.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o)).AuthenticateAsync(token, ct.Token));
     }
     [UnitFact]
     public async Task GivenTokenExpiresDuringLiveCheck_WhenAuthenticating_ThenNeverReleaseExpiredIdentity()
@@ -146,7 +147,7 @@ public class HeimdallApplicationClientTests
         p["exp"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 2;
         var token = ApplicationAuthFixture.Token(o, p);
         using var http = new HttpClient(new Callback(async (_, ct) => { await Task.Delay(TimeSpan.FromMilliseconds(2100), ct); return Response(p); })) { BaseAddress = new Uri(o.HeimdallBaseUrl!) };
-        var r = await new HeimdallApplicationClient(http, o, new HeimdallApplicationTokenValidator(o)).AuthenticateAsync(token, default);
+        var r = await new HeimdallApplicationClient(http, o, HeimdallKeys.ApplicationTokens(o)).AuthenticateAsync(token, default);
         Assert.Equal("authentication_required", r.Error);
         Assert.Null(r.Identity);
     }

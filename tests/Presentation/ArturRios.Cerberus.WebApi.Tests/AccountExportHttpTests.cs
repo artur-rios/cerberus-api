@@ -15,7 +15,6 @@ using ArturRios.Cerberus.Domain.Resources;
 using ArturRios.Cerberus.Domain.Trash;
 using ArturRios.Cerberus.TestSupport;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
 
@@ -375,7 +374,7 @@ public partial class AccountExportHttpTests(RegistrationApiFixture fixture, Shar
     }
     private static async Task ExportFailure(HttpResponseMessage response, int status, string? error = null)
     { Assert.Equal(status, (int)response.StatusCode); Assert.True(response.Headers.CacheControl?.NoStore); Assert.False(response.Headers.Contains("ETag")); if (status == 413) { return; } var raw = await response.Content.ReadAsStringAsync(); using var doc = JsonDocument.Parse(raw); Assert.False(doc.RootElement.GetProperty("success").GetBoolean()); Assert.False(doc.RootElement.TryGetProperty("data", out _)); Assert.False(doc.RootElement.TryGetProperty("entries", out _)); if (error is not null) { Assert.Contains(error, doc.RootElement.GetProperty("errors").EnumerateArray().Select(e => e.GetString())); } Assert.DoesNotContain("fixture-password", raw); }
-    private static string SignedExportToken(IEnumerable<Claim> claims, string audience = "fixture-audience") => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", audience, claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
+    private static string SignedExportToken(IEnumerable<Claim> claims, string audience = "fixture-audience") => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", audience, claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), HeimdallKeys.Credentials));
     private static byte[] EncryptContent(byte[] root, Guid owner, Guid resource)
     {
         byte[] salt = RandomNumberGenerator.GetBytes(32), nonce = RandomNumberGenerator.GetBytes(12), plain = Encoding.UTF8.GetBytes("private export transport fixture"), cipher = new byte[plain.Length], tag = new byte[16];

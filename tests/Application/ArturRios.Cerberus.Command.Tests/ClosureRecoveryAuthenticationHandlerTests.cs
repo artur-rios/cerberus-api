@@ -1,11 +1,10 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text;
 using ArturRios.Cerberus.Command.Authentication;
 using ArturRios.Cerberus.Domain.Accounts;
 using ArturRios.Cerberus.Shared.Configuration;
 using ArturRios.Cerberus.Shared.Identity;
-using Microsoft.IdentityModel.Tokens;
+using ArturRios.Cerberus.TestSupport;
 using Moq;
 
 namespace ArturRios.Cerberus.Command.Tests;
@@ -14,7 +13,8 @@ public class ClosureRecoveryAuthenticationHandlerTests
 {
     private static readonly Guid s_actor = Guid.NewGuid(), s_scope = Guid.NewGuid(), s_account = Guid.NewGuid();
     private static readonly DateTimeOffset s_now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-    private const string Secret = "fixture-only-signing-key-32-characters";
+    // Signs with a key Heimdall does not publish.
+    private static readonly HeimdallKey s_forger = new();
     [UnitFact]
     public async Task GivenInvalidCredentials_WhenRecovering_ThenRejectBeforeIdentityDependency()
     {
@@ -113,12 +113,12 @@ public class ClosureRecoveryAuthenticationHandlerTests
     }
     private static ClosureRecoveryLoginCommand Login() => new() { Email = "owner@example.test", Password = "password" };
     private static ClosureRecoveryAuthenticationHandler Handler(Mock<IHeimdallClient> identity, Mock<IAccountClosureRecoveryStore> store) => new(
-        new LoginValidator(), new VerifyChallengeValidator(), identity.Object, store.Object, new HeimdallTokenValidator(new CerberusOptions
+        new LoginValidator(), new VerifyChallengeValidator(), identity.Object, store.Object, HeimdallKeys.Tokens(new CerberusOptions
         {
             HeimdallScopeId = s_scope,
+            HeimdallJwksUrl = HeimdallKeys.JwksUrl,
             AuthIssuer = "fixture-issuer",
-            AuthAudience = "fixture-audience",
-            AuthValidationSecret = Secret
+            AuthAudience = "fixture-audience"
         }), new Clock());
     private static string Token(string kind = "")
     {
@@ -134,7 +134,7 @@ public class ClosureRecoveryAuthenticationHandlerTests
         }
 
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5),
-            new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes(kind == "signature" ? Secret + "forged" : Secret)), SecurityAlgorithms.HmacSha256)));
+            kind == "signature" ? s_forger.Credentials : HeimdallKeys.Credentials));
     }
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => s_now; }
 }

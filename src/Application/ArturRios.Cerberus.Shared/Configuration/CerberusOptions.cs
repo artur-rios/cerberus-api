@@ -7,6 +7,7 @@ public sealed class CerberusOptions
     public string? ConnectionString { get; set; }
     public string? DatabaseType { get; set; }
     public string? HeimdallBaseUrl { get; set; }
+    public string? HeimdallJwksUrl { get; set; }
     public Guid HeimdallScopeId { get; set; }
     public string? HeimdallServiceCredential { get; set; }
     public string? AuthIssuer { get; set; }

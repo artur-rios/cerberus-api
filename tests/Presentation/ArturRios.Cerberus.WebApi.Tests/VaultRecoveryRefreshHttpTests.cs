@@ -14,7 +14,6 @@ using ArturRios.Cerberus.Domain.Protection;
 using ArturRios.Cerberus.TestSupport;
 using ArturRios.Output;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 
 namespace ArturRios.Cerberus.WebApi.Tests;
 
@@ -409,7 +408,7 @@ public class VaultRecoveryRefreshHttpTests(RegistrationApiFixture fixture, Share
             claims.Add(new Claim("iat", (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (freshness == "old" ? -120 : 120)).ToString(), ClaimValueTypes.Integer64));
         }
 
-        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.ASCII.GetBytes("fixture-only-signing-key-32-characters")), SecurityAlgorithms.HmacSha256)));
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", "fixture-audience", claims, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5), HeimdallKeys.Credentials));
     }
     [FunctionalTheory]
     [InlineData("old")]

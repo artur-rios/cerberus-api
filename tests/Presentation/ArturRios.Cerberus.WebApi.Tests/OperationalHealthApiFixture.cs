@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text;
 using ArturRios.Cerberus.Data;
 using ArturRios.Cerberus.Domain.Operations;
 using ArturRios.Cerberus.Shared.Operations;
+using ArturRios.Cerberus.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Npgsql;
 
@@ -24,7 +23,6 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
     public static readonly Guid Operator = Guid.Parse("527a1001-8ef5-4c9b-a565-444444444444");
     public static readonly Guid Application = Guid.Parse("527a1001-8ef5-4c9b-a565-666666666666");
     public static readonly Guid Credential = Guid.Parse("527a1001-8ef5-4c9b-a565-777777777777");
-    private const string Secret = "fixture-only-signing-key-32-characters";
     private readonly RegistrationApiFixture _base = new(); private WebApplication _provider = null!; private string _oldProvider = null!; private Guid _service;
     public string Mode = "";
     public string ServiceToken => Environment.GetEnvironmentVariable("CERBERUS_HEIMDALL_SERVICE_CREDENTIAL")!;
@@ -148,7 +146,7 @@ public sealed class OperationalHealthApiFixture : IAsyncLifetime
         else
         { claims.Add(new Claim("roleId", actor == "operator" ? "2" : "3")); if (actor == "operator") { claims.RemoveAll(x => x.Type == "scopeId"); claims.Add(new Claim("ownedScopeIds", $"{Guid.Parse("527a1001-8ef5-4c9b-a565-555555555555")},{RegistrationApiFixture.Scope}")); } }
         claims.Add(new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
-        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", actor == "application" ? "fixture-applications" : "fixture-audience", claims, DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Secret)), SecurityAlgorithms.HmacSha256)));
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken("fixture-issuer", actor == "application" ? "fixture-applications" : "fixture-audience", claims, DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow.AddMinutes(5), HeimdallKeys.Credentials));
     }
     private bool Caller(HttpContext context, Guid id)
     {
